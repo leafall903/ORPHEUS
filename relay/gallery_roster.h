@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <cstdint>
 #include <cstring>
+#include "gallery_patch_core.h"
 
 namespace gallery_roster {
 
@@ -94,13 +95,67 @@ inline uint8_t* allocate_code(uintptr_t base, uintptr_t end, DWORD& error) {
     return nullptr;
 }
 
-enum class Install { waiting, installed, failed };
+enum class Install { waiting, installed, failed, indeterminate };
 
 struct InstallResult {
     Install state;
     const char* stage;
     DWORD error;
+    gallery_patch::PatchOutcome primary{};
+    gallery_patch::PatchOutcome secondary{};
+    bool has_primary = false;
+    bool has_secondary = false;
 };
+
+struct Win32PatchOps {
+    bool query(uintptr_t address, gallery_patch::MemoryRegionInfo& out) const {
+        MEMORY_BASIC_INFORMATION mbi = {};
+        if (!VirtualQuery(reinterpret_cast<void*>(address), &mbi, sizeof(mbi))) {
+            return false;
+        }
+        out.state = mbi.State;
+        out.type = mbi.Type;
+        out.allocation_protect = mbi.AllocationProtect;
+        out.protect = mbi.Protect;
+        return true;
+    }
+
+    bool protect(uintptr_t address, size_t size, uint32_t new_prot,
+                 uint32_t& old_prot, uint32_t& err) const {
+        DWORD prev = 0;
+        if (!VirtualProtect(reinterpret_cast<void*>(address), size, new_prot, &prev)) {
+            err = GetLastError();
+            return false;
+        }
+        old_prot = prev;
+        err = ERROR_SUCCESS;
+        return true;
+    }
+
+    bool cas64(uintptr_t address, int64_t expected, int64_t replacement) const {
+        return InterlockedCompareExchange64(
+                   reinterpret_cast<volatile LONG64*>(address),
+                   static_cast<LONG64>(replacement),
+                   static_cast<LONG64>(expected)) == static_cast<LONG64>(expected);
+    }
+
+    bool flush(uintptr_t address, size_t size, uint32_t& err) const {
+        if (!FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void*>(address), size)) {
+            err = GetLastError();
+            return false;
+        }
+        err = ERROR_SUCCESS;
+        return true;
+    }
+};
+
+inline gallery_patch::PatchOutcome patch_aligned8(uintptr_t address,
+                                                  const uint8_t (&expected)[8],
+                                                  const uint8_t (&replacement)[8],
+                                                  bool allow_wine_xwc) {
+    Win32PatchOps ops{};
+    return gallery_patch::patch_aligned8_with_ops(address, expected, replacement, allow_wine_xwc, ops);
+}
 
 template <size_t Size>
 bool matches(uintptr_t address, const uint8_t (&expected)[Size]) {
@@ -111,7 +166,7 @@ bool matches(uintptr_t address, const uint8_t (&expected)[Size]) {
            std::memcmp(actual, expected, Size) == 0;
 }
 
-inline InstallResult install(uintptr_t base, uintptr_t end) {
+inline InstallResult install(uintptr_t base, uintptr_t end, bool allow_wine_xwc = false) {
     if (end < base || end - base < 0x2F5E4B4) {
         return {Install::failed, "image bounds", ERROR_BAD_EXE_FORMAT};
     }
@@ -139,10 +194,6 @@ inline InstallResult install(uintptr_t base, uintptr_t end) {
         stage = "code cache flush";
         prepared = FlushInstructionCache(GetCurrentProcess(), code, code_size) != FALSE;
     }
-    if (prepared) {
-        stage = "branch protection";
-        prepared = VirtualProtect(branch, sizeof(original), PAGE_EXECUTE_READWRITE, &previous) != FALSE;
-    }
     if (!prepared) {
         const DWORD error = GetLastError();
         VirtualFree(code, 0, MEM_RELEASE);
@@ -150,19 +201,23 @@ inline InstallResult install(uintptr_t base, uintptr_t end) {
     }
     uint8_t patch[] = {0xE9, 0, 0, 0, 0, 0x90, original[6], original[7]};
     rel32(patch + 1, reinterpret_cast<uintptr_t>(branch + 1), reinterpret_cast<uintptr_t>(code));
-    LONG64 expected, replacement;
-    std::memcpy(&expected, original, sizeof(expected));
-    std::memcpy(&replacement, patch, sizeof(replacement));
-    const auto replaced = InterlockedCompareExchange64(reinterpret_cast<volatile LONG64*>(branch),
-                                                        replacement, expected) == expected;
-    FlushInstructionCache(GetCurrentProcess(), branch, sizeof(patch));
-    DWORD unused = 0;
-    VirtualProtect(branch, sizeof(original), previous, &unused);
-    if (!replaced) {
-        VirtualFree(code, 0, MEM_RELEASE);
-        return {Install::failed, "branch changed before exchange", ERROR_RETRY};
+    const auto out = patch_aligned8(address, original, patch, allow_wine_xwc);
+    if (!out.succeeded()) {
+        if (!out.applied && !out.indeterminate()) {
+            VirtualFree(code, 0, MEM_RELEASE);
+        }
+        const auto state = (out.applied || out.indeterminate())
+            ? Install::indeterminate : Install::failed;
+        const char* fail_stage = out.unexpected_prev
+            ? "branch unexpected protection"
+            : (!(out.rwx_ok || out.xwc_ok)
+                   ? "branch protection"
+                   : (!out.applied ? (!out.restore_ok ? "branch restore" : "branch changed before exchange")
+                                   : (!out.flush_ok ? "branch cache flush" : "branch restore")));
+        return {state, fail_stage, out.error, out, {}, true, false};
     }
-    return {Install::installed, "complete", ERROR_SUCCESS};
+    return {Install::installed, out.used_xwc() ? "complete (xwc)" : "complete",
+            ERROR_SUCCESS, out, {}, true, false};
 }
 
 }  // namespace gallery_roster
