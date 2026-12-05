@@ -4,6 +4,7 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+- Safely snapshot relay hex logs, including empty or unreadable buffers, without changing transport behavior.
 - Document MinGW-w64 `relay/owwfd_relay.cpp` build steps, updated Proton
   verification scope and residual risks in `docs/PROTON_HELPER.md`, and link
   the manual Proton guide from `README.md`.
