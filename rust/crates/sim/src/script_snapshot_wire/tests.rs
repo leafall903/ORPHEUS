@@ -1,4 +1,5 @@
 use super::encode::write_mask;
+mod actor_rekey;
 mod arming;
 mod callouts;
 mod owner_instance_visibility;
@@ -3431,5 +3432,40 @@ fn project_next_reuses_arc_for_unchanged_instances_and_reprojects_on_mutation() 
     assert!(
         !std::sync::Arc::ptr_eq(&p2.instances[&1], &p3.instances[&1]),
         "mutated instance revision must allocate a fresh ProjectedInstance"
+    );
+}
+
+#[test]
+fn mapped_projection_reprojects_when_viewer_identity_changes() {
+    let graphs = GraphStore::from_json(
+        &serde_json::to_vec(&json!({
+            "version": 1, "graphs": [graph(1, vec![], json!([]), json!([]), json!([]), json!([]))],
+            "bodies": {}, "missing": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let codecs = CodecTable::from_json(CODECS).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let actor = 0xc018_0001;
+    let viewer = 0xa000_0303;
+    let mut root = Root::new(1, 1);
+    root.variables.insert(41, Value::Entity(actor));
+    let snapshot = initialize(
+        &graphs,
+        ENTITY,
+        Variables::new(),
+        vec![root],
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let mut before = encoder.project(&snapshot, View::Observer).unwrap();
+    before.resolve_entity_values(&|wire| if wire == actor { 0 } else { wire });
+    let mut after = encoder.project_next(&snapshot, &before).unwrap();
+    after.resolve_entity_values(&|wire| if wire == actor { viewer } else { wire });
+    assert_eq!(
+        after.instance_variables(1).unwrap().get(&41),
+        Some(&Value::Entity(viewer))
     );
 }

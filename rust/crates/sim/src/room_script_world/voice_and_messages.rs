@@ -64,7 +64,48 @@ impl RoomScriptWorld<'_> {
                 });
             return true;
         }
-        false
+        self.script_subject_send_message(source, target, message, parameters)
+    }
+
+    /// Subject-flavored rooms (pets, impact deployables, deployed mine
+    /// actors): route a directed authored message into the room's
+    /// script-request queue, exactly like the owner lane does. Eligibility
+    /// rides the frame's target table; the settle pass re-verifies
+    /// generation, liveness and routing when the request is applied.
+    fn script_subject_send_message(
+        &mut self,
+        source: Site,
+        target: u32,
+        message: u64,
+        parameters: &Variables,
+    ) -> bool {
+        let eligible = self
+            .subject_comp()
+            .is_some_and(|subject| subject.entity == source.entity && !subject.dead);
+        if !eligible {
+            return false;
+        }
+        let Some(frame) = self
+            .world
+            .get_resource::<super::components::ScriptEnvResource>()
+            .and_then(|env| env.spatial_frame.clone())
+        else {
+            return false;
+        };
+        let Some(mut outbox) = self
+            .world
+            .get_mut::<super::components::ScriptRequestsOutboxComponent>(self.subject)
+        else {
+            return false;
+        };
+        outbox.script_requests.queue_message(
+            &frame,
+            target,
+            RoomMessage {
+                id: message,
+                parameters: parameters.clone(),
+            },
+        )
     }
 
     pub(super) fn ecs_route_game_message(

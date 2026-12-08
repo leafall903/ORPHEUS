@@ -450,6 +450,12 @@ pub trait Context {
         None
     }
 
+    /// Body definition a hero guid deploys as (the reverse of `entity_hero`
+    /// over the pack's body records), used by hero-definition comparisons.
+    fn hero_definition(&mut self, _hero: u64) -> Option<u64> {
+        None
+    }
+
     fn entity_knockback_scale(&mut self, _entity: u32) -> f64 {
         1.0
     }

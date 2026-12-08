@@ -11,7 +11,24 @@ confirmed ordinary Venom Mine throws on walls, stairs, ceilings and floors
 in 104319 Practice Range. The follow-up for late-viewer identities, source
 feedback and target-filter admission is headless only; it has not been
 accepted on the original client. Prepared tests cover owner and observer
-creates, flight retirement, replacement, cooldown and poison. Enemy direct
+creates, flight retirement, replacement, cooldown and poison. The deployed
+actor's idle presentation and startup ability message now come from the
+authored entity record and the producer node in the volley on-spawn script
+through the regular graph host, the script outbox and the per-viewer stream
+(synthetic contract `venom-mine-ecs-presentation-v1`). The review
+follow-ups after the first presentation acceptance (focused
+shared-evaluator tests, malformed-versus-null and ambiguous-hero
+resolution, startup relay fault reporting, and the observer clean-frame
+fast path restored with an explicit actor-identity invalidation) changed
+input-error handling and the reprojection guard only, and the rebuilt
+binary carrying them (server build `0.1.1+r1051.790635fa.dev.fcd753bb`,
+based on `790635fa`) was accepted on the original 104319 client in
+Practice Range for exactly a Widowmaker ordinary wall throw — in-flight
+throw, landed wall orientation, deployed idle animation and the ability
+readiness arrow. Other scenarios — observer-side retirement, replacement
+and late-viewer joins — remain covered by prepared and headless tests
+only.
+Enemy direct
 and splash damage to deployed mines are not implemented, a dedicated mine
 HUD is unconfirmed, and poison settlement is verified offline only. Mounted
 Practice Range bots require enriched mode variables.

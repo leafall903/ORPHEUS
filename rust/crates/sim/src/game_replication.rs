@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Borrow,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     io,
     ops::Range,
     sync::Arc,
@@ -156,6 +156,13 @@ pub trait OwnerBodyRuntime: Send + Sync {
         sender: u32,
         message: RoomMessage,
     ) -> Result<usize, InitFault>;
+    fn receive_deployment_message(
+        &mut self,
+        _sender: u32,
+        _message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        Ok(0)
+    }
     fn set_entity_variable(
         &mut self,
         _variable: u32,
@@ -515,9 +522,25 @@ pub struct WorldDelivery {
     gate: Option<u32>,
     next_biotic_view: u32,
     /// Deployed Venom Mine actors this connection has been shown.
-    mine_seen: HashMap<u32, u32>,
+    mine_seen: HashMap<u32, MineView>,
+    mine_retiring: HashMap<u32, MineView>,
     mine_owner_handoffs: HashMap<u32, (ProjectileToken, u32)>,
     mine_observer_handoffs: HashMap<u32, (u64, u32)>,
+    /// The acknowledged actor-identity table each observer stream last
+    /// produced a clean snapshot under. Actor references resolve through
+    /// that table, which can change without the snapshot revision moving
+    /// (create acknowledgements, retirements), so a clean fast return also
+    /// requires the table to be unchanged since the snapshot was marked.
+    observer_clean_identities: HashMap<u32, BTreeSet<(u32, u32)>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MineView {
+    actor: u32,
+    generation: bevy_ecs::entity::Entity,
+    wire: u32,
+    create_sent: bool,
+    records_in_flight: u32,
 }
 
 struct ObjectiveView {

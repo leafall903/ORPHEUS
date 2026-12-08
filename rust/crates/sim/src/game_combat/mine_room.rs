@@ -94,6 +94,106 @@ pub(crate) struct DeployedMineComponent {
     pub(crate) script: u32,
     pub(crate) contract: MineContract,
     pub(crate) spawn_order: u64,
+    /// The frozen presentation VM (`ScriptRequestsOutboxComponent` + the
+    /// authored roots) started at deploy; drained once for the authored
+    /// producer message, then kept as the actor's presentation host. It is
+    /// deliberately never advanced per tick: arming, trigger and poison stay
+    /// with the room's mine scan, so the VM cannot double-apply gameplay.
+    pub(crate) host: Option<crate::script_init::Component>,
+    /// The actor's authored presentation baseline (entity record graph plus
+    /// the volley on-spawn script), projected for observers once and re-keyed
+    /// per viewer. Shared by every viewer of this actor.
+    pub(crate) baseline: Option<std::sync::Arc<crate::script_snapshot_wire::StaticSceneBaseline>>,
+    /// Set at deploy, cleared when the room pass arms the presentation on a
+    /// tick that carries a spatial frame (the handoff itself can land inside
+    /// a mid-tick relaunch stage where the frame is momentarily absent).
+    pub(crate) presentation_pending: bool,
+    pub(crate) startup_owner: Option<(u32, crate::game_replication::BodyId)>,
+}
+
+/// True for the room's deployed-actor identity block (see `DEPLOYED_FIRST`).
+/// Delivery uses this to recognize server-issued actor wires, which never
+/// carry a generation-stable meaning for a viewer that watched the handoff
+/// onto its own predicted projectile wire.
+pub(crate) fn is_deployed_identity(entity: u32) -> bool {
+    entity.wrapping_sub(DEPLOYED_FIRST) < DEPLOYED_SPAN
+}
+
+/// Attach the presentation host and its shared baseline to one live actor.
+pub(crate) fn set_mine_baseline(
+    world: &mut World,
+    wire: u32,
+    host: crate::script_init::Component,
+    baseline: crate::script_snapshot_wire::StaticSceneBaseline,
+) {
+    let baseline = std::sync::Arc::new(baseline);
+    let target = world
+        .iter_entities()
+        .find(|e| {
+            e.get::<DeployedMineComponent>()
+                .is_some_and(|m| m.entity == wire)
+        })
+        .map(|e| e.id());
+    if let Some(entity) = target {
+        if let Some(mut mine) = world.get_mut::<DeployedMineComponent>(entity) {
+            mine.host = Some(host);
+            mine.baseline = Some(baseline);
+        }
+    }
+}
+
+/// The shared observer baseline of one live actor, when its definition
+/// authored a presentation.
+pub(crate) fn mine_baseline_ecs(
+    world: &World,
+    wire: u32,
+) -> Option<std::sync::Arc<crate::script_snapshot_wire::StaticSceneBaseline>> {
+    world
+        .iter_entities()
+        .find(|e| {
+            e.get::<DeployedMineComponent>()
+                .is_some_and(|m| m.entity == wire)
+        })
+        .and_then(|e| e.get::<DeployedMineComponent>()?.baseline.clone())
+}
+
+/// The ECS entity carrying the live actor with this room wire.
+pub(crate) fn mine_ecs_entity(world: &World, wire: u32) -> Option<Entity> {
+    world
+        .iter_entities()
+        .find(|e| {
+            e.get::<DeployedMineComponent>()
+                .is_some_and(|m| m.entity == wire)
+        })
+        .map(|e| e.id())
+}
+
+/// Generation check for the room's deployed mine identity block: an entity
+/// carrying the actor component under this wire is the current generation.
+pub(crate) fn mine_generation_current(world: &World, wire: u32, entity: Entity) -> bool {
+    world
+        .get::<DeployedMineComponent>(entity)
+        .is_some_and(|mine| mine.entity == wire)
+}
+
+/// Discard presentation-host requests until a startup relay is validated.
+pub(crate) fn drain_mine_outboxes(world: &mut World) {
+    let actors: Vec<Entity> = world
+        .iter_entities()
+        .filter(|e| e.contains::<DeployedMineComponent>())
+        .map(|e| e.id())
+        .collect();
+    for entity in actors {
+        if let Some(mut outbox) =
+            world.get_mut::<crate::room_script_world::components::ScriptRequestsOutboxComponent>(
+                entity,
+            )
+        {
+            // No authored startup relay contract has been established yet.
+            // Discard all effects until a validated message can be selected.
+            outbox.script_requests.take();
+        }
+    }
 }
 
 /// One poison settlement entity in flight inside `RoomSimulation.world`.
@@ -116,6 +216,7 @@ pub(crate) struct MinePoisonComponent {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeployedMine {
     pub entity: u32,
+    pub(crate) generation: Entity,
     pub definition: u64,
     pub script: u32,
     pub position: [f64; 3],
@@ -256,8 +357,28 @@ pub(crate) fn deploy_mine_ecs(
         script: spawn.script,
         contract: *contract,
         spawn_order,
+        host: None,
+        baseline: None,
+        presentation_pending: true,
+        startup_owner: None,
     });
     Ok(wire)
+}
+
+/// Arm presentations for every deployed actor whose deploy tick carried no
+/// spatial frame. `RoomSimulation::room_script_requests` calls this once per
+/// tick before draining outboxes, so a deploy inside the projectile relaunch
+/// stage arms on the first tick the settle pipeline runs and never later.
+pub(crate) fn pending_presentation_mines(world: &World) -> Vec<u32> {
+    let mut wires: Vec<_> = world
+        .iter_entities()
+        .filter_map(|e| {
+            let mine = e.get::<DeployedMineComponent>()?;
+            mine.presentation_pending.then_some(mine.entity)
+        })
+        .collect();
+    wires.sort_unstable();
+    wires
 }
 
 /// One ECS scan pass per room tick: owner guards, arming, the trigger scan
@@ -410,6 +531,7 @@ pub(crate) fn live_mines_ecs(world: &World) -> Vec<DeployedMine> {
                 mine.spawn_order,
                 DeployedMine {
                     entity: mine.entity,
+                    generation: e.id(),
                     definition: mine.definition,
                     script: mine.script,
                     position: mine.position,

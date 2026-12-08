@@ -10,6 +10,16 @@ impl RoomSimulation {
         if self.spatial().spatial_frame.is_none() {
             return Ok(());
         }
+        // Deployed actors wait for a tick that carries a spatial frame to
+        // arm their presentation: the deploy itself can land inside the
+        // projectile relaunch stage, mid-tick, where the frame is momentarily
+        // absent. Arming here precedes the outbox drain below, so the authored
+        // producer message rides the very same settle pass it was born on.
+        let pending_mines = crate::game_combat::mine_room::pending_presentation_mines(&self.world);
+        for wire in pending_mines {
+            self.arm_mine_actor_presentation(wire, tick);
+            self.settle_mine_startup_relay(wire);
+        }
         let mut batches = Vec::new();
         let players: Vec<(u32, Entity)> = self
             .actors_index()
@@ -57,12 +67,77 @@ impl RoomSimulation {
                 batches.push((source, requests));
             }
         }
+        crate::game_combat::mine_room::drain_mine_outboxes(&mut self.world);
         for (source, requests) in batches {
             for request in requests {
                 self.settle_script_request(request, source, tick, now)?;
             }
         }
         Ok(())
+    }
+
+    fn settle_mine_startup_relay(&mut self, wire: u32) {
+        let Some(entity) = crate::game_combat::mine_room::mine_ecs_entity(&self.world, wire) else {
+            return;
+        };
+        let Some((script, controller, body_id)) = self
+            .world
+            .get_mut::<crate::game_combat::mine_room::DeployedMineComponent>(entity)
+            .and_then(|mut mine| {
+                mine.startup_owner
+                    .take()
+                    .map(|(controller, body)| (mine.script, controller, body))
+            })
+        else {
+            return;
+        };
+        let Some(body) = self
+            .player_body_by_owner(controller)
+            .filter(|body| body.id == body_id && body.owner == controller && body.alive())
+        else {
+            return;
+        };
+        let Some((graphs, _)) = self.deployable_graphs() else {
+            return;
+        };
+        let Some(actor) = graphs.graph(script) else {
+            return;
+        };
+        let Some(snapshot) = body.runtime.as_ref().and_then(|runtime| runtime.snapshot()) else {
+            return;
+        };
+        let Some(topic) = crate::game_combat::impact_mine::unique_startup_message(
+            actor,
+            snapshot
+                .instances
+                .values()
+                .filter_map(|instance| graphs.graph(instance.graph)),
+        ) else {
+            return;
+        };
+        if !crate::game_combat::mine_room::mine_generation_current(&self.world, wire, entity) {
+            return;
+        }
+        if let Some(runtime) = self
+            .player_body_by_owner_mut(controller)
+            .filter(|body| body.id == body_id && body.owner == controller && body.alive())
+            .and_then(|body| body.runtime.as_mut())
+        {
+            // The pending identity was consumed above, so a refused relay is
+            // reported exactly once for this deploy instead of vanishing.
+            if let Err(error) = runtime.receive_deployment_message(
+                wire,
+                RoomMessage {
+                    id: topic,
+                    parameters: Default::default(),
+                },
+            ) {
+                orpheus_core::log_warn!(
+                    "mine",
+                    "startup relay for actor {wire:08X} refused by the mounted body VM: {error}"
+                );
+            }
+        }
     }
 
     #[cfg(test)]
@@ -578,13 +653,15 @@ impl RoomSimulation {
     }
 
     pub(super) fn room_body_generation_current(&self, wire: u32, entity: Entity) -> bool {
-        self.actors_index()
-            .by_wire
-            .get(&wire)
-            .or_else(|| self.actors_index().players_by_wire.get(&wire))
-            .or_else(|| self.actors_index().pet_entities.get(&wire))
-            .or_else(|| self.actors_index().deployable_entities.get(&wire))
-            == Some(&entity)
+        crate::game_combat::mine_room::mine_generation_current(&self.world, wire, entity)
+            || self
+                .actors_index()
+                .by_wire
+                .get(&wire)
+                .or_else(|| self.actors_index().players_by_wire.get(&wire))
+                .or_else(|| self.actors_index().pet_entities.get(&wire))
+                .or_else(|| self.actors_index().deployable_entities.get(&wire))
+                == Some(&entity)
     }
 
     pub fn room_cue_listener_current(&self, owner: u32, listener: BodyId) -> bool {

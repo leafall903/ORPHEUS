@@ -1328,6 +1328,152 @@ fn enemy_hero_and_health_queries_preserve_known_and_unknown_entities() {
 }
 
 #[test]
+fn hero_definition_queries_separate_null_malformed_and_unresolved_authoring() {
+    #[derive(Clone)]
+    struct DefinitionFacts {
+        definition: Option<u64>,
+        hero_definition: Option<u64>,
+    }
+    impl Context for DefinitionFacts {
+        fn owner(&mut self) -> Value {
+            Value::Entity(0xc000_1000)
+        }
+        fn entity_definition(&mut self, entity: u32) -> Option<u64> {
+            if entity == 0xc000_1000 {
+                self.definition
+            } else {
+                None
+            }
+        }
+        fn hero_definition(&mut self, hero: u64) -> Option<u64> {
+            if hero == 0x02e0_0000_0000_0175 {
+                self.hero_definition
+            } else {
+                None
+            }
+        }
+    }
+    let known = DefinitionFacts {
+        definition: Some(0x0400_0000_0000_171c),
+        hero_definition: Some(0x0400_0000_0000_171c),
+    };
+    let unknown = DefinitionFacts {
+        definition: None,
+        hero_definition: None,
+    };
+    // Entity operand: the entity's own body definition, zero while unbound.
+    let by_entity = json!({
+        "$": "STU_94AED9DC",
+        "m_hero": {"$": "STU_B5A0CAF0"},
+        "m_resourceKey": null,
+    });
+    assert_eq!(
+        evaluate(&by_entity, &mut known.clone()),
+        Ok(Value::Asset(0x0400_0000_0000_171c))
+    );
+    assert_eq!(evaluate(&by_entity, &mut EmptyContext), Ok(Value::Asset(0)));
+    assert!(matches!(
+        evaluate(&by_entity, &mut unknown.clone()),
+        Err(EvalError::UnsupportedConfig(class)) if class == "STU_94AED9DC"
+    ));
+    assert_eq!(
+        evaluate(
+            &json!({"$":"STU_94AED9DC","m_hero":null,"m_resourceKey":null}),
+            &mut known.clone()
+        ),
+        Ok(Value::Asset(0)),
+        "an authored null operand is the neutral zero reference"
+    );
+
+    // Hero operand: the body definition that deploys as this hero. A pack
+    // without one answer (the ambiguous-lookup answer) is an error, not a
+    // silent zero.
+    let by_hero = json!({
+        "$": "STU_94AED9DC",
+        "m_hero": {
+            "$": "STUConfigVarIdentifier",
+            "m_identifier": "0x02E0000000000175",
+            "m_resourceKey": null,
+        },
+        "m_resourceKey": null,
+    });
+    assert_eq!(
+        evaluate(&by_hero, &mut known.clone()),
+        Ok(Value::Asset(0x0400_0000_0000_171c))
+    );
+    for mut context in [
+        unknown.clone(),
+        DefinitionFacts {
+            definition: Some(0x0400_0000_0000_171c),
+            hero_definition: None,
+        },
+    ] {
+        assert!(
+            matches!(
+                evaluate(&by_hero, &mut context),
+                Err(EvalError::UnsupportedConfig(class)) if class == "STU_94AED9DC"
+            ),
+            "an unresolved hero cannot collapse to zero"
+        );
+    }
+    assert_eq!(
+        evaluate(
+            &json!({
+                "$": "STU_94AED9DC",
+                "m_hero": {"$":"STU_ABB6C23E","m_EE729DCB":0,"m_resourceKey":null},
+                "m_resourceKey": null,
+            }),
+            &mut unknown.clone()
+        ),
+        Ok(Value::Asset(0)),
+        "an authored zero hero resolves to the zero definition"
+    );
+    let mut keyed = by_hero;
+    keyed["m_resourceKey"] = json!("0x0400000000000001");
+    assert!(evaluate(&keyed, &mut unknown.clone()).is_err());
+
+    // Definition literal: null is zero, a literal is its guid, and any
+    // other present shape is malformed authoring — never the zero sentinel.
+    assert_eq!(
+        evaluate(
+            &json!({"$":"STU_43CF7A79","m_entityDef":null,"m_resourceKey":null}),
+            &mut EmptyContext
+        ),
+        Ok(Value::Asset(0))
+    );
+    assert_eq!(
+        evaluate(
+            &json!({"$":"STU_43CF7A79","m_entityDef":"0x040000000000171C","m_resourceKey":null}),
+            &mut EmptyContext
+        ),
+        Ok(Value::Asset(0x0400_0000_0000_171c))
+    );
+    for malformed in [json!("not-a-guid"), json!(7), json!({"$": "STU_B5A0CAF0"})] {
+        assert!(
+            matches!(
+                evaluate(
+                    &json!({"$":"STU_43CF7A79","m_entityDef":malformed,"m_resourceKey":null}),
+                    &mut EmptyContext
+                ),
+                Err(EvalError::MalformedConfig(reason))
+                    if reason == "entity definition literal"
+            ),
+            "malformed authoring must not read as null: {malformed}"
+        );
+    }
+    // An absent operand reads like an authored null: the class's only
+    // fields form the literal shape, and the neutral zero definition wins
+    // over inventing a malformed value.
+    assert_eq!(
+        evaluate(
+            &json!({"$":"STU_43CF7A79","m_resourceKey":null}),
+            &mut EmptyContext
+        ),
+        Ok(Value::Asset(0))
+    );
+}
+
+#[test]
 fn body_health_queries_return_zero_only_for_explicit_unbound_targets() {
     struct HealthHost {
         variable: u32,

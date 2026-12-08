@@ -103,6 +103,15 @@ impl RoomSpatialFrame {
             .filter(|&hero| hero != 0)
     }
 
+    /// The body definition a room actor currently presents (the same admission
+    /// table the hero query reads), used by hero-definition config expressions.
+    pub fn actor_definition(&self, wire: u32) -> Option<u64> {
+        self.script_targets
+            .get(&wire)
+            .and_then(|body| body.model)
+            .map(|(definition, _)| definition)
+    }
+
     pub fn actor_voice_available(&self, source: u32) -> bool {
         self.actor_voice.is_some()
             && self

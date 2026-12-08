@@ -1688,6 +1688,7 @@ mod aim_samples;
 mod encounter_ecs;
 mod faulted_owner_vitals;
 mod junkenstein;
+mod mine_presentation;
 mod settled_bonus;
 mod swept_displacement;
 

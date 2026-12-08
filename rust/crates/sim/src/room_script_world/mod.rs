@@ -461,6 +461,23 @@ impl World for RoomScriptWorld<'_> {
     fn entity_hero(&self, site: Site, entity: u32) -> Option<u64> {
         self.ecs_entity_hero(site, entity)
     }
+    fn hero_definition(&self, _site: Site, hero: u64) -> Option<u64> {
+        // Reverse of the frame hero query over the pack's body records: the
+        // body definition authored to deploy as this hero. The query names
+        // only the hero, so two declarations of the same hero cannot be
+        // told apart and an ambiguous pack resolves to no definition.
+        let mut definition = None;
+        for (candidate, body) in self.graphs().bodies() {
+            if body.hero.as_deref().and_then(orpheus_core::parse_guid) != Some(hero) {
+                continue;
+            }
+            if definition.is_some() {
+                return None;
+            }
+            definition = Some(*candidate);
+        }
+        definition
+    }
     fn entity_knockback_scale(&self, site: Site, entity: u32) -> f64 {
         self.ecs_entity_knockback_scale(site, entity)
     }

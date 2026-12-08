@@ -411,7 +411,14 @@ impl WorldDelivery {
                     } else if view.cancelled {
                         true
                     } else {
-                        if base.is_some_and(|base| base.has_volley(&view.shot.volley)) {
+                        // For the source's own connection the volley lives in
+                        // this stream's projected deltas, not in the base
+                        // snapshot the state was later removed from: the shot
+                        // event itself came from the authoritative body VM,
+                        // so its presentation is live by construction.
+                        let presented = owner_ready_body == Some(source)
+                            || base.is_some_and(|base| base.has_volley(&view.shot.volley));
+                        if presented {
                             let update = view.launch()?;
                             super::delivery::ensure_script_chunk_fits(
                                 &update,

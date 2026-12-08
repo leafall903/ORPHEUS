@@ -365,6 +365,9 @@ pub trait World {
     fn entity_hero(&self, _site: Site, _entity: u32) -> Option<u64> {
         None
     }
+    fn hero_definition(&self, _site: Site, _hero: u64) -> Option<u64> {
+        None
+    }
     fn entity_knockback_scale(&self, _site: Site, _entity: u32) -> f64 {
         1.0
     }

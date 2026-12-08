@@ -64,6 +64,361 @@ fn forward(frame: u32) -> Command {
 }
 
 #[test]
+fn mine_baseline_transmits_the_viewer_rekeyed_snapshot() {
+    use crate::script_snapshot_wire::StaticSceneBaseline;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let source = 0xc018_0001;
+    let snapshot =
+        ProjectedSnapshot::scene(source, Variables::from([(41, ScriptValue::Entity(source))]));
+    let baseline = StaticSceneBaseline {
+        payload: encoder.full(&snapshot).unwrap(),
+        snapshot,
+    };
+    for viewer in [0xa000_0303, 0xb000_0404] {
+        let expected_snapshot = baseline.snapshot.for_scene_entity(viewer);
+        let expected_payload = encoder.full(&expected_snapshot).unwrap();
+        assert_ne!(baseline.payload.as_bytes(), expected_payload.as_bytes());
+        let expected = BodyStream::new(viewer)
+            .full(&expected_payload, expected_snapshot)
+            .unwrap();
+        let mut delivery = WorldDelivery::new(OWNER);
+        delivery.started = Some(FIRST_TICK);
+        delivery.created.insert(viewer);
+        let view = MineView {
+            actor: source,
+            generation: bevy_ecs::entity::Entity::from_raw(1),
+            wire: viewer,
+            create_sent: true,
+            records_in_flight: 0,
+        };
+        delivery.mine_seen.insert(source, view);
+        delivery
+            .present_mine_baseline(view, &baseline, &encoder)
+            .unwrap();
+        assert_eq!(delivery.queued.len(), 1);
+        let sent = Arc::clone(&delivery.queued[0]);
+        assert_eq!(sent.update, expected.update);
+        delivery.sent(&[0]);
+        delivery.acknowledge(outcome(Arc::clone(&sent), false), Duration::ZERO);
+        assert_eq!(delivery.queued.len(), 1);
+        assert_eq!(delivery.queued[0].update, expected.update);
+        assert!(Arc::ptr_eq(&sent, &delivery.queued[0]));
+    }
+}
+
+#[test]
+fn retired_mine_create_ack_must_not_acknowledge_a_reused_wire() {
+    let server = 0xc018_0001;
+    let viewer = 0xa000_0303;
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    let old = MineView {
+        actor: server,
+        generation: bevy_ecs::entity::Entity::from_raw(1),
+        wire: viewer,
+        create_sent: true,
+        records_in_flight: 0,
+    };
+    let new = MineView {
+        generation: bevy_ecs::entity::Entity::from_raw(2),
+        ..old
+    };
+    delivery.mine_seen.insert(server, old);
+    let old_create = Arc::new(Record {
+        update: EntityUpdate {
+            entity: viewer,
+            operation: Some(Operation::Create(Box::new(Create::new(1, vec![])))),
+            ..Default::default()
+        },
+        delivery: Delivery::MineActor {
+            view: old,
+            destroy: false,
+        },
+    });
+    delivery.mine_seen.remove(&server);
+    delivery.created.remove(&viewer);
+    delivery.mine_seen.insert(server, new);
+    delivery.acknowledge(outcome(old_create, true), Duration::ZERO);
+    assert!(
+        !delivery.created.contains(&viewer),
+        "an old create ACK cannot make a replacement generation ready"
+    );
+}
+
+#[test]
+fn mine_delivery_waits_for_retired_wire_destroy_and_retries_it() {
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(OWNER);
+    delivery.set_controller_data(100);
+    let viewer = 0xb000_0404;
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let first = simulation.live_mines()[0].entity;
+    delivery.mine_observer_handoffs.insert(first, (1, viewer));
+    delivery.sync_mines(&simulation).unwrap();
+    let create = delivery.ready()[0].tracked();
+    assert!(matches!(
+        create.update.operation,
+        Some(Operation::Create(_))
+    ));
+    delivery.sent(&[0]);
+
+    simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
+    let second = simulation.live_mines()[0].entity;
+    delivery.mine_observer_handoffs.insert(second, (2, viewer));
+    delivery.sync_mines(&simulation).unwrap();
+    assert!(!delivery.mine_seen.contains_key(&second));
+    assert!(
+        delivery.ready().is_empty(),
+        "destroy waits for the submitted create's delivery result"
+    );
+    delivery.acknowledge(outcome(Arc::clone(&create), true), Duration::ZERO);
+    assert!(!delivery.created.contains(&viewer));
+    let destroy = delivery.ready()[0].tracked();
+    assert!(matches!(destroy.update.operation, Some(Operation::Destroy)));
+    delivery.sent(&[0]);
+    delivery.sync_mines(&simulation).unwrap();
+    assert!(!delivery.mine_seen.contains_key(&second));
+    delivery.acknowledge(outcome(Arc::clone(&destroy), false), Duration::ZERO);
+    let retry = delivery.ready()[0].tracked();
+    assert!(Arc::ptr_eq(&destroy, &retry));
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(retry, true), Duration::ZERO);
+    delivery.sync_mines(&simulation).unwrap();
+    let replacement = delivery.ready()[0].tracked();
+    assert!(matches!(
+        replacement.update.operation,
+        Some(Operation::Create(_))
+    ));
+    assert_eq!(replacement.update.entity, viewer);
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(replacement, true), Duration::ZERO);
+    assert!(delivery.created.contains(&viewer));
+    delivery.acknowledge(outcome(destroy, true), Duration::ZERO);
+    assert!(delivery.created.contains(&viewer));
+}
+
+#[test]
+fn unsent_mine_retirement_does_not_require_destroy() {
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(OWNER);
+    delivery.set_controller_data(100);
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    delivery.sync_mines(&simulation).unwrap();
+    simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
+    delivery.sync_mines(&simulation).unwrap();
+    assert!(delivery.mine_retiring.is_empty());
+    assert_eq!(
+        delivery
+            .ready()
+            .iter()
+            .filter(|item| matches!(item.record.update.operation, Some(Operation::Create(_))))
+            .count(),
+        1
+    );
+    assert!(
+        !delivery
+            .ready()
+            .iter()
+            .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy)))
+    );
+}
+
+#[test]
+fn retired_mine_scene_receipts_do_not_advance_reused_wire_stream() {
+    use crate::script_snapshot_wire::StaticSceneBaseline;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let source = 0xc018_0001;
+    let wire = 0xa000_0303;
+    let old = MineView {
+        actor: source,
+        generation: bevy_ecs::entity::Entity::from_raw(1),
+        wire,
+        create_sent: true,
+        records_in_flight: 0,
+    };
+    let new = MineView {
+        generation: bevy_ecs::entity::Entity::from_raw(2),
+        ..old
+    };
+    let snapshot =
+        ProjectedSnapshot::scene(source, Variables::from([(41, ScriptValue::Entity(source))]));
+    let baseline = StaticSceneBaseline {
+        payload: encoder.full(&snapshot).unwrap(),
+        snapshot,
+    };
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(wire);
+    delivery.mine_seen.insert(source, old);
+    delivery
+        .present_mine_baseline(old, &baseline, &encoder)
+        .unwrap();
+    let old_record = delivery.ready()[0].tracked();
+    delivery.sent(&[0]);
+    delivery.scene_views.remove(&wire);
+    delivery.mine_seen.insert(source, new);
+    delivery
+        .present_mine_baseline(new, &baseline, &encoder)
+        .unwrap();
+    let new_record = delivery.ready()[0].tracked();
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(Arc::clone(&old_record), false), Duration::ZERO);
+    delivery.acknowledge(outcome(old_record, true), Duration::ZERO);
+    assert!(delivery.queued.is_empty());
+    assert!(delivery.scene_views[&wire].base().is_none());
+    delivery.acknowledge(outcome(new_record, true), Duration::ZERO);
+    assert!(delivery.scene_views[&wire].base().is_some());
+}
+
+#[test]
+fn mine_retirement_after_lost_create_and_late_viewer() {
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    let setup = |owner| {
+        let mut delivery = WorldDelivery::new(owner);
+        delivery.started = Some(FIRST_TICK);
+        delivery.created.insert(owner);
+        delivery.set_controller_data(100);
+        delivery
+    };
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let actor = simulation.live_mines()[0].entity;
+    let mut first = setup(OWNER);
+    first.sync_mines(&simulation).unwrap();
+    let create = first.ready()[0].tracked();
+    first.sent(&[0]);
+    let mut late = setup(OWNER + 10);
+    late.sync_mines(&simulation).unwrap();
+    assert!(late.mine_seen.contains_key(&actor));
+    assert!(matches!(
+        late.ready()[0].record.update.operation,
+        Some(Operation::Create(_))
+    ));
+
+    simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
+    first.sync_mines(&simulation).unwrap();
+    assert!(
+        !first
+            .ready()
+            .iter()
+            .any(|r| matches!(r.record.update.operation, Some(Operation::Destroy)))
+    );
+    first.acknowledge(outcome(create, false), Duration::ZERO);
+    let destroy = first
+        .ready()
+        .into_iter()
+        .find(|r| matches!(r.record.update.operation, Some(Operation::Destroy)))
+        .expect("resolved lost create releases retirement");
+    assert_eq!(destroy.record.update.entity, actor);
+    late.sync_mines(&simulation).unwrap();
+    assert!(!late.mine_seen.contains_key(&actor));
+    assert!(
+        late.mine_retiring.is_empty(),
+        "late viewer never sent the old create"
+    );
+}
+
+#[test]
+fn delayed_mine_updates_cannot_overtake_destroy() {
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(OWNER);
+    delivery.set_controller_data(100);
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    delivery.sync_mines(&simulation).unwrap();
+    let create = delivery.ready()[0].tracked();
+    let update = delivery.ready()[1].tracked();
+    delivery.sent(&[0, 1]);
+    delivery.acknowledge(outcome(create, true), Duration::ZERO);
+    simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
+    delivery.sync_mines(&simulation).unwrap();
+    assert!(
+        !delivery
+            .ready()
+            .iter()
+            .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy))),
+        "destroy waits for in-flight update"
+    );
+    delivery.acknowledge(outcome(update, false), Duration::ZERO);
+    assert!(
+        delivery
+            .ready()
+            .iter()
+            .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy)))
+    );
+}
+
+#[test]
 fn bot_health_replaces_stale_packets_and_respawn_keeps_creation_order() {
     use crate::{
         game_bots::BOT_ENTITY,
@@ -277,6 +632,122 @@ fn enemy_observer_waits_for_identity_and_retries_the_exact_baseline() {
     assert!(world.scene_views[&entity].base().is_some());
     world.clear();
     assert!(world.scene_views.is_empty());
+}
+
+/// The observer clean-frame fast path returns only while this viewer's
+/// acknowledged actor-identity table is unchanged as well: a create
+/// acknowledgement moves the table without moving the snapshot revision,
+/// and the next projection must re-resolve the actor reference.
+#[test]
+fn observer_clean_frames_skip_until_actor_identities_move() {
+    use crate::{
+        game_combat::RoomSimulation,
+        script_enemy::{EnemySpawn, fixture},
+        script_snapshot_wire::SceneProjection,
+        script_wire::Variables,
+    };
+    let (graphs, codecs, definition, request) = fixture(false);
+    let mut room = RoomSimulation::new(Vec::new()).unwrap();
+    let entity = room
+        .create_enemy(EnemySpawn {
+            graphs: Arc::clone(&graphs),
+            codecs: Arc::clone(&codecs),
+            definition: &definition,
+            request: &request,
+            mode: 0x0230_0000_0000_019f,
+            mode_variables: Arc::new(Variables::new()),
+            tick: 1000,
+            walk: crate::game_bots::BotWalk::default(),
+            gate: None,
+        })
+        .unwrap();
+    let mut script = Component::start(
+        Arc::clone(&graphs),
+        entity,
+        Variables::new(),
+        vec![Root::new(1, 42)],
+        1000,
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let mut world = WorldDelivery::new(0xa000_0100);
+    world.started = Some(1000);
+    world.create_bot(room.take_created().pop().unwrap());
+    let project = |world: &mut WorldDelivery, script: &Component| {
+        world
+            .present_scene_script(SceneProjection {
+                snapshot: script.snapshot().unwrap(),
+                encoder: SnapshotEncoder::new(&graphs, &codecs),
+            })
+            .unwrap();
+    };
+    project(&mut world, &script);
+    let create = world.ready()[0].tracked();
+    world.sent(&eligible(&world));
+    world.acknowledge(outcome(create, true), Duration::ZERO);
+    let baseline = world.ready()[0].tracked();
+    world.sent(&eligible(&world));
+    world.acknowledge(outcome(baseline, true), Duration::ZERO);
+    // The scene names a deployed actor the viewer cannot see yet: the
+    // reference resolves to zero and rides the delta.
+    script
+        .set_entity_variable(
+            12345,
+            crate::script_wire::Value::Entity(0xc018_0001),
+            &mut EmptyWorld,
+        )
+        .unwrap();
+    project(&mut world, &script);
+    let delta = world.ready()[0].tracked();
+    assert!(matches!(delta.delivery, Delivery::SceneScript { last: 2 }));
+    world.sent(&eligible(&world));
+    world.acknowledge(outcome(delta, true), Duration::ZERO);
+    project(&mut world, &script);
+    assert!(world.ready().is_empty());
+    assert_eq!(
+        world.observer_clean_identities.get(&entity),
+        Some(&Default::default()),
+        "the clean frame is marked against the empty identity table"
+    );
+    // Unchanged table: the next clean frame keeps producing no traffic.
+    project(&mut world, &script);
+    assert!(world.ready().is_empty());
+    // The viewer acknowledges the actor create. The table moves while the
+    // snapshot revision does not, so the next pass must re-resolve.
+    let view = MineView {
+        actor: 0xc018_0001,
+        generation: bevy_ecs::entity::Entity::from_raw(7),
+        wire: 0xa000_0303,
+        create_sent: true,
+        records_in_flight: 0,
+    };
+    world.mine_seen.insert(0xc018_0001, view);
+    world.created.insert(0xa000_0303);
+    project(&mut world, &script);
+    assert_eq!(
+        world.ready().len(),
+        1,
+        "an identity transition must reproject even at an unchanged revision"
+    );
+    let rekeyed = world.ready()[0].tracked();
+    assert!(matches!(rekeyed.delivery, Delivery::SceneScript { .. }));
+    world.sent(&eligible(&world));
+    world.acknowledge(outcome(rekeyed, true), Duration::ZERO);
+    project(&mut world, &script);
+    assert!(world.ready().is_empty());
+    assert_eq!(
+        world.observer_clean_identities.get(&entity).cloned(),
+        Some(std::collections::BTreeSet::from([(
+            0xc018_0001,
+            0xa000_0303
+        )])),
+        "the clean frame now rides the moved table"
+    );
+    project(&mut world, &script);
+    assert!(world.ready().is_empty());
+    world.clear();
+    assert!(world.observer_clean_identities.is_empty());
 }
 
 #[test]

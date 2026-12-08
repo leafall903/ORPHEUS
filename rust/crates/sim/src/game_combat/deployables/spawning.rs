@@ -106,6 +106,15 @@ impl RoomSimulation {
             .filter_map(|(_, dep)| dep.observer_baseline.as_ref())
     }
 
+    /// The shared authored idle baseline of one deployed mine actor, by its
+    /// room actor wire. Delivery re-keys it per viewer.
+    pub fn mine_baseline(
+        &self,
+        wire: u32,
+    ) -> Option<std::sync::Arc<crate::script_snapshot_wire::StaticSceneBaseline>> {
+        crate::game_combat::mine_room::mine_baseline_ecs(&self.world, wire)
+    }
+
     pub(in crate::game_combat) fn deployable_graphs(&self) -> Option<(Arc<GraphStore>, u64)> {
         self.config()
             .script_graphs

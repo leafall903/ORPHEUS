@@ -8,6 +8,18 @@ renumbered graphs. The server rejects different filters or mismatched scopes
 instead of replacing them with its own targeting policy. The room regression
 checks second-peer poison feedback and adjacent-tick damage settlement.
 
+The Rust-only [Venom Mine ECS presentation fixture](../fixtures/behavior/venom-mine-ecs-presentation-v1.json)
+pins how the deployed actor composes its presentation from authored records:
+the definition's entity record supplies the idle graph, the volley on-spawn
+script carries the producer `STUStatescriptActionSendGameMessage` addressed
+through a renumbered dynamic variable, and the room seeds only the creator
+body wire into that variable. The tests check one producer message per deploy
+sent by the actor's own wire through the script outbox, the frozen shared
+idle baseline (the host never advances after deploy), the pre-acknowledgement
+collapse of an unseen actor reference, the per-viewer re-key onto the handoff
+wire a viewer actually saw, replacement, retirement and the plain-gameplay
+degradation of a definition without an entity record.
+
 The Rust [custom-room creation contract](../fixtures/behavior/custom-room-create-v1.json) compares 104319 default room settings, roster, and leave message bodies against the Python reference using a synthetic player and room.
 
 The Rust-only [custom-room edit contract](../fixtures/behavior/custom-room-edits-v1.json) exercises the encrypted 104319 lobby connection. It checks account and slot validation, automatic seating, room and team names, and a multipart save with an ordered hero override. It verifies the previous settings remain visible during upload and checks both a preset refresh and an update within the same preset.

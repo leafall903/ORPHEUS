@@ -151,6 +151,65 @@ impl ProjectedSnapshot {
         }
     }
 
+    /// Re-key a shared deployed-actor baseline onto the entity wire this
+    /// viewer acknowledged: the room may have handed the actor's identity to
+    /// the creator's own projectile wire (or an observed-batch wire), so the
+    /// projection is authored once against the server wire and re-keyed per
+    /// viewer. References the actor itself owned in its variables follow the
+    /// re-key; every other identity was authored room-global and stays.
+    pub(crate) fn for_scene_entity(&self, entity: u32) -> Self {
+        let mut clone = self.clone();
+        if entity == clone.entity {
+            return clone;
+        }
+        let previous = std::mem::replace(&mut clone.entity, entity);
+        clone.resolve_entity_values(&|wire| if wire == previous { entity } else { wire });
+        clone
+    }
+
+    /// Rewrite every entity reference in the projected values through a
+    /// viewer-local identity resolver. Used when a snapshot names a
+    /// server-owned actor whose identity the viewer acknowledged under a
+    /// different wire (the projectile-to-actor handoff); the resolver
+    /// collapses unknown wires to zero, the same neutral value an entity
+    /// reference the viewer cannot see carries.
+    pub(crate) fn resolve_entity_values(&mut self, resolve: &impl Fn(u32) -> u32) {
+        fn apply(value: &mut crate::script_wire::Value, resolve: &impl Fn(u32) -> u32) {
+            match value {
+                crate::script_wire::Value::Entity(entity) => *entity = resolve(*entity),
+                crate::script_wire::Value::Array(values) => {
+                    for value in values {
+                        apply(value, resolve);
+                    }
+                }
+                crate::script_wire::Value::Map(entries) => {
+                    for (key, value) in entries {
+                        apply(key, resolve);
+                        apply(value, resolve);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for value in self.variables.values.values_mut() {
+            apply(value, resolve);
+        }
+        for instance in self.instances.values_mut() {
+            let instance = Arc::make_mut(instance);
+            // A viewer-local projection is not a reusable source projection:
+            // the mapping can change without an authored instance revision.
+            instance.revision = 0;
+            for value in instance.variables.values.values_mut() {
+                apply(value, resolve);
+            }
+        }
+        for action in &mut self.callouts {
+            for value in action.values.values_mut() {
+                apply(value, resolve);
+            }
+        }
+    }
+
     pub(crate) fn mount(
         &mut self,
         id: u16,
@@ -232,6 +291,13 @@ impl ProjectedSnapshot {
 
     pub(crate) fn state_payload(&self, instance: u16, state: u16) -> Option<&StatePayload> {
         Some(&self.instances.get(&instance)?.states.get(&state)?.payload)
+    }
+
+    /// One entity-scoped projected value, used by per-viewer identity checks
+    /// on deployed-actor baselines and sender references.
+    #[cfg(test)]
+    pub(crate) fn entity_variable(&self, variable: u32) -> Option<&crate::script_wire::Value> {
+        self.variables.values.get(&variable)
     }
 
     pub fn acknowledged_callout(&self) -> u32 {

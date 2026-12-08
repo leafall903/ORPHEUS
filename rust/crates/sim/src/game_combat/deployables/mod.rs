@@ -264,6 +264,193 @@ impl RoomSimulation {
         )
         .ok()
     }
+
+    /// Start the authored presentation host of one deployed mine actor.
+    ///
+    /// The roots come from the definition's own entity record plus the volley
+    /// on-spawn script the handoff carries. Target variables are not inferred
+    /// from sender nodes; they must come from an authored startup binding.
+    /// The started VM then freezes into the actor's shared observer baseline
+    /// and is retained for the one outbox drain: the room's own mine scan,
+    /// not the VM, owns arming, trigger and poison.
+    pub(in crate::game_combat) fn arm_mine_actor_presentation(&mut self, wire: u32, tick: u32) {
+        use super::mine_room;
+        let Some(ecs_entity) = mine_room::mine_ecs_entity(&self.world, wire) else {
+            return;
+        };
+        let (definition, script, creator, team, position, pending, projected) = self
+            .world
+            .get::<mine_room::DeployedMineComponent>(ecs_entity)
+            .map(|mine| {
+                (
+                    mine.definition,
+                    mine.script,
+                    mine.body,
+                    mine.team,
+                    mine.position,
+                    mine.presentation_pending,
+                    mine.baseline.is_some(),
+                )
+            })
+            .expect("live mine record");
+        if projected || !pending {
+            return;
+        }
+        // The attempt consumes the pending flag once, whether or not this
+        // pack authored a presentation for the definition.
+        self.world
+            .get_mut::<mine_room::DeployedMineComponent>(ecs_entity)
+            .expect("live mine record")
+            .presentation_pending = false;
+        let Some((graphs, mode)) = self.deployable_graphs() else {
+            return;
+        };
+        let spatial_frame = self
+            .spatial()
+            .spatial_frame
+            .as_ref()
+            .map(|(_, frame)| Arc::clone(frame));
+        let body_opt = graphs
+            .entity_body(definition)
+            .or_else(|| graphs.bodies().get(&definition));
+        let mut graph_ids = Vec::new();
+        if let Some(body) = body_opt {
+            for binding in &body.graphs {
+                if let Some(gid) = binding.graph {
+                    if graphs.graph(gid).is_some() && !graph_ids.contains(&gid) {
+                        graph_ids.push(gid);
+                    }
+                }
+            }
+        }
+        if graph_ids.is_empty() {
+            // No entity record for the definition means no authored
+            // presentation: the actor deploys as plain gameplay, exactly as
+            // before this lane existed.
+            return;
+        }
+        if graphs.graph(script).is_some() && !graph_ids.contains(&script) {
+            graph_ids.push(script);
+        }
+        let roots: Vec<Root> = graph_ids
+            .into_iter()
+            .enumerate()
+            .map(|(idx, gid)| Root::new((idx + 1) as u16, gid))
+            .collect();
+        let hero = body_opt
+            .and_then(|body| body.hero.as_deref())
+            .and_then(orpheus_core::parse_guid)
+            .or_else(|| {
+                self.actors_index()
+                    .players_by_wire
+                    .get(&creator)
+                    .and_then(|&e| self.world.get::<PlayerBodyState>(e))
+                    .map(|p| p.hero)
+            })
+            .unwrap_or(0);
+        let mut env =
+            crate::room_script_world::components::ScriptEnvResource::new(Arc::clone(&graphs), mode);
+        env.spatial_frame = spatial_frame;
+        env.frame = tick;
+        env.free_for_all = self.config().free_for_all;
+        self.world.insert_resource(env);
+        self.world.entity_mut(ecs_entity).insert((
+            crate::room_script_world::components::ScriptSubjectComponent {
+                entity: wire,
+                controller: 0,
+                owner: creator,
+                hero,
+                body_definition: definition,
+                team: Some(team),
+                body_filter: 0,
+                pool_types_known: true,
+                dead: false,
+                placement_graphs: Vec::new(),
+                admits_velocity_ops: false,
+                admits_generic_runtime: true,
+                admits_generic_beam: true,
+                admits_dynamic_rigid_bodies_query: false,
+                admits_local_command_query: false,
+                in_transfer_startup: false,
+                controller_on_fire: false,
+                voice_variant_counter: 0,
+                voice_cooldowns: std::collections::BTreeMap::new(),
+            },
+            crate::room_script_world::components::ScriptPoseComponent {
+                position,
+                ..Default::default()
+            },
+            crate::room_script_world::components::ScriptVitalsComponent {
+                vitals: Vitals::new(0.0, 0.0, 0.0),
+                death_source: None,
+            },
+            crate::room_script_world::components::ScriptRequestsOutboxComponent::default(),
+        ));
+        let started = {
+            let mut host =
+                crate::room_script_world::RoomScriptWorld::new(&mut self.world, ecs_entity);
+            Component::start_with_public_schema(
+                graphs,
+                wire,
+                Variables::new(),
+                roots,
+                tick,
+                &mut host,
+                MAX_INIT_WORK,
+            )
+        };
+        let mut component = match started {
+            Ok(component) => component,
+            Err(error) => {
+                eprintln!(
+                    "mine actor {wire:08X}: authored presentation VM refused to start: {error}"
+                );
+                return;
+            }
+        };
+        // Run startup once to capture the presentation state; host requests
+        // are discarded separately and the validated relay is independent.
+        {
+            let mut host =
+                crate::room_script_world::RoomScriptWorld::new(&mut self.world, ecs_entity);
+            if let Err(error) = component.run_now(&mut host) {
+                eprintln!("mine actor {wire:08X}: deploy-time action chain failed: {error}");
+            }
+        }
+        let Some(snapshot) = component.snapshot() else {
+            eprintln!("mine actor {wire:08X}: presentation VM lost its snapshot",);
+            return;
+        };
+        let Some((store, codecs)) = self.script_graphs_and_codecs() else {
+            eprintln!("mine actor {wire:08X}: no codec table for the presentation projection",);
+            return;
+        };
+        let encoder = crate::script_snapshot_wire::SnapshotEncoder::new(store, codecs);
+        let projected = match encoder.project(snapshot, crate::script_snapshot_wire::View::Observer)
+        {
+            Ok(projected) => projected,
+            Err(error) => {
+                eprintln!("mine actor {wire:08X}: idle baseline does not project: {error}");
+                return;
+            }
+        };
+        let payload = match encoder.full(&projected) {
+            Ok(payload) => payload,
+            Err(error) => {
+                eprintln!("mine actor {wire:08X}: idle baseline does not encode: {error}");
+                return;
+            }
+        };
+        mine_room::set_mine_baseline(
+            &mut self.world,
+            wire,
+            component,
+            crate::script_snapshot_wire::StaticSceneBaseline {
+                snapshot: projected,
+                payload,
+            },
+        );
+    }
 }
 
 /// CASC-derived (`0x003` entity blueprint) support for Mirror components:

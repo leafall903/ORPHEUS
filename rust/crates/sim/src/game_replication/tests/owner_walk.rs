@@ -2990,13 +2990,21 @@ impl MineLane {
             .map(|_| mine_bot_mounted(bot_z, health, bot_graphs))
             .unwrap_or_default();
         let (bytes, _trace_group) = prepared_bundle(false);
-        let store = GraphStore::from_json(&bytes).unwrap();
+        let store = std::sync::Arc::new(GraphStore::from_json(&bytes).unwrap());
         let root = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
-        let codecs = CodecTable::load(root.join("data/statescript_codecs_174.json")).unwrap();
+        let codecs = std::sync::Arc::new(
+            CodecTable::load(root.join("data/statescript_codecs_174.json")).unwrap(),
+        );
         let hero = prepared_widowmaker_hero();
-        let factory =
-            PlayerBodyFactory::from_body(Arc::new(store), Arc::new(codecs), 0, &hero, None, false)
-                .unwrap();
+        let factory = PlayerBodyFactory::from_body(
+            Arc::clone(&store),
+            Arc::clone(&codecs),
+            0,
+            &hero,
+            None,
+            false,
+        )
+        .unwrap();
         let id = avatar(1, 1);
         let frame = 100;
         let mover = Mover::new(
@@ -3051,6 +3059,14 @@ impl MineLane {
             .stream
             .create_arrived();
         let mut scene = PreparedScene::fixture_for_bots(bots);
+        // game_service attaches the room script stores before the first tick;
+        // the mine presentation host needs them on the same seam.
+        scene
+            .simulation_mut()
+            .set_script_graphs(Arc::clone(&store), 0x0590_0000_0000_0012);
+        scene
+            .simulation_mut()
+            .set_script_codecs(Arc::clone(&codecs));
         if let Some(wall_z) = wall {
             // The same authored-shape panel the full-kit hook lane registers
             // on the scene's ray slot (fixture_for_bots keeps the queries
@@ -3064,7 +3080,18 @@ impl MineLane {
                 .unwrap()
                 .into();
             scene.fixture_set_movement_probe(Arc::clone(&panel));
-            scene.fixture_set_combat_rays(panel);
+            scene.fixture_set_combat_rays(Arc::clone(&panel));
+            // scene_assets' attach seam: the same room-spatial-frame enable
+            // the real server performs when the pack's graphs ask for it.
+            if store.uses_room_spatial_frame() {
+                scene.simulation_mut().enable_spatial_queries(
+                    false,
+                    Arc::clone(&panel),
+                    store
+                        .room_spatial_needs()
+                        .max(crate::script_graph::RoomSpatialNeeds::EntityTags),
+                );
+            }
         }
         scene
             .simulation_mut()
@@ -3247,6 +3274,11 @@ impl MineLane {
             stream.arrived(chunk.last);
             observer.advance_observed_projectiles(*now).unwrap();
             delivery.advance_observed_projectiles(*now).unwrap();
+            // game_service's per-tick settlement (room.rs `bots.finish_tick`):
+            // deployables, authored script requests, environment, respawn.
+            // The mine presentation arms inside this pass.
+            let (mining, queries) = scene.bot_simulation();
+            mining.finish_tick(&queries, *now, room_now).unwrap();
             delivery.sync_mines(scene.simulation()).unwrap();
             observer.sync_mines(scene.simulation()).unwrap();
             delivery.prepare_body_updates(scene.simulation_mut());
@@ -3546,6 +3578,201 @@ fn assert_deployed_mine_payload(updates: &[EntityUpdate], surface: &str) {
     }
     assert!(!reader.bit().unwrap()); // no velocity
     reader.advance(len - (reader.position() - start)).unwrap();
+}
+
+#[test]
+#[ignore = "requires an authorized 104319 runtime pack carrying the deployed-definition entity record at ORPHEUS_RUNTIME_DIR"]
+fn prepared_venom_mine_deploy_projects_frozen_idle_baseline_and_arrow_message() {
+    use crate::script_init::Snapshot;
+    use crate::script_wire::Value;
+
+    let mut lane = MineLane::full_kit(2.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    let actor = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .map(|mine| mine.entity)
+        .expect("the mine deploys an actor");
+    let known_wires: Vec<u32> = lane
+        .deployed_creates()
+        .iter()
+        .map(|&(wire, _)| wire)
+        .chain(std::iter::once(actor))
+        .collect();
+    let mentions_actor = move |snapshot: &Snapshot| {
+        let hit = |value: &Value| matches!(value, Value::Entity(id) if known_wires.contains(id));
+        snapshot.variables.values().any(hit)
+            || snapshot
+                .instances
+                .values()
+                .any(|instance| instance.graph == 0x0056 && instance.variables.values().any(hit))
+            || snapshot
+                .resolved_bindings
+                .values()
+                .any(|value| matches!(value, Value::Entity(id) if known_wires.contains(id)))
+    };
+    let mentions_room_actor = |snapshot: &Snapshot| {
+        snapshot.instances.values().any(|instance| {
+            instance.graph == 0x0056
+                && instance
+                    .variables
+                    .values()
+                    .any(|value| matches!(value, Value::Entity(id) if *id == actor))
+        })
+    };
+    assert!(
+        !mentions_room_actor(
+            lane.scene
+                .simulation()
+                .player_body(lane.id)
+                .unwrap()
+                .runtime
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .unwrap()
+        ),
+        "the creator body cannot name an actor that has not announced itself yet"
+    );
+    // The presentation arms on the first settle pass after the deploy tick
+    // (the handoff itself runs mid-tick, where no spatial frame is published).
+    lane.step(0);
+    // (1) The definition's entity record in this pack yields the frozen idle
+    // baseline, built over the record's presentation root plus the volley
+    // on-spawn script root (the authored two-root shape `0057` + `25B4`).
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(actor)
+        .expect("the pack's entity record yields the deployed idle baseline");
+    assert!(
+        baseline.snapshot.has_graph(0x0057) && baseline.snapshot.has_graph(0x25B4),
+        "the host runs both authored roots"
+    );
+    // (2) The arrow message arrives at the thrower's body VM: the `0056`
+    // listener stores the sender, so the actor's room identity appears in the
+    // owner snapshot. (The per-viewer re-key of exactly this reference is
+    // pinned by the synthetic contract.)
+    let mut seen_in_owner_vm = false;
+    for _ in 0..8 {
+        lane.step(0);
+        let runtime = lane
+            .scene
+            .simulation()
+            .player_body(lane.id)
+            .unwrap()
+            .runtime
+            .as_ref()
+            .unwrap();
+        if mentions_actor(runtime.snapshot().unwrap()) {
+            seen_in_owner_vm = true;
+            break;
+        }
+    }
+    assert!(
+        seen_in_owner_vm,
+        "the authored producer message reaches the thrower's body VM"
+    );
+    // (3) The owner's acknowledged create is followed by exactly one script
+    // section carrying the baseline.
+    let owner_wire = lane
+        .deployed_creates()
+        .first()
+        .map(|(entity, _)| *entity)
+        .expect("the owner saw the actor create");
+    let sections: Vec<_> = lane
+        .delivered
+        .iter()
+        .filter(|record| record.entity == owner_wire && record.chunk.is_some())
+        .collect();
+    assert_eq!(
+        sections.len(),
+        1,
+        "one idle section for the acknowledged actor"
+    );
+    // (4) A viewer that joins after the deploy still receives create-then-
+    // section on its own acknowledged wire (late join through the same pass).
+    let mut late = WorldDelivery::new(OWNER + 7);
+    late.started = Some(lane.now);
+    late.input.processed = Some(lane.now);
+    late.created.insert(OWNER + 7);
+    late.set_controller_data(lane.now);
+    late.remote_players
+        .insert(lane.id.entity, (lane.id, BotLifetime::Live));
+    late.created.insert(lane.id.entity);
+    let mut late_updates = Vec::new();
+    for _ in 0..2 {
+        lane.scene
+            .simulation_mut()
+            .prepare_spatial_frame(lane.now + 1)
+            .unwrap();
+        lane.step(0);
+        late.sync_mines(lane.scene.simulation()).unwrap();
+        MineLane::deliver(&mut late, &mut late_updates, lane.now);
+    }
+    let late_actor = late
+        .mine_seen
+        .get(&actor)
+        .map(|view| view.wire)
+        .expect("the late viewer reconciles the live actor");
+    assert!(
+        late_updates.iter().any(|record| record.entity == late_actor
+            && matches!(
+                &record.operation,
+                Some(crate::world::Operation::Create(create))
+                    if create.definition == PREPARED_MINE.deploy_definition
+            )),
+        "the late join receives the actor create on its own wire"
+    );
+    let late_sections: Vec<_> = late_updates
+        .iter()
+        .filter(|record| record.entity == late_actor && record.chunk.is_some())
+        .collect();
+    assert_eq!(
+        late_sections.len(),
+        1,
+        "the baseline follows once on the acknowledged late-join wire"
+    );
+    // (5) The host is presentation-only: the baseline is a single frozen
+    // snapshot and further room work neither re-projects it nor re-sends it.
+    for _ in 0..8 {
+        lane.step(0);
+        late.sync_mines(lane.scene.simulation()).unwrap();
+        MineLane::deliver(&mut late, &mut late_updates, lane.now);
+    }
+    assert!(
+        Arc::ptr_eq(
+            &baseline,
+            &lane
+                .scene
+                .simulation()
+                .mine_baseline(actor)
+                .expect("the baseline survives")
+        ),
+        "the room keeps one frozen baseline"
+    );
+    assert_eq!(
+        late_updates
+            .iter()
+            .filter(|record| record.entity == late_actor && record.chunk.is_some())
+            .count(),
+        1,
+        "the frozen host emits no further sections"
+    );
 }
 
 #[test]

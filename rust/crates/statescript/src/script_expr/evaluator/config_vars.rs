@@ -353,6 +353,47 @@ impl Evaluator {
                     _ => return Err(EvalError::UnsupportedConfig(class.into())),
                 }
             }
+            // Hero-definition query over an entity operand (`Hero of Entity`,
+            // authored with the operand under `m_hero`); same value space as
+            // `STU_1A3FA5B0`, which carries the operand under `m_entity`.
+            "STU_94AED9DC"
+                if native_fields(config, &["m_hero", "m_resourceKey"])
+                    && child(config, "m_resourceKey").is_null() =>
+            {
+                match self.config(child(config, "m_hero"), context, nested)? {
+                    Value::Entity(entity) if valid_entity(entity) => Value::Asset(
+                        context
+                            .entity_definition(entity)
+                            .ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?,
+                    ),
+                    Value::Asset(hero) if hero != 0 => Value::Asset(
+                        context
+                            .hero_definition(hero)
+                            .ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?,
+                    ),
+                    Value::Entity(_) | Value::Null | Value::Asset(0) => Value::Asset(0),
+                    _ => return Err(EvalError::UnsupportedConfig(class.into())),
+                }
+            }
+            "STU_43CF7A79"
+                if native_fields(config, &["m_entityDef", "m_resourceKey"])
+                    && child(config, "m_resourceKey").is_null() =>
+            {
+                // Entity-definition literal: the configured body definition
+                // as an asset, comparable with hero/definition query results.
+                // An authored null is "no definition"; a present operand that
+                // is not a definition literal is malformed authoring, not the
+                // null sentinel.
+                let operand = child(config, "m_entityDef");
+                if operand.is_null() {
+                    Value::Asset(0)
+                } else {
+                    Value::Asset(
+                        resource(operand)
+                            .ok_or(EvalError::MalformedConfig("entity definition literal"))?,
+                    )
+                }
+            }
             "STUConfigVarTexture"
                 if native_fields(config, &["m_texture", "m_resourceKey"])
                     && child(config, "m_resourceKey").is_null() =>

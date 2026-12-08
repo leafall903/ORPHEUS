@@ -69,7 +69,14 @@ pub(super) enum Delivery {
         token: ProjectileToken,
     },
     BioticCreate,
-    MineActor,
+    MineActor {
+        view: MineView,
+        destroy: bool,
+    },
+    MineScene {
+        view: MineView,
+        last: u32,
+    },
     BioticFrame {
         last: u32,
     },
@@ -172,8 +179,10 @@ impl WorldDelivery {
             gate: None,
             next_biotic_view: FIRST_BIOTIC_VIEW,
             mine_seen: HashMap::new(),
+            mine_retiring: HashMap::new(),
             mine_owner_handoffs: HashMap::new(),
             mine_observer_handoffs: HashMap::new(),
+            observer_clean_identities: HashMap::new(),
         }
     }
 
@@ -231,6 +240,11 @@ impl WorldDelivery {
         self.scene_views.clear();
         self.retiring_nameplate_chunks.clear();
         self.observed_projectiles = Default::default();
+        self.mine_seen.clear();
+        self.mine_retiring.clear();
+        self.mine_owner_handoffs.clear();
+        self.mine_observer_handoffs.clear();
+        self.observer_clean_identities.clear();
         self.bot_chunk_waited = false;
         self.last_sent_remote_movement = None;
         self.gate = None;
@@ -652,7 +666,27 @@ impl WorldDelivery {
                 .biotic_views
                 .get(&entity)
                 .is_some_and(|view| !view.retiring && !view.created),
-            Delivery::MineActor => true,
+            Delivery::MineActor { view, destroy } => {
+                if destroy {
+                    self.mine_retiring.get(&view.wire).is_some_and(|retiring| {
+                        retiring.actor == view.actor && retiring.generation == view.generation
+                    })
+                } else {
+                    self.mine_seen.get(&view.actor).is_some_and(|live| {
+                        live.actor == view.actor
+                            && live.generation == view.generation
+                            && live.wire == view.wire
+                    })
+                }
+            }
+            Delivery::MineScene { view, last } => {
+                self.mine_seen.get(&view.actor).is_some_and(|live| {
+                    live.generation == view.generation && live.wire == view.wire
+                }) && self
+                    .scene_views
+                    .get(&view.wire)
+                    .is_some_and(|stream| stream.pending().any(|(pending, _, _)| pending == last))
+            }
             Delivery::BioticFrame { last } => self.biotic_views.get(&entity).is_some_and(|view| {
                 !view.retiring
                     && view.stream.latest_data() == last
@@ -692,6 +726,27 @@ impl WorldDelivery {
         let mut retry = Vec::new();
         for packet in report.packets {
             for record in packet.records {
+                if let Delivery::MineActor {
+                    view,
+                    destroy: false,
+                }
+                | Delivery::MineScene { view, .. } = record.delivery
+                {
+                    let current = self
+                        .mine_seen
+                        .get_mut(&view.actor)
+                        .filter(|current| {
+                            current.generation == view.generation && current.wire == view.wire
+                        })
+                        .or_else(|| {
+                            self.mine_retiring.get_mut(&view.wire).filter(|current| {
+                                current.actor == view.actor && current.generation == view.generation
+                            })
+                        });
+                    if let Some(current) = current {
+                        current.records_in_flight = current.records_in_flight.saturating_sub(1);
+                    }
+                }
                 if !self.current(&record) {
                     continue;
                 }
@@ -704,7 +759,10 @@ impl WorldDelivery {
                     );
                 }
                 match (packet.arrived, record.delivery) {
-                    (arrived, Delivery::SceneScript { last }) => {
+                    (
+                        arrived,
+                        Delivery::SceneScript { last } | Delivery::MineScene { last, .. },
+                    ) => {
                         if arrived {
                             self.retiring_nameplate_chunks
                                 .remove(&(record.update.entity, last));
@@ -880,7 +938,23 @@ impl WorldDelivery {
                             .expect("current field view")
                             .created = true;
                     }
-                    (true, Delivery::MineActor) => {}
+                    (
+                        true,
+                        Delivery::MineActor {
+                            view,
+                            destroy: true,
+                        },
+                    ) => {
+                        self.mine_retiring.remove(&view.wire);
+                    }
+                    (true, Delivery::MineActor { destroy: false, .. }) => {
+                        // The viewer has seen the actor create: the entity is
+                        // live for it, so its idle presentation section and its
+                        // sender references may now name this wire.
+                        if matches!(record.update.operation, Some(Operation::Create(_))) {
+                            self.created.insert(record.update.entity);
+                        }
+                    }
                     (true, Delivery::BioticFrame { last }) => {
                         self.biotic_views
                             .get_mut(&record.update.entity)
@@ -988,12 +1062,22 @@ impl WorldDelivery {
                     return None;
                 }
                 match record.delivery {
+                    Delivery::MineActor {
+                        view,
+                        destroy: true,
+                    } if self
+                        .mine_retiring
+                        .get(&view.wire)
+                        .is_some_and(|retiring| retiring.records_in_flight != 0) =>
+                    {
+                        return None;
+                    }
                     Delivery::ParticipantDestroy
                         if !self.created.contains(&record.update.entity) =>
                     {
                         return None;
                     }
-                    Delivery::SceneScript { last }
+                    Delivery::SceneScript { last } | Delivery::MineScene { last, .. }
                         if !self
                             .scene_views
                             .get(&record.update.entity)
@@ -1089,9 +1173,25 @@ impl WorldDelivery {
         }
         for &index in indexes {
             let record = &self.queued[index];
-            if let Delivery::SceneScript { last } = record.delivery {
+            if let Delivery::SceneScript { last } | Delivery::MineScene { last, .. } =
+                record.delivery
+            {
                 if let Some(stream) = self.scene_views.get_mut(&record.update.entity) {
                     stream.sent(last);
+                }
+            }
+            if let Delivery::MineActor {
+                view,
+                destroy: false,
+            }
+            | Delivery::MineScene { view, .. } = record.delivery
+            {
+                if let Some(current) = self.mine_seen.get_mut(&view.actor) {
+                    if current.generation == view.generation && current.wire == view.wire {
+                        current.create_sent |=
+                            matches!(record.update.operation, Some(Operation::Create(_)));
+                        current.records_in_flight = current.records_in_flight.saturating_add(1);
+                    }
                 }
             }
         }

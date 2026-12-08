@@ -1,6 +1,25 @@
 use super::*;
 
 impl WorldDelivery {
+    /// The viewer's acknowledged actor identities: `(server wire, viewer
+    /// wire)` for every deployed actor whose create this viewer has
+    /// confirmed. References to deployed identities outside this table
+    /// collapse to zero — the same neutral value an entity reference beyond
+    /// the viewer's view already carries.
+    pub(in crate::game_replication) fn mine_identity_remap(&self) -> Vec<(u32, u32)> {
+        self.mine_seen
+            .iter()
+            .filter(|(server_wire, _)| {
+                crate::game_combat::mine_room::is_deployed_identity(**server_wire)
+            })
+            .filter_map(|(server_wire, view)| {
+                self.created
+                    .contains(&view.wire)
+                    .then_some((*server_wire, view.wire))
+            })
+            .collect()
+    }
+
     pub(in crate::game_replication) fn prepare_body_updates(
         &mut self,
         simulation: &mut RoomSimulation,
@@ -20,6 +39,17 @@ impl WorldDelivery {
             return;
         };
         let created = self.created.contains(&id.entity);
+        let remap = self.mine_identity_remap();
+        let resolve = move |wire: u32| -> u32 {
+            if crate::game_combat::mine_room::is_deployed_identity(wire) {
+                remap
+                    .iter()
+                    .find(|(server, _)| *server == wire)
+                    .map_or(0, |(_, viewer)| *viewer)
+            } else {
+                wire
+            }
+        };
         let (health, next) = {
             let Some(runtime) = simulation
                 .player_body_mut(id)
@@ -33,7 +63,7 @@ impl WorldDelivery {
                 .body_script
                 .as_mut()
                 .expect("checked body script")
-                .next_record(runtime, created);
+                .next_record(runtime, created, &resolve);
             (health, next)
         };
         self.publish_owner_health(simulation, id, health);
@@ -1122,6 +1152,46 @@ impl WorldDelivery {
             self.present_static_scene_baseline(baseline)?;
         }
         self.advance_observed_projectiles(tick)
+    }
+
+    /// Deliver one deployed mine actor's authored idle baseline to this
+    /// viewer. Unlike the bot/deployable pass, a mine actor is tracked in
+    /// `mine_seen`, not `bots_by_wire`, and its viewer wire may differ from
+    /// the room wire after the projectile handoff; the section rides the
+    /// viewer's acknowledged wire and re-keys the baseline onto it.
+    pub(in crate::game_replication) fn present_mine_baseline(
+        &mut self,
+        view: MineView,
+        baseline: &crate::script_snapshot_wire::StaticSceneBaseline,
+        encoder: &SnapshotEncoder<'_>,
+    ) -> io::Result<()> {
+        let wire = view.wire;
+        if !self.created.contains(&wire) {
+            return Ok(());
+        }
+        let stream = self
+            .scene_views
+            .entry(wire)
+            .or_insert_with(|| BodyStream::new(wire));
+        if stream.base().is_some() || stream.pending().next().is_some() {
+            return Ok(());
+        }
+        stream.create_arrived();
+        let snapshot = baseline.snapshot.for_scene_entity(wire);
+        let payload = encoder.full(&snapshot).map_err(invalid)?;
+        let chunk = stream.full(&payload, snapshot).map_err(invalid)?;
+        ensure_script_chunk_fits(
+            &chunk.update,
+            "mine idle baseline exceeds the datagram budget",
+        )?;
+        self.push(Record {
+            update: chunk.update,
+            delivery: Delivery::MineScene {
+                view,
+                last: chunk.last,
+            },
+        });
+        Ok(())
     }
 
     pub(in crate::game_replication) fn present_static_scene_baseline(
