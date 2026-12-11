@@ -173,6 +173,7 @@ pub(super) struct Evaluator {
 }
 
 mod config_vars;
+mod entity_filter;
 mod spatial_bytecode;
 
 impl Evaluator {
@@ -1204,6 +1205,29 @@ impl Evaluator {
                     direction
                         .filter(|parts| parts.iter().all(|part| part.is_finite()))
                         .ok_or(EvalError::UnavailableEntityDirection(entity))?,
+                )
+            }
+            // projectile-body anchor used by destination clearance and placed explosives.
+            "STU_0F9E2904" => {
+                if !native_fields(config, &["m_81A364DE"]) {
+                    return Err(EvalError::MalformedConfig(
+                        "expected one body anchor operand",
+                    ));
+                }
+                self.charge()?;
+                let Value::Entity(entity) =
+                    self.config(child(config, "m_81A364DE"), context, nested)?
+                else {
+                    return Err(EvalError::MalformedConfig("expected a bound entity"));
+                };
+                if !valid_entity(entity) {
+                    return Err(EvalError::UnavailableEntityPosition(entity));
+                }
+                Value::Vector(
+                    context
+                        .authored_position(entity)
+                        .filter(|point| point.iter().all(|axis| axis.is_finite()))
+                        .ok_or(EvalError::UnavailableEntityPosition(entity))?,
                 )
             }
             "STU_8CBDD81C" => {

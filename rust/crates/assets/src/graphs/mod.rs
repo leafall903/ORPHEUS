@@ -323,6 +323,8 @@ pub fn derive_with_progress(
     progress.report(7, 8, "target tags, mirror components & gzip");
     apply_target_tags_and_component92(&assets, &mut bundle_val)?;
     attach_entity_mirror_components(&assets, &mut bundle_val);
+    crate::raycast_receivers::attach_raycast_receivers(install, &mut bundle_val)?;
+    projectile_fields::attach_projectile_fields(&mut bundle_val);
 
     let text = serde_json::to_vec(&bundle_val).expect("JSON values serialize");
     let mut encoder = GzEncoder::new(Vec::new(), Compression::new(9));
@@ -1146,4 +1148,5 @@ impl<'a> GraphView<'a> {
 // ---------------------------------------------------------------------------
 
 mod extract;
+mod projectile_fields;
 use extract::*;

@@ -149,6 +149,8 @@ fn room_cues_reach_only_selected_live_player_generations() {
 fn request_frame(bodies: &[(u32, bool, bool)]) -> RoomSpatialFrame {
     let mut world = bevy_ecs::world::World::new();
     let mut target = |candidate_index, health, messages| RoomScriptTarget {
+        pet_owner: None,
+        creator_body: None,
         entity: world.spawn_empty().id(),
         hero: 0,
         model: None,
@@ -185,6 +187,7 @@ fn request_frame(bodies: &[(u32, bool, bool)]) -> RoomSpatialFrame {
             .map(|(index, &(wire, health, messages))| (wire, target(index, health, messages)))
             .collect(),
         player_wires: HashMap::new(),
+        persistent_messages: Vec::new(),
         ground: Arc::new(fixture_ground()),
         breakables: None,
         actor_voice: None,
@@ -193,6 +196,63 @@ fn request_frame(bodies: &[(u32, bool, bool)]) -> RoomSpatialFrame {
         captured_tick: 0,
         debug_rays: Arc::default(),
     }
+}
+
+#[test]
+fn play_on_pending_pet_is_bounded_and_keeps_queue_order() {
+    use crate::script_init::{PlayScript, Site};
+    #[derive(serde::Deserialize)]
+    struct Case {
+        owner: u32,
+        other: u32,
+        pending_pet: u32,
+        unrelated_target: u32,
+        definition: u64,
+        graph: u32,
+    }
+    let case: Case = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/pending-pet-script-v1.json"
+    ))
+    .unwrap();
+    let frame = request_frame(&[(case.owner, true, true), (case.other, true, true)]);
+    let site = Site {
+        entity: case.owner,
+        instance: 1,
+        graph: case.graph,
+        node: None,
+    };
+    let play = || PlayScript {
+        graph: case.graph,
+        source: case.owner,
+        policy: 0,
+        overrides: vec![],
+        parameters: vec![],
+        auto_retire: false,
+    };
+    let mut outbox = RoomScriptRequests::default();
+    assert!(!outbox.queue_play_script(&frame, site, case.pending_pet, play()));
+    assert!(outbox.queue_spawn_pet(
+        &frame,
+        case.owner,
+        case.pending_pet,
+        None,
+        case.definition,
+        None,
+        [0.0; 3],
+        0,
+        None,
+        None
+    ));
+    assert!(!outbox.queue_play_script(&frame, site, case.unrelated_target, play()));
+    assert!(outbox.queue_play_script(&frame, site, case.pending_pet, play()));
+    assert_eq!(outbox.work_len(), 2);
+    assert!(outbox.queue_health(&frame, case.other, -1.0));
+    assert!(!outbox.queue_play_script(&frame, site, case.pending_pet, play()));
+    for _ in 0..MAX_BODY_SCRIPT_REQUESTS - 3 {
+        assert!(outbox.queue_health(&frame, case.other, -1.0));
+    }
+    assert!(!outbox.queue_health(&frame, case.other, -1.0));
+    assert_eq!(outbox.work_len(), MAX_BODY_SCRIPT_REQUESTS);
 }
 
 #[test]
@@ -272,7 +332,7 @@ fn room_script_broadcast_is_ordered_and_atomic_at_capacity() {
             let requests = outbox.take();
             assert!(requests[..queued].iter().all(|request| {
                 request.wire == case.cue_only_listener
-                    && matches!(request.effect, ScriptEffect::Health(_))
+                    && matches!(request.effect, ScriptEffect::Health(_, _))
             }));
             let delivered: Vec<_> = requests[queued..]
                 .iter()

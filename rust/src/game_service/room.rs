@@ -769,8 +769,15 @@ impl Room {
                         MessageKind::MapLoaded => {
                             loading.mark_loaded(now);
                         }
-                        MessageKind::GameMessage if room.world.is_some() => {
-                            world.queue_game_message(tick, now, message);
+                        MessageKind::GameMessage => {
+                            if let Some(world_state) = &room.world {
+                                world.queue_game_message_with_heroes(
+                                    world_state.scene.heroes(),
+                                    tick,
+                                    now,
+                                    message,
+                                );
+                            }
                         }
                         MessageKind::WheelAction => {
                             if let Some(world_state) = &room.world {
@@ -1114,6 +1121,8 @@ impl Room {
             .values_mut()
             .filter_map(|member| member.peer.as_mut())
         {
+            peer.world
+                .retain_scripted_projectiles(world.scene.simulation(), tick);
             peer.world.sync_mines(world.scene.simulation())?;
         }
         for cue in player_cues {

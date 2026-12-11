@@ -486,7 +486,7 @@ pub(super) fn is_self_shield_recharge(node: &Node, state: u16) -> bool {
 pub(super) fn is_self_stat_timer(node: &Node) -> bool {
     if node.remote != -1
         || !field(&node.fields, "m_stats").is_null()
-        || !is_self_target(node, "m_targets")
+        || !is_stat_target(field(&node.fields, "m_targets"))
     {
         return false;
     }
@@ -503,32 +503,40 @@ pub(super) fn is_self_stat_timer(node: &Node) -> bool {
     }
 }
 
+fn is_stat_target(target: &Json) -> bool {
+    let variable_target = |target: &Json| {
+        native_dynamic_operand(target)
+            && field(target, "m_identifier")
+                .as_u64()
+                .is_some_and(|id| id != 0)
+    };
+    script_expr::native_shape(target, "STU_B5A0CAF0", None)
+        || variable_target(target)
+        || script_expr::native_entity_operand(target, "STU_0340A42A").is_some_and(|entity| {
+            script_expr::native_shape(entity, "STU_B5A0CAF0", None) || variable_target(entity)
+        })
+}
+
 pub(super) fn is_stat_action(node: &Node) -> bool {
     let fields = &node.fields;
-    let target = field(fields, "m_targets");
-    let has_variable_target = native_dynamic_operand(target)
-        && field(target, "m_identifier")
-            .as_u64()
-            .is_some_and(|id| id != 0);
     if !node.runs_on_server()
         || node.remote != -1
         || node.state.is_some()
         || node.is_state()
         || !node.is_action()
-        || !(is_self_target(node, "m_targets") || has_variable_target)
+        || !is_stat_target(field(fields, "m_targets"))
     {
         return false;
     }
     let stat = field(fields, "m_stat");
     let stats = field(fields, "m_stats");
     let is_stat = |value| asset_guid(value).is_some_and(|id| id >> 48 == 0x0860);
-    let stat_selection = if stat.is_null() {
-        stats
-            .as_array()
-            .is_some_and(|items| !items.is_empty() && items.iter().all(is_stat))
-    } else {
-        stats.is_null() && is_stat(stat)
-    };
+    let valid_list = stats
+        .as_array()
+        .is_some_and(|items| !items.is_empty() && items.iter().all(is_stat));
+    let stat_selection = (stat.is_null() || is_stat(stat))
+        && (stats.is_null() || valid_list)
+        && (!stat.is_null() || valid_list);
     let amount = field(fields, "m_amount");
     let output = field(fields, "m_outPlug");
     let output_states = field(output, "m_FF3DAF1E");
@@ -830,6 +838,26 @@ fn native_dynamic_operand(config: &Json) -> bool {
     field(config, "$").as_str() == Some("STUConfigVarDynamic")
         && script_expr::native_fields(config, &["m_identifier", "m_60DB8F99"])
         && script_expr::dynamic(config).is_ok_and(|value| value.is_some())
+}
+
+/// A compiled zero curve has no velocity contribution. Keep its authored
+/// lifetime instead of substituting a launch or a ground-contact timeout.
+pub(in crate::script_init) fn is_zero_motion_curve(node: &Node) -> bool {
+    let source = field(&node.fields, "m_E16940C4");
+    let curve = field(source, "m_compiled");
+    let Some(times) = field(curve, "m_timeKeys").as_array() else {
+        return false;
+    };
+    let Some(values) = field(curve, "m_valueKeys").as_array() else {
+        return false;
+    };
+    source.get("$").and_then(Json::as_str) == Some("STUAnimCurve")
+        && curve.get("$").and_then(Json::as_str) == Some("STUAnimCurveCompiled")
+        && !times.is_empty()
+        && times.len() == values.len()
+        && times.iter().all(|v| v.as_f64().is_some_and(f64::is_finite))
+        && times.windows(2).all(|p| p[0].as_f64() <= p[1].as_f64())
+        && values.iter().all(|v| v.as_f64() == Some(0.0))
 }
 
 mod predicates;

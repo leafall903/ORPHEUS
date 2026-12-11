@@ -346,7 +346,7 @@ impl GraphStore {
                 let view_track = node.view_track();
                 requirements.actor_rays |= view_track
                     .as_ref()
-                    .is_some_and(|track| view_sight_profiles.contains_key(&track.profile));
+                    .is_some_and(|track| track.profile.is_some());
                 if node.class == "STU_4BBC5D09"
                     || node.declares_health_change_action()
                     || node.declares_room_message_action()
@@ -401,9 +401,58 @@ impl GraphStore {
                     component92_present: Some(false),
                     target_tags: Some(target_tags),
                     components: BTreeSet::new(),
+                    character_mover: false,
+                    raycast_receiver: None,
                     model_hardpoints: BTreeMap::new(),
                 },
             );
+        }
+        let persistent_projectiles = keyed_by_guid(bundle.persistent_projectiles)?;
+        let projectile_fields = keyed_by_guid(bundle.projectile_fields)?;
+        for (&definition, profile) in &projectile_fields {
+            let (duration, radius, valid) = match *profile {
+                ProjectileField::Reveal {
+                    duration,
+                    radius,
+                    effect,
+                } => (duration, radius, effect >> 48 == 0x04A0),
+                ProjectileField::Travel {
+                    duration,
+                    radius,
+                    entity,
+                    graph,
+                    speed,
+                    segments,
+                    spacing,
+                    core_scale,
+                    forward_gate,
+                    core_damage,
+                    outer_damage,
+                } => (
+                    duration,
+                    radius,
+                    persistent_projectiles.contains_key(&entity)
+                        && graphs.contains_key(&graph)
+                        && (1..=32).contains(&segments)
+                        && (0.0..=1.0).contains(&core_scale)
+                        && forward_gate.is_finite()
+                        && forward_gate >= 0.0
+                        && [speed, spacing, core_damage, outer_damage]
+                            .into_iter()
+                            .all(|n| n.is_finite() && n > 0.0),
+                ),
+            };
+            if !persistent_projectiles.contains_key(&definition)
+                || !valid
+                || !(0.0..=60.0).contains(&duration)
+                || duration == 0.0
+                || !radius.is_finite()
+                || radius <= 0.0
+            {
+                return Err(invalid(format!(
+                    "invalid projectile field for {definition:#018x}"
+                )));
+            }
         }
         Ok(Self(Arc::new(GraphStoreInner {
             graphs,
@@ -420,7 +469,8 @@ impl GraphStore {
                 .into_iter()
                 .map(|(guid, [tag, health])| (guid, (tag, health)))
                 .collect(),
-            persistent_projectiles: keyed_by_guid(bundle.persistent_projectiles)?,
+            persistent_projectiles,
+            projectile_fields,
             mode_variables: keyed_by_guid(bundle.mode_variables)?
                 .into_iter()
                 .map(|(guid, values)| {
@@ -668,6 +718,17 @@ impl GraphStore {
         &self.bodies
     }
 
+    pub fn hero_gameplay_entity(&self, hero: u64) -> Option<u64> {
+        let mut bodies = self
+            .bodies
+            .iter()
+            .filter(|(_, body)| body.hero.as_deref().and_then(parse_guid) == Some(hero));
+        match (bodies.next(), bodies.next()) {
+            (Some((&guid, _)), None) => Some(guid),
+            _ => None,
+        }
+    }
+
     pub fn bone_reference_point(
         &self,
         body: u64,
@@ -685,6 +746,23 @@ impl GraphStore {
 
     pub fn entity_body(&self, guid: u64) -> Option<&Body> {
         self.entities.get(&guid)
+    }
+
+    pub fn raycast_receiver(&self, guid: u64) -> Option<&RaycastReceiver> {
+        self.bodies
+            .get(&guid)
+            .or_else(|| self.entities.get(&guid))
+            .and_then(|body| body.raycast_receiver.as_ref())
+            .or_else(|| {
+                self.persistent_projectiles
+                    .get(&guid)?
+                    .raycast_receiver
+                    .as_ref()
+            })
+    }
+
+    pub fn projectile_field(&self, guid: u64) -> Option<ProjectileField> {
+        self.projectile_fields.get(&guid).copied()
     }
 
     pub fn persistent_projectile(&self, guid: u64) -> Option<&ProjectileDefinition> {
@@ -838,6 +916,7 @@ pub(in crate::script_graph) type ModelHardpointsBySkin = BTreeMap<u64, Arc<Model
 pub struct ModelHardpoints {
     pub(super) ids: Arc<BTreeSet<u64>>,
     reference_positions: Option<BTreeMap<u64, [f64; 3]>>,
+    reference_frames: BTreeMap<u64, [f64; 16]>,
     reference_bones: BTreeMap<u32, [f64; 16]>,
 }
 
@@ -849,6 +928,12 @@ impl ModelHardpoints {
     /// Model-space position after applying the bone hierarchy in its reference pose.
     pub fn reference_position(&self, id: u64) -> Option<[f64; 3]> {
         self.reference_positions.as_ref()?.get(&id).copied()
+    }
+
+    /// Full hardpoint basis and translation after the authored local transform
+    /// and the selected model skeleton have been composed in the reference pose.
+    pub fn reference_frame(&self, id: u64) -> Option<[f64; 16]> {
+        self.reference_frames.get(&id).copied()
     }
 
     pub fn has_reference_positions(&self) -> bool {
@@ -881,6 +966,8 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
         hardpoints: Vec<Value>,
         #[serde(default)]
         reference_positions: Option<BTreeMap<String, [f64; 3]>>,
+        #[serde(default)]
+        reference_frames: BTreeMap<String, [f64; 16]>,
         #[serde(default)]
         reference_bones: Vec<(u32, [f64; 16])>,
     }
@@ -923,6 +1010,24 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
                 Ok(positions)
             })
             .transpose()?;
+        let mut reference_frames = BTreeMap::new();
+        for (key, matrix) in entry.reference_frames {
+            let id = asset_guid(&Value::String(key))
+                .filter(|id| hardpoints.contains(id))
+                .ok_or_else(|| {
+                    serde::de::Error::custom("reference frame names an unknown hardpoint")
+                })?;
+            if !matrix.iter().all(|v| v.is_finite())
+                || [matrix[3], matrix[7], matrix[11], matrix[15]] != [0.0, 0.0, 0.0, 1.0]
+                || reference_positions.as_ref().and_then(|p| p.get(&id))
+                    != Some(&[matrix[12], matrix[13], matrix[14]])
+                || reference_frames.insert(id, matrix).is_some()
+            {
+                return Err(serde::de::Error::custom(
+                    "invalid or repeated hardpoint reference frame",
+                ));
+            }
+        }
         let mut reference_bones = BTreeMap::new();
         for (id, matrix) in entry.reference_bones {
             if !matrix.iter().all(|v| v.is_finite())
@@ -937,6 +1042,7 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
         let geometry = ModelHardpoints {
             ids: Arc::new(hardpoints),
             reference_positions,
+            reference_frames,
             reference_bones,
         };
         if by_skin.insert(skin, Arc::new(geometry)).is_some() {

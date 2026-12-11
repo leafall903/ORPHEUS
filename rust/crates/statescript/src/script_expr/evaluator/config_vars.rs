@@ -154,7 +154,7 @@ impl Evaluator {
                     _ => return Err(EvalError::MalformedConfig("asset category operand")),
                 }
             }
-            "STU_8556841E" => {
+            "STU_8556841E" | "STU_43CF7A79" => {
                 if native_fields(config, &["m_entityDef", "m_resourceKey"])
                     && config.get("m_resourceKey") == Some(&Json::Null)
                     && config.get("m_entityDef") == Some(&Json::Null)
@@ -246,6 +246,57 @@ impl Evaluator {
                         EvalError::UnavailableBodyBone { entity, bone }
                     })?;
                 Value::Vector(result.map(rounded))
+            }
+            // these operands read one native model frame when a hardpoint is
+            // configured (CF5440/CD0410/CD5480 -> D19970/D19180 in 104319).
+            "STU_FC99C77E" | "STU_EE66D6C3" | "STU_24087C9E"
+                if !child(config, "m_hardPoint").is_null() =>
+            {
+                if !native_fields(config, &["m_entity", "m_hardPoint"]) {
+                    return Err(EvalError::UnsupportedConfig(class.into()));
+                }
+                let target = self.scalar_config(
+                    child(config, "m_entity"),
+                    context,
+                    nested,
+                    Value::Entity(0),
+                )?;
+                let point = self.scalar_config(
+                    child(config, "m_hardPoint"),
+                    context,
+                    nested,
+                    Value::Asset(0),
+                )?;
+                let entity = match first_scalar(&target) {
+                    Some(Value::Entity(e)) => *e,
+                    _ => 0,
+                };
+                let hardpoint = match first_scalar(&point) {
+                    Some(Value::Asset(p)) if *p == 0 || *p >> 48 == 0x0dc0 => *p,
+                    _ => {
+                        return Err(EvalError::MalformedConfig(
+                            "expected a typed model hardpoint",
+                        ));
+                    }
+                };
+                let point = match context.body_hardpoint_frame(entity, hardpoint) {
+                    Some(frame) if frame.iter().all(|value| value.is_finite()) => {
+                        let base = match class {
+                            "STU_FC99C77E" => 12,
+                            "STU_EE66D6C3" => 4,
+                            _ => 8,
+                        };
+                        Some([frame[base], frame[base + 1], frame[base + 2]])
+                    }
+                    // native D19970 keeps the actor's world position when its
+                    // model-frame query fails. basis getters require a frame.
+                    None if class == "STU_FC99C77E" => context
+                        .body_hardpoint_fallback_position(entity, hardpoint)
+                        .filter(|point| point.iter().all(|value| value.is_finite())),
+                    _ => None,
+                }
+                .ok_or(EvalError::UnavailableBodyHardpoint { entity, hardpoint })?;
+                Value::Vector(point.map(rounded))
             }
             // Hardpoint world position / basis vectors for any entity (self, hooked targets, pets).
             "STU_FC99C77E" => {
@@ -548,7 +599,7 @@ impl Evaluator {
                 // The retail classes share a native evaluator that writes a typed false.
                 Value::Bool(false)
             }
-            "STU_A58C1E63" => {
+            "STU_A58C1E63" | "STU_53F4CA65" => {
                 if !native_fields(config, &["m_source", "m_target", "m_AFBBE9C3"]) {
                     return Err(EvalError::UnsupportedConfig(class.into()));
                 }
@@ -573,15 +624,20 @@ impl Evaluator {
                     nested,
                     Value::Bool(false),
                 )?;
-                Value::Bool(
-                    context
-                        .entities_hostile(
-                            entity_scalar(&source),
-                            entity_scalar(&target),
-                            truthy(&option),
-                        )
-                        .ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?,
-                )
+                let relation = if class == "STU_53F4CA65" {
+                    context.entities_friendly(
+                        entity_scalar(&source),
+                        entity_scalar(&target),
+                        truthy(&option),
+                    )
+                } else {
+                    context.entities_hostile(
+                        entity_scalar(&source),
+                        entity_scalar(&target),
+                        truthy(&option),
+                    )
+                };
+                Value::Bool(relation.ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?)
             }
             "STU_00707E1E" => {
                 if !native_shape(config, class, Some("m_00903303")) {
@@ -620,13 +676,54 @@ impl Evaluator {
                     .ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?;
                 Value::Entity(related)
             }
+            "STU_94AED9DC"
+                if native_fields(config, &["m_hero", "m_resourceKey"])
+                    && child(config, "m_resourceKey").is_null() =>
+            {
+                let hero = self.config(child(config, "m_hero"), context, nested)?;
+                match first_scalar(&hero) {
+                    Some(Value::Asset(hero)) if *hero >> 48 == 0x02e0 => context
+                        .hero_gameplay_entity(*hero)
+                        .map_or(initial, Value::Asset),
+                    _ => initial,
+                }
+            }
+            "STU_0340A42A" => {
+                if !native_shape(config, class, Some("m_entity")) {
+                    return Err(EvalError::UnsupportedConfig(class.into()));
+                }
+                let selected = self.scalar_config(
+                    child(config, "m_entity"),
+                    context,
+                    nested,
+                    Value::Entity(0),
+                )?;
+                let entity = entity_scalar(&selected);
+                if !valid_entity(entity) {
+                    return Ok(initial);
+                }
+                let participant = context
+                    .related_entity(EntityRelation::Participant, entity)
+                    .ok_or_else(|| EvalError::UnsupportedConfig(class.into()))?;
+                if participant == 0 {
+                    return Ok(initial);
+                }
+                if !valid_entity(participant) {
+                    return Err(EvalError::UnsupportedConfig(class.into()));
+                }
+                Value::Entity(participant)
+            }
             "STU_2B2E2F6D" => {
                 let unsupported = || EvalError::UnsupportedConfig(class.into());
-                if !native_fields(config, &["m_81A364DE", "m_7BDB02D1"])
-                    || child(config, "m_7BDB02D1").as_u64() != Some(0)
-                {
+                if !native_fields(config, &["m_81A364DE", "m_7BDB02D1"]) {
                     return Err(unsupported());
                 }
+                let relation = match child(config, "m_7BDB02D1").as_u64() {
+                    Some(0) => EntityRelation::CreatorBody,
+                    Some(1) => EntityRelation::ScriptReferenceEntity,
+                    Some(2) => EntityRelation::ScriptOriginalSourceEntity,
+                    _ => return Err(unsupported()),
+                };
                 let Value::Entity(entity) =
                     self.config(child(config, "m_81A364DE"), context, nested)?
                 else {
@@ -638,11 +735,19 @@ impl Evaluator {
                 if !valid_entity(entity) {
                     return Err(unsupported());
                 }
-                let creator = context
-                    .related_entity(EntityRelation::CreatorBody, entity)
-                    .filter(|&creator| creator == 0 || (valid_entity(creator) && creator != entity))
+                let related = context
+                    .related_entity(relation, entity)
+                    .filter(|&linked| {
+                        linked == 0
+                            || (valid_entity(linked)
+                                && (matches!(
+                                    relation,
+                                    EntityRelation::ScriptReferenceEntity
+                                        | EntityRelation::ScriptOriginalSourceEntity
+                                ) || linked != entity))
+                    })
                     .ok_or_else(unsupported)?;
-                Value::Entity(creator)
+                Value::Entity(related)
             }
             "STU_967463AB" => {
                 let unsupported = || EvalError::UnsupportedConfig(class.into());
@@ -1115,275 +1220,6 @@ impl Evaluator {
                 }
             }
         };
-        Ok(result)
-    }
-
-    pub(super) fn entity_filter(
-        &mut self,
-        config: &Json,
-        context: &mut dyn Context,
-        depth: usize,
-    ) -> Result<Value, EvalError> {
-        let unsupported = || EvalError::UnsupportedConfig("STU_AC829876".into());
-        if !native_fields(config, &["m_entity", "m_filter"]) {
-            return Err(unsupported());
-        }
-        let filter = child(config, "m_filter");
-        // Reject malformed host configs, but native D0DA20 resolves the target
-        // before invoking mask/tag/relationship services for a known filter.
-        if !filter_shape(filter) {
-            return Err(unsupported());
-        }
-        let operand = self.config(child(config, "m_entity"), context, depth)?;
-        let entity = match first_scalar(&operand) {
-            Some(Value::Entity(entity)) => *entity,
-            Some(Value::Null) | None => return Ok(Value::Bool(false)),
-            _ => return Err(unsupported()),
-        };
-        if !valid_entity(entity) || context.entity_exists(entity) == Some(false) {
-            return Ok(Value::Bool(false));
-        }
-        self.filter_entity(filter, entity, context, depth, "STU_AC829876")
-    }
-
-    pub(super) fn filter_entity(
-        &mut self,
-        filter: &Json,
-        entity: u32,
-        context: &mut dyn Context,
-        depth: usize,
-        diagnostic_class: &str,
-    ) -> Result<Value, EvalError> {
-        let unsupported = || EvalError::UnsupportedConfig(diagnostic_class.into());
-        let policy = context.scene_filter_policy(filter);
-        let [any, all, exclude] = filter_masks(filter, policy.is_some()).ok_or_else(unsupported)?;
-        if !valid_entity(entity) {
-            return Ok(Value::Bool(false));
-        }
-        let needs_flags =
-            (any | all | exclude) != 0 && (any != ANY_ENTITY_MASK || all != 0 || exclude != 0);
-        let flags = needs_flags
-            .then(|| context.entity_filter_flags(entity))
-            .flatten();
-        if flags.is_some_and(|flags| !matches_entity_masks([any, all, exclude], flags)) {
-            return Ok(Value::Bool(false));
-        }
-        if let Some(policy) = policy.filter(|policy| policy.relation != FilterRelation::Any) {
-            let Value::Entity(owner) = context.owner() else {
-                return Err(unsupported());
-            };
-            let source = context.entity_filter_flags(owner).ok_or_else(unsupported)?;
-            let target = flags
-                .or_else(|| context.entity_filter_flags(entity))
-                .ok_or_else(unsupported)?;
-            let source = (source >> 23) & 31;
-            let target = (target >> 23) & 31;
-            if source == 0 || target == 0 {
-                return Ok(Value::Bool(false));
-            }
-            let friendly = source.trailing_zeros() == target.trailing_zeros();
-            if match policy.relation {
-                FilterRelation::Any => false,
-                FilterRelation::Hostile => friendly,
-                FilterRelation::Friendly => !friendly,
-                FilterRelation::FriendlyOther => !friendly || entity == owner,
-            } {
-                return Ok(Value::Bool(false));
-            }
-        }
-        let mut unknown = needs_flags && flags.is_none();
-        let mut has_fact = flags.is_some();
-        // D0EC70 collects +58/+60/+68 in order; DB2FD0 applies any/all/excluded.
-        // These tag clauses do not change with the relationship policy.
-        for (field, condition) in [
-            ("m_9C7BD8B8", TagCondition::Any),
-            ("m_B486603E", TagCondition::All),
-            ("m_8B2A4DF3", TagCondition::Exclude),
-        ] {
-            match check_tag_set(child(filter, field), condition, entity, context)
-                .map_err(|_| unsupported())?
-            {
-                TagCheck::Unused => (),
-                TagCheck::Accept => has_fact = true,
-                TagCheck::Reject => return Ok(Value::Bool(false)),
-                TagCheck::Unknown => unknown = true,
-            }
-        }
-        if unknown || !has_fact && context.entity_filter_flags(entity).is_none() {
-            return Err(unsupported());
-        }
-        if let Some(policy) = policy.filter(|policy| policy.predicate != FilterPredicate::None) {
-            let scoped = policy.predicate == FilterPredicate::Target;
-            if scoped {
-                self.scoped_parameters.push((8, Value::Entity(entity)));
-            }
-            let result = self.scalar_config(
-                child(filter, "m_condition"),
-                context,
-                depth + 1,
-                if scoped {
-                    Value::Bool(true)
-                } else {
-                    Value::Null
-                },
-            );
-            if scoped {
-                self.scoped_parameters.pop();
-            }
-            return result.map(|value| Value::Bool(truthy(&value)));
-        }
-        Ok(Value::Bool(true))
-    }
-
-    pub(super) fn entity_matches(
-        &mut self,
-        fields: &serde_json::Map<String, Json>,
-        context: &mut dyn Context,
-        depth: usize,
-    ) -> Result<Value, EvalError> {
-        let filter = fields.get("filter");
-        let entity = fields
-            .get("entity")
-            .filter(|_| fields.len() == 2 + usize::from(filter.is_some()))
-            .ok_or(EvalError::MalformedConfig(
-                "expected an entity and optional filter",
-            ))?;
-        self.charge()?;
-        let entity = self.room_filter_entity(entity, context, depth, "expected a bound entity")?;
-        let filter = self.room_entity_filter(filter, context, depth)?;
-        let sampled_target = context.settled_health_target(entity);
-        let settled_status = sampled_target.and_then(|facts| facts.room_status);
-        let settled_tags = sampled_target
-            .filter(|_| filter.tags.is_some())
-            .map(|facts| facts.tags.clone());
-        let entities = context
-            .room_entities()
-            .ok_or(EvalError::UnavailableRoomEntityFacts)?;
-        let source = filter
-            .relation
-            .map(|(source, relation)| {
-                let facts = entities
-                    .get(&source)
-                    .ok_or(EvalError::UnavailableRoomEntityFacts)?;
-                Ok::<_, EvalError>((source, facts.team, relation))
-            })
-            .transpose()?;
-        let live_target = entities.get(&entity);
-        let Some((target_team, target_alive)) = settled_status
-            .map(|status| (status.team, status.alive))
-            .or_else(|| live_target.map(|facts| (facts.team, facts.alive)))
-        else {
-            return Ok(Value::Bool(false));
-        };
-        if source.is_some_and(|(source, team, relation)| {
-            source == entity || !relation.matches(team, target_team)
-        }) {
-            return Ok(Value::Bool(false));
-        }
-        let tags = settled_tags
-            .as_ref()
-            .or_else(|| live_target.map(|facts| &facts.tags));
-        self.room_facts_match(&filter, target_alive, tags)
-            .map(Value::Bool)
-    }
-
-    pub(super) fn room_filter_entity(
-        &mut self,
-        expression: &Json,
-        context: &mut dyn Context,
-        depth: usize,
-        error: &'static str,
-    ) -> Result<u32, EvalError> {
-        match self.config(expression, context, depth)? {
-            Value::Entity(entity) if valid_entity(entity) => Ok(entity),
-            _ => Err(EvalError::MalformedConfig(error)),
-        }
-    }
-
-    pub(super) fn room_entity_filter(
-        &mut self,
-        filter: Option<&Json>,
-        context: &mut dyn Context,
-        depth: usize,
-    ) -> Result<RoomEntityFilter, EvalError> {
-        let Some(filter) = filter else {
-            return Ok(RoomEntityFilter::default());
-        };
-        let malformed = EvalError::MalformedConfig("expected a relation and source filter");
-        let fields = filter.as_object().ok_or_else(|| malformed.clone())?;
-        if fields
-            .keys()
-            .any(|key| !matches!(key.as_str(), "relation" | "source" | "alive" | "tags"))
-        {
-            return Err(malformed);
-        }
-        let relation = match (fields.get("relation"), fields.get("source")) {
-            (None, None) => None,
-            (Some(relation), Some(source)) => {
-                let relation = match relation.as_str() {
-                    Some("ally") => TeamRelation::Ally,
-                    Some("opponent") => TeamRelation::Opponent,
-                    _ => return Err(malformed),
-                };
-                let source = self.room_filter_entity(
-                    source,
-                    context,
-                    depth,
-                    "expected a bound filter source",
-                )?;
-                Some((source, relation))
-            }
-            _ => return Err(malformed),
-        };
-        let alive = fields
-            .get("alive")
-            .map(|alive| {
-                alive.as_bool().ok_or(EvalError::MalformedConfig(
-                    "expected a boolean alive filter",
-                ))
-            })
-            .transpose()?;
-        let tags = fields
-            .get("tags")
-            .map(|tags| self.room_tag_filter(tags))
-            .transpose()?;
-        Ok(RoomEntityFilter {
-            relation,
-            alive,
-            tags,
-        })
-    }
-
-    pub(super) fn room_tag_filter(&mut self, tags: &Json) -> Result<RoomTagFilter, EvalError> {
-        let mut result = RoomTagFilter::default();
-        let tags = tags.as_object().ok_or(EvalError::MalformedConfig(
-            "expected a room tag filter object",
-        ))?;
-        for (key, values) in tags {
-            let clause = match key.as_str() {
-                "all" => &mut result.all,
-                "any" => &mut result.any,
-                "none" => &mut result.none,
-                _ => {
-                    return Err(EvalError::MalformedConfig(
-                        "expected all, any or none tag lists",
-                    ));
-                }
-            };
-            let values = values.as_array().ok_or(EvalError::MalformedConfig(
-                "expected an array of room tag GUIDs",
-            ))?;
-            for tag in values {
-                self.charge()?;
-                let tag =
-                    asset_guid(tag)
-                        .filter(|&tag| tag != 0)
-                        .ok_or(EvalError::MalformedConfig(
-                            "expected a nonzero room tag GUID",
-                        ))?;
-                clause.push(tag);
-            }
-        }
         Ok(result)
     }
 }

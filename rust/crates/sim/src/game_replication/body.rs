@@ -8,7 +8,7 @@ pub(super) struct StepBuffers<'a> {
     pub(super) hitscan: &'a mut Vec<(PosedHitscan, crate::game_hitscan::HitTargetPolicy)>,
 }
 
-pub(super) fn stage_scripted_motion(runtime: &mut dyn OwnerBodyRuntime, mover: &mut Mover) {
+pub(crate) fn stage_scripted_motion(runtime: &mut dyn OwnerBodyRuntime, mover: &mut Mover) {
     if mover.is_stunned() {
         // Consume VM motion produced while controls are blocked.
         runtime.take_scripted_motion();
@@ -322,12 +322,13 @@ impl BodyScript {
         } else {
             flight
         };
-        let flight = flight
+        let mut flight = flight
             .with_target_policy(projectile.target_policy)
             .with_piercing(projectile.piercing)
             .with_post_bounce_fuse(projectile.post_bounce_fuse)
             .with_sticky_delay(projectile.sticky_delay)
             .with_effects(projectile.direct_effect, projectile.blast_effect);
+        flight.source_volley = Some(projectile.shot);
         let token = if projectile.predicted {
             let Some((projectiles, def)) = self.projectiles.as_mut().zip(definition) else {
                 #[cfg(feature = "inspector")]
@@ -360,6 +361,7 @@ impl BodyScript {
                 projectile.direction
             ));
             launches.push(AdmittedFlight {
+                expiry_volley: projectile.expiry_volley,
                 token,
                 launch_frame: projectile.shot.frame,
                 flight,
@@ -383,6 +385,7 @@ impl BodyScript {
         &mut self,
         runtime: &dyn OwnerBodyRuntime,
         created: bool,
+        references: &scripted_projectiles::ProjectileReferences,
     ) -> io::Result<Option<(Record, Option<u32>)>> {
         if !created {
             return Ok(None);
@@ -392,7 +395,8 @@ impl BodyScript {
             .snapshot()
             .ok_or_else(|| invalid("body VM is unavailable"))?;
         let (chunk, kind) = if self.stream.last() == 0 {
-            let snapshot = encoder.project(snapshot, View::Owner).map_err(invalid)?;
+            let mut snapshot = encoder.project(snapshot, View::Owner).map_err(invalid)?;
+            snapshot.map_entity_references(|id| references.resolve(id));
             (
                 encoder
                     .queue_full(&mut self.stream, &snapshot)
@@ -416,7 +420,8 @@ impl BodyScript {
                 .stream
                 .base()
                 .expect("owner delta requires the baseline");
-            let snapshot = encoder.project_next(snapshot, base).map_err(invalid)?;
+            let mut snapshot = encoder.project_next(snapshot, base).map_err(invalid)?;
+            snapshot.map_entity_references(|id| references.resolve(id));
             if same_frame_refresh && &snapshot == self.stream.latest_snapshot().unwrap_or(base) {
                 return Ok(None);
             }

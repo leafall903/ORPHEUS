@@ -364,6 +364,7 @@ pub(super) struct InstanceContext<'a> {
     pub(super) world: &'a mut dyn World,
     pub(super) site: Site,
     pub(super) reads: Vec<VarKey>,
+    pub(super) priority_reads: Vec<VarKey>,
     pub(super) foreign_reads: Vec<(u32, u32)>,
     pub(super) parameters: Option<&'a Variables>,
     pub(super) cycle_candidate: Option<i64>,
@@ -558,6 +559,21 @@ impl Context for InstanceContext<'_> {
         self.world.body_eye_position(entity)
     }
 
+    fn body_hardpoint_frame(&mut self, entity: u32, hardpoint: u64) -> Option<[f64; 16]> {
+        self.read_native = true;
+        self.world.body_hardpoint_frame(entity, hardpoint)
+    }
+
+    fn body_hardpoint_fallback_position(
+        &mut self,
+        entity: u32,
+        hardpoint: u64,
+    ) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .body_hardpoint_fallback_position(entity, hardpoint)
+    }
+
     fn body_bone_point(&mut self, entity: u32, bone: u64, local: [f64; 3]) -> Option<[f64; 3]> {
         self.read_native = true;
         self.world.body_bone_point(entity, bone, local)
@@ -676,6 +692,10 @@ impl Context for InstanceContext<'_> {
         self.world.entity_hero(self.site, entity)
     }
 
+    fn hero_gameplay_entity(&mut self, hero: u64) -> Option<u64> {
+        self.graphs.hero_gameplay_entity(hero)
+    }
+
     fn entity_knockback_scale(&mut self, entity: u32) -> f64 {
         self.read_native = true;
         self.world.entity_knockback_scale(self.site, entity)
@@ -757,6 +777,21 @@ impl Context for InstanceContext<'_> {
         }
     }
 
+    fn entities_friendly(&mut self, source: u32, target: u32, option: bool) -> Option<bool> {
+        self.read_native = true;
+        match self
+            .immediate_health_target()
+            .filter(|facts| self.settled_damage && facts.target == target)
+        {
+            Some(facts) => self
+                .world
+                .settled_entities_friendly(self.site, source, facts, option),
+            None => self
+                .world
+                .entities_friendly(self.site, source, target, option),
+        }
+    }
+
     fn body_on_fire(&mut self, entity: u32) -> Option<OnFire> {
         self.read_native = true;
         self.world.body_on_fire(self.site, entity)
@@ -798,6 +833,9 @@ impl Context for InstanceContext<'_> {
     fn would_stack_to_top(&mut self, variable: Variable, priority: StackPriority) -> Option<bool> {
         let key = source_key(self.site.instance, variable);
         self.read(key);
+        if !self.priority_reads.contains(&key) {
+            self.priority_reads.push(key);
+        }
         Some(self.machine.allows_stack(key, priority, None))
     }
 }

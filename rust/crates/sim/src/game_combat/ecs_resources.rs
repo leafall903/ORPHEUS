@@ -189,6 +189,8 @@ pub(crate) struct RoomEventsOutboxResource {
 pub(super) struct RoomServicesResource {
     pub(super) health_events: RoomHealthEvents,
     pub(super) projectile_reports: RoomProjectileReports,
+    pub(super) projectile_fields: Vec<super::projectile_fields::ActiveField>,
+    pub(super) next_continuation_projectile: u64,
     pub(super) scoreboard: MatchScoreboard,
     pub(super) replay: HighlightRecorder,
     pub(super) voice_chat: VoiceChatRouter,
@@ -208,4 +210,6 @@ pub(super) struct RoomServicesResource {
     #[cfg(feature = "lua-mods")]
     pub(super) mod_state: crate::game_combat::mod_bridge::RoomModState,
     pub(super) practice_target_bot: Option<PracticeTargetBotState>,
+    #[cfg(test)]
+    pub(super) combat_impulse_trace: Vec<(u32, u32, crate::static_ray::Vec3)>,
 }

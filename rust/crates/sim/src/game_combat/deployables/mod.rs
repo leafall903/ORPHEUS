@@ -12,7 +12,10 @@ use std::{
     time::Duration,
 };
 
+mod amplification;
 mod proximity;
+mod receivers;
+mod remote_control;
 
 use bevy_ecs::entity::Entity;
 use serde_json::Value as Json;
@@ -47,7 +50,7 @@ pub fn next_pet_wire_id() -> u32 {
     FIRST_PET_WIRE | seq
 }
 
-fn next_deployable_wire_id() -> u32 {
+pub(super) fn next_deployable_wire_id() -> u32 {
     let seq = NEXT_DEPLOYABLE_WIRE.fetch_add(1, Ordering::Relaxed) % DEPLOYABLE_WIRE_SPAN;
     FIRST_DEPLOYABLE_WIRE | seq
 }
@@ -84,7 +87,7 @@ pub fn extract_play_script_stun_ticks(graphs: &GraphStore, request: &PlayScript)
     Stun::from_seconds(seconds).map(|stun| stun.ticks)
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub struct BarrierProbeEntry {
     pub(super) wire: u32,
     pub(super) is_pet: bool,
@@ -96,11 +99,14 @@ pub struct BarrierProbeEntry {
     pub(super) position: Vec3,
     pub(super) yaw: i32,
     pub(super) local_offset: Option<Vec3>,
+    pub(super) receiver: Option<Arc<receivers::ReceiverShape>>,
 }
 
 #[derive(bevy_ecs::component::Component)]
 pub(super) struct RoomPet {
     pub(super) owner: u32,
+    pub(super) authored_owner: Option<u32>,
+    pub(super) owner_component: bool,
     pub(super) ecs_entity: Entity,
     pub(super) team: u8,
     pub(super) definition: u64,
@@ -112,6 +118,7 @@ pub(super) struct RoomPet {
     pub(super) vitals: Option<Vitals>,
     pub(super) create_components: (bool, bool),
     pub(super) published_movement: bool,
+    pub(super) hidden_by_script: bool,
     /// Solid world obstacle (e.g. Mei Ice Wall pillar) that blocks movement & shots for both teams.
     pub(super) solid_wall: bool,
     /// Optional parent pet wire ID for multi-pillar structures (e.g. Mei Ice Wall flanks).
@@ -120,7 +127,23 @@ pub(super) struct RoomPet {
     pub(super) ai_fire_cooldown: u16,
     /// Opening charge ticks remaining for high-HP autonomous companions (B.O.B.).
     pub(super) charge_ticks: u16,
+    pub(super) receiver: Option<Arc<receivers::ReceiverShape>>,
+    pub(super) control_mover: Option<crate::mover::Mover>,
     pub(super) component: Option<Component>,
+}
+
+impl RoomPet {
+    pub(in crate::game_combat) fn pet_owner(&self) -> Option<u32> {
+        self.owner_component
+            .then_some(self.authored_owner.unwrap_or(self.owner))
+    }
+
+    fn observe_script_hidden(&mut self, hidden: bool) {
+        if self.hidden_by_script && !hidden && self.attach.is_none() {
+            self.published_movement = true;
+        }
+        self.hidden_by_script = hidden;
+    }
 }
 
 fn resolve_entity_vitals(
@@ -165,6 +188,7 @@ impl RoomSimulation {
         tick: u32,
         spatial_frame: Option<Arc<RoomSpatialFrame>>,
         extra_graph: Option<u64>,
+        allow_empty: bool,
     ) -> Option<Component> {
         let mut graph_ids = Vec::new();
         let body_opt = graphs
@@ -178,6 +202,15 @@ impl RoomSimulation {
                 hero = h;
             }
             for binding in &body.graphs {
+                if let Some(gid) = binding.graph {
+                    if graphs.graph(gid).is_some() && !graph_ids.contains(&gid) {
+                        graph_ids.push(gid);
+                    }
+                }
+            }
+        } else if let Some(proj) = graphs.persistent_projectile(definition) {
+            has_script_comp = proj.components.contains("STUStatescriptComponent");
+            for binding in &proj.graphs {
                 if let Some(gid) = binding.graph {
                     if graphs.graph(gid).is_some() && !graph_ids.contains(&gid) {
                         graph_ids.push(gid);
@@ -206,7 +239,7 @@ impl RoomSimulation {
                 graph_ids.push(extra);
             }
         }
-        if graph_ids.is_empty() && !has_script_comp {
+        if graph_ids.is_empty() && !has_script_comp && !allow_empty {
             return None;
         }
         let roots: Vec<Root> = graph_ids
@@ -220,38 +253,56 @@ impl RoomSimulation {
         env.frame = tick;
         env.free_for_all = self.config().free_for_all;
         self.world.insert_resource(env);
-        self.world.entity_mut(ecs_entity).insert((
-            crate::room_script_world::components::ScriptSubjectComponent {
-                entity,
-                controller: 0,
-                owner,
-                hero,
-                body_definition: definition,
-                team: Some(team),
-                body_filter: 0,
-                pool_types_known: true,
-                dead: false,
-                placement_graphs: Vec::new(),
-                admits_velocity_ops: false,
-                admits_generic_runtime: true,
-                admits_generic_beam: true,
-                admits_dynamic_rigid_bodies_query: false,
-                admits_local_command_query: false,
-                in_transfer_startup: false,
-                controller_on_fire: false,
-                voice_variant_counter: 0,
-                voice_cooldowns: std::collections::BTreeMap::new(),
-            },
-            crate::room_script_world::components::ScriptPoseComponent {
-                position,
-                ..Default::default()
-            },
-            crate::room_script_world::components::ScriptVitalsComponent {
-                vitals: Vitals::new(0.0, 0.0, 0.0),
-                death_source: None,
-            },
-            crate::room_script_world::components::ScriptRequestsOutboxComponent::default(),
-        ));
+        // An on-demand start must not reset the room's authoritative components
+        // for an entity that was already admitted (its script subject, pose
+        // and synced vitals survive from the spawn).
+        if self
+            .world
+            .get::<crate::room_script_world::components::ScriptSubjectComponent>(ecs_entity)
+            .is_none()
+        {
+            self.world.entity_mut(ecs_entity).insert((
+                crate::room_script_world::components::ScriptSubjectComponent {
+                    entity,
+                    controller: 0,
+                    owner,
+                    hero,
+                    body_definition: definition,
+                    team: Some(team),
+                    body_filter: 0,
+                    pool_types_known: true,
+                    dead: false,
+                    placement_graphs: Vec::new(),
+                    admits_velocity_ops: false,
+                    admits_generic_runtime: true,
+                    admits_generic_beam: true,
+                    admits_dynamic_rigid_bodies_query: false,
+                    admits_local_command_query: false,
+                    in_transfer_startup: false,
+                    controller_on_fire: false,
+                    voice_variant_counter: 0,
+                    voice_cooldowns: std::collections::BTreeMap::new(),
+                },
+                crate::room_script_world::components::ScriptPoseComponent {
+                    position,
+                    ..Default::default()
+                },
+                crate::room_script_world::components::ScriptVitalsComponent {
+                    vitals: Vitals::new(0.0, 0.0, 0.0),
+                    death_source: None,
+                },
+                crate::room_script_world::components::ScriptRequestsOutboxComponent::default(),
+            ));
+        }
+        if self
+            .world
+            .get::<crate::room_script_world::components::ScriptTagsAndModsComponent>(ecs_entity)
+            .is_none()
+        {
+            self.world.entity_mut(ecs_entity).insert(
+                crate::room_script_world::components::ScriptTagsAndModsComponent::default(),
+            );
+        }
         let mut host = crate::room_script_world::RoomScriptWorld::new(&mut self.world, ecs_entity);
         Component::start_with_public_schema(
             graphs,
@@ -263,6 +314,44 @@ impl RoomSimulation {
             MAX_INIT_WORK,
         )
         .ok()
+    }
+
+    /// A summoned pet whose body declares no authored script roots keeps no VM
+    /// at spawn; a later play on the entity starts one on demand so the script
+    /// still lands, mirroring the shared placement probe flow in 104319.
+    pub(in crate::game_combat) fn start_pet_vm_on_demand(
+        &mut self,
+        wire: u32,
+    ) -> Option<Component> {
+        let &ecs_entity = self.actors_index().pet_entities.get(&wire)?;
+        let (owner, team, definition, position) = {
+            let pet = self.world.get::<RoomPet>(ecs_entity)?;
+            (pet.owner, pet.team, pet.definition, pet.position)
+        };
+        let tick = self
+            .world
+            .get_resource::<crate::room_script_world::components::ScriptEnvResource>()
+            .map_or(0, |env| env.frame);
+        let (graphs, mode) = self.deployable_graphs()?;
+        let spatial_frame = self
+            .spatial()
+            .spatial_frame
+            .as_ref()
+            .map(|(_, frame)| Arc::clone(frame));
+        self.start_entity_vm_ecs(
+            ecs_entity,
+            graphs,
+            mode,
+            wire,
+            owner,
+            team,
+            definition,
+            position,
+            tick,
+            spatial_frame,
+            None,
+            true,
+        )
     }
 }
 
@@ -342,7 +431,7 @@ fn entity_create_update_ext(
             components.push(vitals.component());
         }
     }
-    if let Some(owner) = pet_owner.filter(|&e| valid_entity(e)) {
+    if let Some(owner) = pet_owner.filter(|&e| e == 0 || valid_entity(e)) {
         components.push(crate::world::Component {
             index: 72,
             fields: vec![Some(crate::world::ComponentValue::Entity(owner))],
@@ -409,13 +498,18 @@ pub(super) struct RoomDeployable {
     pub(super) yaw: i32,
     pub(super) vitals: Option<Vitals>,
     create_components: (bool, bool),
-    has_pet_owner: bool,
+    pub(super) has_pet_owner: bool,
     has_projectile_visual: bool,
     proximity: Option<proximity::Proximity>,
     spawned_tick: u32,
     max_ticks: u32,
     armed_effects: Option<crate::script_snapshot_wire::ArmingEffects>,
     observer_baseline: Option<crate::script_snapshot_wire::StaticSceneBaseline>,
+    pub(super) receiver: Option<Arc<receivers::ReceiverShape>>,
+    pub(super) native_projectile_token: Option<crate::game_projectiles::ProjectileToken>,
+    pub(super) projectile_controller_stopped: bool,
+    pub(super) projectile_velocity: Vec3,
+    pub(super) pull: Option<super::projectile_controllers::FlightPull>,
     pub(super) component: Option<Component>,
 }
 
@@ -426,6 +520,9 @@ impl RoomDeployable {
         }
         if tick.saturating_sub(self.spawned_tick) >= self.max_ticks {
             return true;
+        }
+        if self.pull.is_some() {
+            return false;
         }
         if let Some(component) = &self.component {
             match component.snapshot() {
@@ -445,6 +542,82 @@ impl RoomDeployable {
     }
 }
 
+impl RoomSimulation {
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn spawn_scripted_projectile_actor(
+        &mut self,
+        owner: u32,
+        team: u8,
+        definition: u64,
+        position: Vec3,
+        velocity: Vec3,
+        yaw: i32,
+        tick: u32,
+        token: crate::game_projectiles::ProjectileToken,
+        pull: Option<super::projectile_controllers::FlightPull>,
+    ) -> Option<u32> {
+        let wire = next_deployable_wire_id();
+        let ecs_entity = self.world.spawn_empty().id();
+        let component = if let Some((graphs, mode)) = self.deployable_graphs() {
+            let spatial_frame = self
+                .spatial()
+                .spatial_frame
+                .as_ref()
+                .map(|(_, f)| Arc::clone(f));
+            self.start_entity_vm_ecs(
+                ecs_entity,
+                graphs,
+                mode,
+                wire,
+                owner,
+                team,
+                definition,
+                position,
+                tick,
+                spatial_frame,
+                None,
+                false,
+            )
+        } else {
+            None
+        };
+        let max_ticks = if component.is_some() {
+            SCRIPTED_DEPLOYABLE_MAX_TICKS
+        } else {
+            SCRIPTLESS_DEPLOYABLE_TICKS
+        };
+        self.insert_deployable_entity(
+            wire,
+            RoomDeployable {
+                owner,
+                ecs_entity,
+                team,
+                definition,
+                position,
+                yaw,
+                vitals: None,
+                create_components: (false, false),
+                has_pet_owner: false,
+                has_projectile_visual: false,
+                proximity: None,
+                spawned_tick: tick,
+                max_ticks,
+                armed_effects: None,
+                observer_baseline: None,
+                receiver: None,
+                native_projectile_token: Some(token),
+                projectile_controller_stopped: false,
+                projectile_velocity: velocity,
+                pull,
+                component,
+            },
+        );
+        Some(wire)
+    }
+}
+
+#[cfg(test)]
+mod owner_wire;
 mod spawning;
 mod stepping;
 #[cfg(test)]

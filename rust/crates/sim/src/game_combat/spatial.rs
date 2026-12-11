@@ -1,5 +1,20 @@
 use super::*;
 
+pub(crate) fn hardpoint_position_fallback(
+    graphs: &crate::script_graph::GraphStore,
+    definition: u64,
+    hardpoint: u64,
+    position: Vec3,
+) -> Option<Vec3> {
+    let body = graphs
+        .bodies()
+        .get(&definition)
+        .or_else(|| graphs.entity_body(definition))?;
+    ((hardpoint == 0 || !body.has_model_hardpoints())
+        && position.iter().all(|axis| axis.is_finite()))
+    .then_some(position)
+}
+
 impl RoomSpatialFrame {
     pub(crate) fn is_retired(&self, wire: u32) -> bool {
         self.retired.contains(&wire)
@@ -51,6 +66,74 @@ impl RoomSpatialFrame {
         };
         let forward = crate::game_hitscan::direction_for_angles(target.angles[0], 0);
         crate::script_expr::body_space_point(target.position, Some(forward), model_point)
+    }
+
+    pub(crate) fn actor_hardpoint_frame(
+        &self,
+        graphs: &crate::script_graph::GraphStore,
+        entity: u32,
+        hardpoint: u64,
+    ) -> Option<[f64; 16]> {
+        let target = self.script_targets.get(&entity)?;
+        let (body, skin) = target.model?;
+        let model = graphs
+            .bodies()
+            .get(&body)
+            .or_else(|| graphs.entity_body(body))?
+            .model_geometry(skin)?;
+        // native 1AFCD30 falls back to actor frame for zero/unknown hardpoint keys;
+        // known points without exported reference frames remain unavailable
+        let local = if hardpoint == 0 || !model.contains(&hardpoint) {
+            crate::script_expr::IDENTITY_FRAME
+        } else {
+            model.reference_frame(hardpoint)?
+        };
+        crate::script_expr::body_space_frame(
+            target.position,
+            Some(crate::game_hitscan::direction_for_angles(
+                target.angles[0],
+                0,
+            )),
+            local,
+        )
+    }
+
+    pub(crate) fn actor_hardpoint_fallback_position(
+        &self,
+        graphs: &crate::script_graph::GraphStore,
+        entity: u32,
+        hardpoint: u64,
+    ) -> Option<Vec3> {
+        if self.is_retired(entity) {
+            return None;
+        }
+        let target = self.script_targets.get(&entity)?;
+        let (definition, _) = target.model?;
+        hardpoint_position_fallback(graphs, definition, hardpoint, target.position)
+    }
+
+    pub(crate) fn actor_hardpoint_position(
+        &self,
+        graphs: &crate::script_graph::GraphStore,
+        entity: u32,
+        hardpoint: u64,
+    ) -> Option<Vec3> {
+        let target = self.script_targets.get(&entity)?;
+        let model = target.model.and_then(|(body, skin)| {
+            graphs
+                .bodies()
+                .get(&body)
+                .or_else(|| graphs.entity_body(body))?
+                .model_geometry(skin)
+        });
+        if let Some(local) = model.and_then(|m| m.reference_position(hardpoint)) {
+            let forward = crate::game_hitscan::direction_for_angles(target.angles[0], 0);
+            return crate::script_expr::body_space_point(target.position, Some(forward), local);
+        }
+        target.eye_position.or_else(|| {
+            let pose = self.measured_actor_pose(entity)?;
+            Some([pose.feet[0], pose.feet[1] + pose.eye, pose.feet[2]])
+        })
     }
 
     pub(crate) fn actor_velocity(&self, entity: u32) -> Option<Vec3> {
@@ -230,6 +313,47 @@ impl RoomSpatialFrame {
 
     pub(crate) fn actor_controller(&self, body: u32) -> Option<u32> {
         Some(self.actor_sample(body)?.1.controller.unwrap_or(0))
+    }
+
+    pub(crate) fn actor_owner(&self, entity: u32) -> Option<u32> {
+        if let Some(owner) = self
+            .script_targets
+            .get(&entity)
+            .and_then(|target| target.pet_owner)
+        {
+            return Some(owner);
+        }
+        if self.is_unowned_body(entity) || self.is_retired(entity) {
+            return Some(0);
+        }
+        self.actor_controller(entity)
+    }
+
+    pub(crate) fn actor_creator(&self, entity: u32) -> Option<u32> {
+        self.script_targets
+            .get(&entity)
+            .and_then(|target| target.creator_body)
+            .or_else(|| self.actor_owner(entity))
+    }
+
+    pub(crate) fn primary_possessor(&self, entity: u32) -> Option<u32> {
+        if entity == 0 {
+            return Some(0);
+        }
+        if self.player_wires.contains_key(&entity)
+            || self
+                .script_targets
+                .values()
+                .any(|actor| actor.controller == Some(entity))
+        {
+            return Some(entity);
+        }
+        let controller = self.script_targets.get(&entity)?.controller.unwrap_or(0);
+        (controller == 0 || crate::script_expr::valid_entity(controller)).then_some(controller)
+    }
+
+    pub(crate) fn controller_body(&self, controller: u32) -> Option<u32> {
+        self.player_wires.get(&controller).copied()
     }
 
     pub(crate) fn actor_filter_flags(&self, entity: u32) -> Option<u64> {

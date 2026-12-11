@@ -246,6 +246,7 @@ pub fn player_entity_variables(body: &Body, health: f64, maximum_health: f64) ->
 mod component_ops;
 mod knockback;
 mod machine;
+mod message_state;
 mod shapes;
 #[cfg(test)]
 mod tests;
@@ -257,6 +258,10 @@ mod world;
 mod world_types;
 pub use knockback::Knockback;
 pub use machine::component_random_at;
+pub use message_state::{
+    MAX_PERSISTENT_MESSAGE_PARAMETERS, PersistentMessagePolicy, PersistentMessagePriority,
+    PersistentMessageSender, PersistentMessageToken,
+};
 pub use types::{
     AbilityCooldown, ChasePayload, Diagnostic, FrameAction, FrameCallout, InitFault, Instance,
     Issue, MoveOutcome, MoveToKey, NodeObservations, PendingTimer, RandomCheckpoint, ReportedShot,
@@ -713,6 +718,7 @@ impl Component {
                 node: Some(node.pos),
             },
             reads: Vec::new(),
+            priority_reads: Vec::new(),
             foreign_reads: Vec::new(),
             cycle_candidate: None,
             parameters: None,
@@ -804,6 +810,10 @@ impl Component {
             .snapshot
             .initialization_complete()
             .then(|| self.machine.movement_modifiers.clone()))
+    }
+
+    pub fn published_movement_modifiers(&self) -> Option<&BTreeMap<ModifierKey, Modifier>> {
+        (!self.halted).then_some(&self.machine.movement_modifiers)
     }
 
     /// Read active channel-2 `MOVE_DIRECTION` vector modifiers published by

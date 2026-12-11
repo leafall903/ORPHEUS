@@ -215,12 +215,15 @@ impl RoomScriptWorld<'_> {
             return None;
         }
         let frame = self.spatial_frame()?;
-        if query.sight.is_none() && query.eye_heading.is_none() {
+        if query.sight.is_none() && query.profile != 0 {
             if let Some(empty) = frame.empty_view_targets(query) {
                 return Some(empty);
             }
             let fallback = ViewSightProfile {
-                static_mask: frame.terrain_category(),
+                static_mask: self
+                    .graphs()
+                    .static_ray_category(query.profile)
+                    .unwrap_or_else(|| frame.terrain_category()),
                 block_actor_flags: 0,
                 samples: vec![0.5],
             };
@@ -302,6 +305,7 @@ impl RoomScriptWorld<'_> {
                 frame,
                 entity,
                 pet_id,
+                spawn.pet_owner,
                 spawn.definition,
                 spawn.attach,
                 pos,
@@ -430,6 +434,7 @@ impl RoomScriptWorld<'_> {
         targets: &[u32],
         effect: u64,
         param: Option<f64>,
+        parameters: &Variables,
         elapsed_ms: u64,
     ) -> bool {
         if !self.is_owner_site(site) {
@@ -499,9 +504,13 @@ impl RoomScriptWorld<'_> {
                 continue;
             }
             if !previously_latched.contains(&target) {
-                let _ = outbox
-                    .script_requests
-                    .queue_attach_aura_status(frame, target, site, effect);
+                let _ = outbox.script_requests.queue_attach_aura_status(
+                    frame,
+                    target,
+                    site,
+                    effect,
+                    parameters.clone(),
+                );
             }
             let is_ally = target == entity
                 || frame
@@ -564,7 +573,7 @@ impl RoomScriptWorld<'_> {
         }
         if valid_entity(target) {
             if let (Some(frame), Some(outbox)) = (frame.as_deref(), self.requests_mut()) {
-                let _ = outbox.script_requests.queue_message(
+                let _ = outbox.script_requests.queue_authored_message(
                     frame,
                     target,
                     RoomMessage {
@@ -711,7 +720,8 @@ impl RoomScriptWorld<'_> {
             return Some(resolved);
         }
         match relation {
-            EntityRelation::OwningController => self.spatial_frame()?.actor_controller(entity),
+            EntityRelation::OwningController => self.spatial_frame()?.actor_owner(entity),
+            EntityRelation::CreatorBody => self.spatial_frame()?.actor_creator(entity),
             EntityRelation::PossessedBody if !valid_entity(entity) => Some(0),
             EntityRelation::ControllerBodyField if entity == sub.controller => Some(sub.entity),
             EntityRelation::ControllerBodyField
@@ -733,6 +743,7 @@ impl RoomScriptWorld<'_> {
         let pose = self.pose()?;
         let is_owner = self.is_owner_site(site);
         if is_owner
+            && config.get("m_hardPoint").is_none_or(Json::is_null)
             && config
                 .get("m_entity")
                 .is_some_and(|entity| native_shape(entity, "STU_B5A0CAF0", None))

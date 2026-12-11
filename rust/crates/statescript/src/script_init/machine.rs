@@ -1,7 +1,7 @@
 //! Internal StateScript machine storage, queues, stacks, and variable links.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -38,6 +38,7 @@ enum MessageDestination {
     },
     BodyDeath,
     Room(u64),
+    AuthoredEntity(u64),
     Host(HostEventKind),
 }
 
@@ -47,7 +48,8 @@ impl MessageDestination {
             Self::Ordinary(_, message)
             | Self::Command(message, _)
             | Self::SettledDamage { message, .. }
-            | Self::Room(message) => EntryTopic::Message(message),
+            | Self::Room(message)
+            | Self::AuthoredEntity(message) => EntryTopic::Message(message),
             Self::Host(kind) => EntryTopic::Host(kind),
             Self::BodyDeath => EntryTopic::Message(0x0240_0000_0000_003e),
         }
@@ -341,6 +343,16 @@ pub fn component_random_at(entity: u32, frame: u32, draw: u64) -> u64 {
     next_sample(component_seed(entity, frame).wrapping_add(draw.wrapping_mul(SPLITMIX_STEP)))
 }
 
+/// State activation/replacement alone cannot restore an airborne budget.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WallClimbBudget {
+    pub(super) started_ms: Option<u64>,
+    pub(super) duration: f32,
+    pub(super) spent: bool,
+    pub(super) life_generation: u64,
+    pub(super) sample_site: Option<super::world::Site>,
+}
+
 pub(super) struct Machine {
     pub(super) public_schemas: bool,
     /// The reference component policy (runtime.py `Component.strict`).
@@ -357,6 +369,7 @@ pub(super) struct Machine {
     pub(super) queues: Timeline<Event>,
     pub(super) watchers: BTreeMap<VarKey, Vec<StateKey>>,
     pub(super) state_watches: BTreeMap<StateKey, Vec<VarKey>>,
+    pub(super) priority_watches: BTreeSet<(VarKey, StateKey)>,
     pub(super) foreign_watchers: BTreeMap<(u32, u32), Vec<StateKey>>,
     pub(super) state_foreign_watches: BTreeMap<StateKey, Vec<(u32, u32)>>,
     pub(super) ticking: BTreeMap<u16, IndexMap<u16, u64>>,
@@ -392,6 +405,7 @@ pub(super) struct Machine {
     pub(super) control_blocked: bool,
     pub(super) disabled_start_entries: HashSet<(u16, u16)>,
     pub(super) cooldown_scale: f64,
+    pub(super) wall_climb: WallClimbBudget,
 }
 
 impl Clone for Machine {
@@ -408,6 +422,7 @@ impl Clone for Machine {
             queues: self.queues.clone(),
             watchers: self.watchers.clone(),
             state_watches: self.state_watches.clone(),
+            priority_watches: self.priority_watches.clone(),
             foreign_watchers: self.foreign_watchers.clone(),
             state_foreign_watches: self.state_foreign_watches.clone(),
             ticking: self.ticking.clone(),
@@ -443,6 +458,7 @@ impl Clone for Machine {
             control_blocked: self.control_blocked,
             disabled_start_entries: self.disabled_start_entries.clone(),
             cooldown_scale: self.cooldown_scale,
+            wall_climb: self.wall_climb,
         }
     }
 }
@@ -506,6 +522,7 @@ impl Machine {
             registered: IndexMap::new(),
             watchers: BTreeMap::new(),
             state_watches: BTreeMap::new(),
+            priority_watches: BTreeSet::new(),
             foreign_watchers: BTreeMap::new(),
             state_foreign_watches: BTreeMap::new(),
             ticking: BTreeMap::new(),
@@ -541,6 +558,7 @@ impl Machine {
             control_blocked: false,
             disabled_start_entries: HashSet::new(),
             cooldown_scale: 1.0,
+            wall_climb: WallClimbBudget::default(),
             public_schemas: false,
             strict: true,
         })
@@ -789,6 +807,23 @@ impl Machine {
         )
     }
 
+    pub(super) fn queue_authored_entity_entries_from(
+        &mut self,
+        graphs: &GraphStore,
+        sender: u32,
+        message: RoomMessage,
+        due_ms: u64,
+    ) -> Result<usize, InitFault> {
+        self.queue_message_entries(
+            graphs,
+            MessageDestination::AuthoredEntity(message.id),
+            Some(sender),
+            message.parameters,
+            due_ms,
+            HostHealthContext::default(),
+        )
+    }
+
     pub(super) fn queue_host_entries(
         &mut self,
         graphs: &GraphStore,
@@ -844,6 +879,7 @@ impl Machine {
                             || node.accepts_directed_numeric_message(&parameters)
                     }
                     MessageDestination::Ordinary(_, _)
+                    | MessageDestination::AuthoredEntity(_)
                     | MessageDestination::BodyDeath
                     | MessageDestination::Command(_, _)
                     | MessageDestination::SettledDamage { .. } => {
@@ -879,7 +915,10 @@ impl Machine {
                     parameters: Arc::clone(&parameters),
                     health_context: health_context.clone(),
                     settled_damage: matches!(destination, MessageDestination::SettledDamage { .. }),
-                    room_directed: matches!(destination, MessageDestination::Room(_)),
+                    room_directed: matches!(
+                        destination,
+                        MessageDestination::Room(_) | MessageDestination::AuthoredEntity(_)
+                    ),
                 },
                 origin,
             )?;

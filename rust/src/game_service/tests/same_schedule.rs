@@ -13,7 +13,9 @@ use std::fs::File;
 use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
 
+mod matrix_amplification;
 mod minefield;
+mod reinhardt_recovery;
 mod startup;
 mod transport;
 

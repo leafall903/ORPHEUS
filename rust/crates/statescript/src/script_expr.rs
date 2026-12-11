@@ -29,12 +29,15 @@ pub struct Variable {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntityRelation {
+    Participant,
     OwningController,
     CurrentPossessor,
     PossessedBody,
     AiControlEntity,
     ControllerBodyField,
     CreatorBody,
+    ScriptReferenceEntity,
+    ScriptOriginalSourceEntity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,6 +207,24 @@ pub struct SceneFilterPolicy {
     pub predicate: FilterPredicate,
 }
 
+/// Native 104319 BCAAE0 combines class and relationship clauses in parallel.
+/// Relationship bits are friendly (1), hostile (2), and the source itself (4).
+pub fn matches_native_filter_masks(
+    flags: u64,
+    entity_masks: [u64; 3],
+    relationship_masks: [u64; 3],
+    hostile: bool,
+    same: bool,
+) -> bool {
+    let relation = if hostile && !same { 2 } else { 1 } | if same { 4 } else { 0 };
+    let [any, all, exclude] = entity_masks;
+    let [relation_any, relation_all, relation_exclude] = relationship_masks;
+    let any_match = any == 0x3fff_ffff || flags & any != 0 || relation & relation_any != 0;
+    let all_match = flags & all == all && relation & relation_all == relation_all;
+    let excluded = flags & exclude != 0 || relation & relation_exclude != 0;
+    any_match && all_match && !excluded
+}
+
 /// Priority assets documented by the 104319 reference evaluator.
 pub fn stack_priority(config: &Json) -> Result<StackPriority, EvalError> {
     let asset = child(config, "m_priority");
@@ -353,6 +374,22 @@ pub trait Context {
         None
     }
 
+    /// World-space affine frame of a configured model hardpoint. Column vectors
+    /// sit at 0..3 (right), 4..7 (up), 8..11 (forward), and 12..15 (position).
+    fn body_hardpoint_frame(&mut self, _entity: u32, _hardpoint: u64) -> Option<[f64; 16]> {
+        None
+    }
+
+    /// Native position-only fallback when an admitted actor's model hardpoint
+    /// frame cannot be queried. This does not supply hardpoint membership or axes.
+    fn body_hardpoint_fallback_position(
+        &mut self,
+        _entity: u32,
+        _hardpoint: u64,
+    ) -> Option<[f64; 3]> {
+        None
+    }
+
     /// Hardpoint membership of the body's current model, if that model is known.
     fn body_has_hardpoint(&mut self, _entity: u32, _hardpoint: u64) -> Option<bool> {
         None
@@ -450,6 +487,10 @@ pub trait Context {
         None
     }
 
+    fn hero_gameplay_entity(&mut self, _hero: u64) -> Option<u64> {
+        None
+    }
+
     fn entity_knockback_scale(&mut self, _entity: u32) -> f64 {
         1.0
     }
@@ -512,6 +553,11 @@ pub trait Context {
         None
     }
     fn entities_hostile(&mut self, _source: u32, _target: u32, _option: bool) -> Option<bool> {
+        None
+    }
+
+    /// native friendly relationship, distinct from hostile negation.
+    fn entities_friendly(&mut self, _source: u32, _target: u32, _option: bool) -> Option<bool> {
         None
     }
 
@@ -684,6 +730,20 @@ pub(crate) fn evaluate_with_initial(
     evaluate_with_budget_and_initial(config, context, MAX_EXPRESSION_STEPS, initial)
 }
 
+/// The candidate parameter is local to one filter invocation, including
+/// nested lookups of that candidate's entity variables.
+pub(crate) fn evaluate_target_condition(
+    config: &Json,
+    target: u32,
+    context: &mut impl Context,
+) -> Result<bool, EvalError> {
+    let mut evaluator = Evaluator::new(MAX_EXPRESSION_STEPS, context);
+    evaluator.scoped_parameters.push((8, Value::Entity(target)));
+    evaluator
+        .scalar_config(config, context, 0, Value::Bool(true))
+        .map(|value| truthy(&value))
+}
+
 pub(crate) fn evaluate_compiled_with_initial(
     compiled: &CompiledExpr,
     context: &mut impl Context,
@@ -845,6 +905,33 @@ pub fn body_space_point(
     }
     let world = [wx, wy + y, wz];
     world.iter().all(|v| v.is_finite()).then_some(world)
+}
+
+pub const IDENTITY_FRAME: [f64; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+pub fn body_space_frame(
+    origin: [f64; 3],
+    forward: Option<[f64; 3]>,
+    local: [f64; 16],
+) -> Option<[f64; 16]> {
+    if !local.iter().all(|v| v.is_finite())
+        || [local[3], local[7], local[11], local[15]] != [0.0, 0.0, 0.0, 1.0]
+    {
+        return None;
+    }
+    let mut world = [0.0; 16];
+    for base in [0, 4, 8, 12] {
+        let point = body_space_point(
+            if base == 12 { origin } else { [0.0; 3] },
+            forward,
+            [local[base], local[base + 1], local[base + 2]],
+        )?;
+        world[base..base + 3].copy_from_slice(&point);
+    }
+    world[15] = 1.0;
+    Some(world)
 }
 
 fn first_scalar(mut value: &Value) -> Option<&Value> {

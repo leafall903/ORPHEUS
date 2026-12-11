@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     commands::{Command, CommandQueue},
-    game_body::{BodyCreate, BodyView, body_create, owner_pose},
+    game_body::{BodyCreate, BodyView, owner_pose},
     game_bots::BOT_RECORD_DELAY,
     game_clock::{MAX_LEASE_FRAME, SEND_EVERY, TICK_PERIOD},
     game_combat::{
@@ -101,11 +101,31 @@ struct BotControllerState {
 /// A running owner VM and the authored data used to encode its snapshots.
 /// A supported modifier projection is required before the mover can correct
 /// the owner's prediction, even if the current set of modifiers is empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TemporaryControl {
+    pub key: crate::script_init::MoveToKey,
+    pub target: u32,
+}
+
 pub trait OwnerBodyRuntime: Send + Sync {
     /// Detach the live StateScript `Component` when transferring an alternate
     /// possessable entity out of player control into an unpossessed room entity.
     fn into_component(self: Box<Self>) -> Option<crate::script_init::Component> {
         None
+    }
+    fn projectile_output(
+        &self,
+        _shot: &crate::script_init::ShotEvent,
+    ) -> Option<crate::script_expr::Variable> {
+        None
+    }
+    fn bind_projectile_output(
+        &mut self,
+        _instance: u16,
+        _var: crate::script_expr::Variable,
+        _entity: u32,
+    ) -> bool {
+        false
     }
     fn status_script(
         &mut self,
@@ -156,6 +176,13 @@ pub trait OwnerBodyRuntime: Send + Sync {
         sender: u32,
         message: RoomMessage,
     ) -> Result<usize, InitFault>;
+    fn receive_authored_entity_message(
+        &mut self,
+        _sender: u32,
+        _message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        Ok(0)
+    }
     fn set_entity_variable(
         &mut self,
         _variable: u32,
@@ -257,6 +284,15 @@ pub trait OwnerBodyRuntime: Send + Sync {
     fn take_body_swap(&mut self) -> Option<u64> {
         None
     }
+    fn take_started_abilities(&mut self) -> u64 {
+        0
+    }
+    fn temporary_control(&mut self) -> Option<TemporaryControl> {
+        None
+    }
+    fn pet_owner(&self) -> Option<u32> {
+        None
+    }
 
     fn deflect_state(&self) -> Option<crate::script_init::DeflectState> {
         None
@@ -286,6 +322,10 @@ pub trait OwnerBodyRuntime: Send + Sync {
     #[cfg_attr(not(feature = "lua-mods"), allow(dead_code))]
     fn set_ult_charge_percent(&mut self, _percent: f64) -> io::Result<()> {
         Ok(())
+    }
+
+    fn refill_ultimate(&mut self) -> io::Result<bool> {
+        Ok(false)
     }
 
     #[cfg_attr(not(feature = "lua-mods"), allow(dead_code))]
@@ -443,6 +483,14 @@ struct PendingOwnerCorrection {
     retry: bool,
 }
 
+struct TemporaryControlDelivery {
+    source: BodyId,
+    lease: TemporaryControl,
+    active: bool,
+    possession_acked: bool,
+    stream: BodyStream<ProjectedSnapshot>,
+}
+
 pub struct WorldDelivery {
     owner: u32,
     queued: Vec<Arc<Record>>,
@@ -493,6 +541,7 @@ pub struct WorldDelivery {
     assembly_choice: Option<u64>,
     assembly_confirmed: bool,
     refresh_selection: bool,
+    deferred_hero_pick: Option<(Duration, Message)>,
     team_updates: HashMap<u32, (u64, bool)>,
     pub body: Option<Body>,
     bound: Option<BodyId>,
@@ -501,6 +550,7 @@ pub struct WorldDelivery {
     remote_players: HashMap<u32, (BodyId, BotLifetime)>,
     input: InputQueue,
     pub body_script: Option<BodyScript>,
+    temporary_control: Option<TemporaryControlDelivery>,
     detached_motion: Option<(BodyId, CorrectionHistory)>,
     pending_owner_correction: Option<PendingOwnerCorrection>,
     #[cfg(any(test, feature = "test-support"))]
@@ -510,6 +560,8 @@ pub struct WorldDelivery {
     scene_views: BTreeMap<u32, BodyStream<ProjectedSnapshot>>,
     retiring_nameplate_chunks: HashSet<(u32, u32)>,
     observed_projectiles: observed_projectiles::ObservedProjectiles,
+    projectile_references: scripted_projectiles::ProjectileReferences,
+    projectile_position_frames: HashMap<u32, u32>,
     bot_chunk_waited: bool,
     last_sent_remote_movement: Option<u32>,
     gate: Option<u32>,
@@ -530,6 +582,7 @@ struct ObjectiveView {
 mod body;
 mod delivery;
 mod observed_projectiles;
+mod scripted_projectiles;
 
 pub use body::validate_body_baselines;
 use body::{BioticView, BodyScript, InputQueue};

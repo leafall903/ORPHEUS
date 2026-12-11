@@ -612,7 +612,7 @@ impl SceneAssets {
 
     fn prepare_scene(
         &self,
-        map: GameMap,
+        mut map: GameMap,
         custom_slot: Option<i8>,
         start_mode: Option<u32>,
     ) -> io::Result<PreparedScene> {
@@ -765,7 +765,40 @@ impl SceneAssets {
         simulation.enable_authored_hit_feedback(1.0);
         simulation.enable_authored_elimination_feedback();
         simulation.set_map_guid(map.map_guid);
-        simulation.set_environment(self.environment.for_map(map.map_guid));
+        let mut environment = self.environment.for_map(map.map_guid);
+        if ground.triangles().triangle_count() > 0 {
+            environment.use_collision_fallback(ground.triangles().lowest());
+        }
+        environment.ultimate_station = environment
+            .ultimate_station
+            .filter(|station| station.enabled(map.mode_guid));
+        environment.select_health_packs(map.mode_guid);
+        // Objective barriers own any placement they reference; a static
+        // visual row for the same placeable would fight the barrier's
+        // stage- and team-driven visibility, so keep only mode-applicable
+        // rows that no objective barrier claims.
+        environment.spawn_room_visuals.retain(|visual| {
+            visual.applies_to(map.mode_guid)
+                && !map
+                    .payload_route
+                    .iter()
+                    .flat_map(|route| &route.barriers)
+                    .chain(
+                        map.capture_course
+                            .iter()
+                            .flat_map(|course| &course.barriers),
+                    )
+                    .chain(&map.practice_barriers)
+                    .any(|entry| entry.placeable == visual.placeable)
+        });
+        // A visual replaces the base map placement of its placeable.
+        let replaced: BTreeSet<u32> = environment
+            .spawn_room_visuals
+            .iter()
+            .map(|visual| visual.placeable)
+            .collect();
+        map.placeables.retain(|id| !replaced.contains(id));
+        simulation.set_environment(environment);
         if let Some(pvp) = pvp {
             simulation.set_pvp_objective(pvp, custom_mode.is_some());
         }

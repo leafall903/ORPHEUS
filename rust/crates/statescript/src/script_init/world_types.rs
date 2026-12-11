@@ -58,6 +58,8 @@ pub struct ViewTargetQuery<'a> {
     pub offset: [f64; 3],
     /// When set, the vector is a world-space eye origin and the heading is in degrees.
     pub eye_heading: Option<f64>,
+    /// Current input pitch in degrees for sight-tested casts from the player's eye.
+    pub eye_pitch: Option<f64>,
     pub range: f64,
     pub aperture: f64,
     pub limit: usize,
@@ -213,6 +215,13 @@ impl HitTags {
 
     pub fn as_slice(&self) -> &[u64] {
         &self.values[..self.len]
+    }
+
+    /// The stock body-shield drain carries both the event credit tag and the
+    /// pool restriction. Its barrier branch has a different set of identifiers.
+    pub fn restricts_damage_to_shields(&self) -> bool {
+        self.as_slice().contains(&0x0d80_0000_0000_2da6)
+            && self.as_slice().contains(&0x0d80_0000_0000_2910)
     }
 
     pub fn push(&mut self, guid: u64) -> bool {
@@ -451,6 +460,16 @@ pub struct TargetTagSnapshot {
 }
 
 impl TargetTagSnapshot {
+    pub fn apply_effects(&mut self, effects: &TargetTagEffects) {
+        for (&tag, counts) in &effects.0 {
+            let present = counts.suppressions == 0;
+            self.overrides
+                .entry(tag)
+                .and_modify(|current| *current &= present)
+                .or_insert(present);
+        }
+    }
+
     pub(super) fn has_known_base(&self) -> bool {
         self.base.is_some()
     }
@@ -549,6 +568,7 @@ pub enum VelocityAxis {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PetSpawn {
     pub definition: u64,
+    pub pet_owner: Option<u32>,
     pub attach: Option<u32>,
     pub position: Option<[f64; 3]>,
     pub bone_attached: bool,

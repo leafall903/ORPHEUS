@@ -221,6 +221,19 @@ impl World for RoomScriptWorld<'_> {
     fn spawn_pet(&mut self, site: Site, spawn: PetSpawn) -> Option<u32> {
         self.ecs_spawn_pet(site, spawn)
     }
+    fn creation_primary_possessor(&mut self, site: Site, entity: u32) -> Option<u32> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity {
+            return None;
+        }
+        if entity == 0 {
+            return Some(0);
+        }
+        if sub.controller != 0 && (entity == sub.entity || entity == sub.controller) {
+            return Some(sub.controller);
+        }
+        self.spatial_frame()?.primary_possessor(entity)
+    }
     fn despawn_pet(&mut self, site: Site, entity: u32) -> bool {
         self.ecs_despawn_pet(site, entity)
     }
@@ -245,9 +258,10 @@ impl World for RoomScriptWorld<'_> {
         targets: &[u32],
         effect: u64,
         param: Option<f64>,
+        parameters: &Variables,
         elapsed_ms: u64,
     ) -> bool {
-        self.ecs_set_target_aura(site, targets, effect, param, elapsed_ms)
+        self.ecs_set_target_aura(site, targets, effect, param, parameters, elapsed_ms)
     }
     fn record_recall_sample(&mut self, site: Site, window_secs: f64) -> bool {
         self.ecs_record_recall_sample(site, window_secs)
@@ -675,6 +689,12 @@ impl World for RoomScriptWorld<'_> {
     fn body_hardpoint_position(&self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
         self.ecs_body_hardpoint_position(entity, hardpoint)
     }
+    fn body_hardpoint_frame(&self, entity: u32, hardpoint: u64) -> Option<[f64; 16]> {
+        self.ecs_body_hardpoint_frame(entity, hardpoint)
+    }
+    fn body_hardpoint_fallback_position(&self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
+        self.ecs_body_hardpoint_fallback_position(entity, hardpoint)
+    }
     fn body_bone_point(&mut self, entity: u32, bone: u64, local: [f64; 3]) -> Option<[f64; 3]> {
         self.ecs_body_bone_point(entity, bone, local)
     }
@@ -760,6 +780,9 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<Option<SpatialActorRayHit>> {
         self.ecs_spatial_actor_ray_cast(site, vm_frame, origin, direction, max_distance, targets)
     }
+    fn set_wall_contact_state(&mut self, site: Site, contact: bool) -> Option<bool> {
+        self.ecs_set_wall_contact_state(site, contact)
+    }
     fn movement_sample(&self, site: Site) -> Option<MovementSample> {
         self.ecs_movement_sample(site)
     }
@@ -790,6 +813,15 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<u32> {
         self.ecs_add_health_pool(site, kind, maximum, current)
     }
+    fn add_timed_health_pool(
+        &mut self,
+        site: Site,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        self.ecs_add_timed_health_pool(site, kind, maximum, current)
+    }
     fn add_temporary_shield(
         &mut self,
         site: Site,
@@ -799,6 +831,12 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<u32> {
         self.ecs_add_temporary_shield(site, identifier, amount, stacked)
     }
+    fn add_temporary_armour(&mut self, site: Site, identifier: u64, amount: f64) -> Option<u32> {
+        self.ecs_add_temporary_armour(site, identifier, amount)
+    }
+    fn temporary_armour_current(&self, site: Site, identifier: u64) -> Option<f64> {
+        self.ecs_temporary_armour_current(site, identifier)
+    }
     fn temporary_shield_current(&self, site: Site, identifier: u64) -> Option<f64> {
         self.ecs_temporary_shield_current(site, identifier)
     }
@@ -807,6 +845,9 @@ impl World for RoomScriptWorld<'_> {
     }
     fn health_pool_current(&self, site: Site, pool: u32) -> Option<f64> {
         self.ecs_health_pool_current(site, pool)
+    }
+    fn drain_health_pool(&mut self, site: Site, pool: u32, amount: f64) -> Option<f64> {
+        self.ecs_drain_health_pool(site, pool, amount)
     }
     fn remove_health_pool(&mut self, site: Site, pool: u32) -> Option<f64> {
         self.ecs_remove_health_pool(site, pool)
@@ -861,6 +902,15 @@ impl World for RoomScriptWorld<'_> {
     fn entities_hostile(&self, site: Site, source: u32, target: u32, option: bool) -> Option<bool> {
         self.ecs_entities_hostile(site, source, target, option)
     }
+    fn entities_friendly(
+        &self,
+        site: Site,
+        source: u32,
+        target: u32,
+        option: bool,
+    ) -> Option<bool> {
+        self.ecs_entities_friendly(site, source, target, option)
+    }
     fn settled_entities_hostile(
         &self,
         site: Site,
@@ -894,6 +944,37 @@ impl World for RoomScriptWorld<'_> {
     fn room_body_generation(&self, wire: u32) -> Option<u64> {
         self.ecs_room_body_generation(wire)
     }
+    fn persistent_message_policy(
+        &self,
+        site: Site,
+    ) -> Option<crate::script_init::PersistentMessagePolicy> {
+        self.ecs_persistent_message_policy(site)
+    }
+    fn persistent_message_identity(&self, entity: u32) -> Option<u64> {
+        self.ecs_persistent_message_identity(entity)
+    }
+    fn publish_persistent_message(
+        &mut self,
+        site: Site,
+        sender: crate::script_init::PersistentMessageSender,
+    ) -> bool {
+        self.ecs_publish_persistent_message(site, sender)
+    }
+    fn clear_persistent_message(
+        &mut self,
+        site: Site,
+        token: crate::script_init::PersistentMessageToken,
+    ) -> bool {
+        self.ecs_clear_persistent_message(site, token)
+    }
+    fn persistent_message_candidates(
+        &self,
+        site: Site,
+        topic: u32,
+        flags: u32,
+    ) -> Option<Vec<crate::script_init::PersistentMessageSender>> {
+        self.ecs_persistent_message_candidates(site, topic, flags)
+    }
     fn queue_room_message(&mut self, site: Site, target: u32, message: RoomMessage) -> bool {
         self.ecs_queue_room_message(site, target, message)
     }
@@ -910,6 +991,9 @@ impl World for RoomScriptWorld<'_> {
     }
     fn actor_voice_available(&self, site: Site) -> bool {
         self.ecs_actor_voice_available(site)
+    }
+    fn native_model_animation_lifecycle(&self, site: Site) -> bool {
+        self.ecs_native_model_animation_lifecycle(site)
     }
     fn animation_duration(
         &mut self,

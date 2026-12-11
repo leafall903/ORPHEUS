@@ -36,13 +36,14 @@ impl WorldDelivery {
         &mut self,
         projection: crate::script_snapshot_wire::SceneProjection<'_>,
     ) -> io::Result<()> {
-        self.present_scene_script_with_dead(projection, false)
+        self.present_scene_script_with_dead(projection, false, None)
     }
 
     pub(in crate::game_replication) fn present_scene_script_with_dead(
         &mut self,
         projection: crate::script_snapshot_wire::SceneProjection<'_>,
         bot_dead: bool,
+        selected: Option<&[u16]>,
     ) -> io::Result<()> {
         let entity = projection.snapshot.entity;
         if self.gate != Some(entity)
@@ -98,13 +99,16 @@ impl WorldDelivery {
             return Ok(());
         }
         let chunk = if let Some((_, base)) = stream.base() {
-            let mut snapshot = encoder
-                .project_next(projection.snapshot, base)
-                .map_err(invalid)?;
+            let mut snapshot = match selected {
+                Some(ids) => encoder.scene_instances(projection.snapshot, ids, Some(base)),
+                None => encoder.project_next(projection.snapshot, base),
+            }
+            .map_err(invalid)?;
             if bot {
                 snapshot.stage_practice_nameplates((!bot_dead).then_some(base), can_introduce);
             }
             self.observed_projectiles.retain_volleys(&mut snapshot);
+            snapshot.map_entity_references(|id| self.projectile_references.resolve(id));
             let delta = encoder
                 .queue_delta(stream, &snapshot, DeltaKind::Observer { resend: true }, 16)
                 .map_err(invalid)?;
@@ -113,13 +117,16 @@ impl WorldDelivery {
             }
             delta
         } else {
-            let mut snapshot = encoder
-                .project(projection.snapshot, View::Observer)
-                .map_err(invalid)?;
+            let mut snapshot = match selected {
+                Some(ids) => encoder.scene_instances(projection.snapshot, ids, None),
+                None => encoder.project(projection.snapshot, View::Observer),
+            }
+            .map_err(invalid)?;
             if bot {
                 snapshot.stage_practice_nameplates(None, false);
             }
             self.observed_projectiles.retain_volleys(&mut snapshot);
+            snapshot.map_entity_references(|id| self.projectile_references.resolve(id));
             Some(encoder.queue_full(stream, &snapshot).map_err(invalid)?)
         };
         if let Some(chunk) = chunk {
@@ -129,6 +136,20 @@ impl WorldDelivery {
             )?;
             if bot && bot_dead {
                 self.retiring_nameplate_chunks.insert((entity, chunk.last));
+            }
+            #[cfg(feature = "inspector")]
+            if crate::owner_trace::playtest_enabled() {
+                let graphs: Vec<_> = projection
+                    .snapshot
+                    .instances
+                    .values()
+                    .take(32)
+                    .map(|v| v.graph)
+                    .collect();
+                crate::owner_trace::playtest(format_args!(
+                    "scene-script event=queued owner={:08x} entity={entity:08x} last={} revision={revision} graphs={graphs:?} selected={selected:?}",
+                    self.owner, chunk.last
+                ));
             }
             self.push(Record {
                 update: chunk.update,
@@ -245,6 +266,39 @@ impl WorldDelivery {
             && !self.team_updates.contains_key(&self.owner)
     }
 
+    pub(in crate::game_replication) fn defer_hero_pick(
+        &mut self,
+        heroes: &crate::game_heroes::HeroCatalog,
+        received: Duration,
+        message: Message,
+    ) {
+        if !self.world_started() || self.viewer_team == crate::room_primitives::SPECTATOR_TEAM {
+            return;
+        }
+        let Some(request) =
+            ClientGameMessage::read(&message).filter(|msg| msg.entity == self.owner)
+        else {
+            return;
+        };
+        match request.hero_select(heroes) {
+            Some(HeroSelectRequest::Pick(Some(_))) => {
+                self.deferred_hero_pick = Some((received, message));
+            }
+            Some(HeroSelectRequest::ReopenAssembly) => self.deferred_hero_pick = None,
+            _ => {}
+        }
+    }
+
+    pub(in crate::game_replication) fn queue_deferred_hero_pick(&mut self, tick: u32) {
+        if let Some((received, message)) = self.deferred_hero_pick.take() {
+            self.input.push(InputWork::Message {
+                message,
+                tick,
+                received,
+            });
+        }
+    }
+
     pub(in crate::game_replication) fn game_message(
         &mut self,
         scene: &mut PreparedScene,
@@ -254,8 +308,11 @@ impl WorldDelivery {
         quanta: u32,
         message: &Message,
     ) -> io::Result<()> {
-        if !self.can_handle_game_message() || viewer.team == crate::room_primitives::SPECTATOR_TEAM
-        {
+        if !self.can_handle_game_message() {
+            self.defer_hero_pick(scene.heroes(), now, message.clone());
+            return Ok(());
+        }
+        if viewer.team == crate::room_primitives::SPECTATOR_TEAM {
             return Ok(());
         }
         let Some(message) = ClientGameMessage::read(message) else {
@@ -459,11 +516,40 @@ impl WorldDelivery {
             return;
         }
         if self.can_handle_game_message() {
+            self.queue_deferred_hero_pick(tick);
             self.input.push(InputWork::Message {
                 message,
                 tick,
                 received,
             });
+        }
+    }
+
+    pub fn queue_game_message_with_heroes(
+        &mut self,
+        heroes: &crate::game_heroes::HeroCatalog,
+        tick: u32,
+        received: Duration,
+        message: Message,
+    ) {
+        if let Some(report) = ClientGameMessage::read(&message).and_then(ClientWheelUse::read) {
+            if let Some(body) = self
+                .active_body_id()
+                .filter(|&id| id.entity == report.entity && self.owner_body_ready(id))
+            {
+                self.input.push(InputWork::WheelUse { body, report });
+            }
+            return;
+        }
+        if self.can_handle_game_message() {
+            self.queue_deferred_hero_pick(tick);
+            self.input.push(InputWork::Message {
+                message,
+                tick,
+                received,
+            });
+        } else {
+            self.defer_hero_pick(heroes, received, message);
         }
     }
 
@@ -838,9 +924,16 @@ impl WorldDelivery {
                     token,
                     travelled,
                     impact,
+                    point,
                 } => {
                     let travelled = (travelled / TICK_PERIOD.as_secs_f64()).ceil() as u32;
-                    projectiles.flight_ended(token, travelled, tick, impact);
+                    projectiles.flight_ended_at(
+                        token,
+                        travelled,
+                        tick,
+                        impact,
+                        point.map(|point| point.map(|axis| axis as f32)),
+                    );
                 }
                 FlightOutcome::Failed(token) => projectiles.cancel(token, &mut deliveries),
                 FlightOutcome::Handoff(token, actor) => {
@@ -1002,6 +1095,7 @@ impl WorldDelivery {
                 command.buttons |= injected;
             }
         }
+        let command = self.drive_temporary_control(scene, command, frame_us, budget)?;
         let needs_deadeye = scene.simulation().player_body(id).and_then(|state| {
             state
                 .runtime

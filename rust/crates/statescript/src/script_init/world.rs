@@ -15,6 +15,54 @@ use crate::{
 pub use super::world_types::*;
 
 pub trait World {
+    /// Explicit native engine-role policy, independent of authored client/server flags.
+    fn persistent_message_policy(
+        &self,
+        _site: Site,
+    ) -> Option<super::message_state::PersistentMessagePolicy> {
+        None
+    }
+    /// Namespace generation for message lifetimes; may include non-combat entities.
+    fn persistent_message_identity(&self, entity: u32) -> Option<u64> {
+        self.room_actor_identity(entity)
+    }
+    /// Enqueue an authenticated intent. Startup/probe callers may discard requests.
+    fn publish_persistent_message(
+        &mut self,
+        _site: Site,
+        _sender: super::message_state::PersistentMessageSender,
+    ) -> bool {
+        false
+    }
+    fn clear_persistent_message(
+        &mut self,
+        _site: Site,
+        _token: super::message_state::PersistentMessageToken,
+    ) -> bool {
+        false
+    }
+    /// Read the immutable room sample, never the mutable request queue.
+    fn persistent_message_candidates(
+        &self,
+        _site: Site,
+        _topic: u32,
+        _flags: u32,
+    ) -> Option<Vec<super::message_state::PersistentMessageSender>> {
+        None
+    }
+    /// Nonzero priority resources require the native resolved float and ordering flag.
+    fn persistent_message_priority(
+        &self,
+        _site: Site,
+        _resource: u64,
+    ) -> Option<super::message_state::PersistentMessagePriority> {
+        None
+    }
+    /// None means the native source-to-subject query is unavailable.
+    fn persistent_message_subject(&self, _site: Site, _source: u32) -> Option<u32> {
+        None
+    }
+
     fn edit_velocity(&mut self, _site: Site, _frame: u32, _value: Value, _cap: bool) -> bool {
         false
     }
@@ -85,6 +133,10 @@ pub trait World {
         None
     }
 
+    fn creation_primary_possessor(&mut self, _site: Site, _entity: u32) -> Option<u32> {
+        None
+    }
+
     fn despawn_pet(&mut self, _site: Site, _entity: u32) -> bool {
         false
     }
@@ -115,6 +167,7 @@ pub trait World {
         _targets: &[u32],
         _effect: u64,
         _param: Option<f64>,
+        _parameters: &Variables,
         _elapsed_ms: u64,
     ) -> bool {
         false
@@ -645,6 +698,16 @@ pub trait World {
         None
     }
 
+    /// The native world-space affine frame for a configured model hardpoint.
+    fn body_hardpoint_frame(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 16]> {
+        None
+    }
+
+    /// Position-only fallback for an admitted actor with unavailable model data.
+    fn body_hardpoint_fallback_position(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 3]> {
+        None
+    }
+
     /// A zero bone selects the body frame. A named bone requires its selected model's transform.
     fn body_bone_point(&mut self, entity: u32, bone: u64, local: [f64; 3]) -> Option<[f64; 3]> {
         if bone != 0 || !crate::script_expr::valid_entity(entity) {
@@ -768,6 +831,12 @@ pub trait World {
         None
     }
 
+    /// Register a controller's physical wall contact. A host may aggregate
+    /// simultaneous controllers and return the resulting body contact state.
+    fn set_wall_contact_state(&mut self, _site: Site, _contact: bool) -> Option<bool> {
+        None
+    }
+
     /// The implicit owner's pose flags and air duration, if the host can read them.
     fn movement_sample(&self, _site: Site) -> Option<MovementSample> {
         None
@@ -810,6 +879,16 @@ pub trait World {
         None
     }
 
+    fn add_timed_health_pool(
+        &mut self,
+        site: Site,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        self.add_health_pool(site, kind, maximum, current)
+    }
+
     /// Acquire a temporary shield and return its release handle. Concurrent
     /// nonstacking registrations for one identifier share a balance but
     /// release independently.
@@ -827,6 +906,15 @@ pub trait World {
         None
     }
 
+    /// Each scoped armour grant expires independently of other grants of the same type.
+    fn add_temporary_armour(&mut self, _site: Site, _identifier: u64, _amount: f64) -> Option<u32> {
+        None
+    }
+
+    fn temporary_armour_current(&self, _site: Site, _identifier: u64) -> Option<f64> {
+        None
+    }
+
     /// Drain only the named pool and return its remaining amount.
     fn drain_temporary_shield(
         &mut self,
@@ -838,6 +926,10 @@ pub trait World {
     }
 
     fn health_pool_current(&self, _site: Site, _pool: u32) -> Option<f64> {
+        None
+    }
+
+    fn drain_health_pool(&mut self, _site: Site, _pool: u32, _amount: f64) -> Option<f64> {
         None
     }
 
@@ -937,6 +1029,26 @@ pub trait World {
         self.entities_hostile(site, source, target.target, option)
     }
 
+    fn entities_friendly(
+        &self,
+        _site: Site,
+        _source: u32,
+        _target: u32,
+        _option: bool,
+    ) -> Option<bool> {
+        None
+    }
+
+    fn settled_entities_friendly(
+        &self,
+        site: Site,
+        source: u32,
+        target: &HealthTargetFacts,
+        option: bool,
+    ) -> Option<bool> {
+        self.entities_friendly(site, source, target.target, option)
+    }
+
     fn body_on_fire(&mut self, _site: Site, _entity: u32) -> Option<OnFire> {
         None
     }
@@ -1000,6 +1112,11 @@ pub trait World {
     }
 
     fn actor_voice_available(&self, _site: Site) -> bool {
+        false
+    }
+
+    /// opt in a persistent model host to native animation state lifecycle (`m_2DEAE6A9` hold)
+    fn native_model_animation_lifecycle(&self, _site: Site) -> bool {
         false
     }
 

@@ -1,4 +1,5 @@
 mod control;
+mod remote_control;
 
 use super::{body::*, *};
 
@@ -39,6 +40,15 @@ pub(super) enum Delivery {
     ParticipantDestroy,
     CreateBody(BodyId),
     Possession(BodyId),
+    TemporaryPossession {
+        source: BodyId,
+        target: u32,
+    },
+    TemporaryControlScript {
+        source: BodyId,
+        target: u32,
+        last: u32,
+    },
     DestroyBody(BodyId),
     BodyScript {
         #[cfg(any(test, feature = "test-support"))]
@@ -67,6 +77,9 @@ pub(super) enum Delivery {
     ProjectileDestroy {
         id: BodyId,
         token: ProjectileToken,
+    },
+    ProjectilePosition {
+        frame: u32,
     },
     BioticCreate,
     MineActor,
@@ -150,6 +163,7 @@ impl WorldDelivery {
             assembly_choice: None,
             assembly_confirmed: false,
             refresh_selection: false,
+            deferred_hero_pick: None,
             team_updates: HashMap::new(),
             body: None,
             bound: None,
@@ -158,6 +172,7 @@ impl WorldDelivery {
             remote_players: HashMap::new(),
             input: InputQueue::default(),
             body_script: None,
+            temporary_control: None,
             detached_motion: None,
             pending_owner_correction: None,
             #[cfg(any(test, feature = "test-support"))]
@@ -167,6 +182,8 @@ impl WorldDelivery {
             scene_views: BTreeMap::new(),
             retiring_nameplate_chunks: HashSet::new(),
             observed_projectiles: Default::default(),
+            projectile_references: Default::default(),
+            projectile_position_frames: HashMap::new(),
             bot_chunk_waited: false,
             last_sent_remote_movement: None,
             gate: None,
@@ -199,6 +216,7 @@ impl WorldDelivery {
         self.assembly_choice = None;
         self.assembly_confirmed = false;
         self.refresh_selection = false;
+        self.deferred_hero_pick = None;
         self.team_updates.clear();
         self.presentation_due = false;
         self.custom_mode_view = None;
@@ -224,6 +242,7 @@ impl WorldDelivery {
         self.encounter_outcome_queued = false;
         self.gate_team_sent = None;
         self.body_script = None;
+        self.temporary_control = None;
         self.detached_motion = None;
         self.pending_owner_correction = None;
         self.projectile_destroys.clear();
@@ -231,6 +250,8 @@ impl WorldDelivery {
         self.scene_views.clear();
         self.retiring_nameplate_chunks.clear();
         self.observed_projectiles = Default::default();
+        self.projectile_references = Default::default();
+        self.projectile_position_frames.clear();
         self.bot_chunk_waited = false;
         self.last_sent_remote_movement = None;
         self.gate = None;
@@ -314,6 +335,7 @@ impl WorldDelivery {
         self.assembly_choice = None;
         self.assembly_confirmed = false;
         self.refresh_selection = true;
+        self.deferred_hero_pick = None;
         self.input.work.clear();
         self.cancel_body_script(Some(simulation));
         if let Some(body) = self.body.take() {
@@ -594,7 +616,8 @@ impl WorldDelivery {
                     || self
                         .remote_players
                         .get(&entity)
-                        .is_some_and(|&(_, life)| life == BotLifetime::Live))
+                        .is_some_and(|&(_, life)| life == BotLifetime::Live)
+                    || self.projectile_scene_ready(entity))
                     && self.scene_views.get(&entity).is_some_and(|stream| {
                         stream.pending().any(|(pending, _, _)| pending == last)
                     })
@@ -635,6 +658,21 @@ impl WorldDelivery {
                 self.bodies.get(&id.entity) == Some(&(id.generation, Lifetime::Retiring))
             }
             Delivery::Possession(id) => self.body.is_some_and(|body| body.id == id),
+            Delivery::TemporaryPossession { source, target } => {
+                self.temporary_control.as_ref().is_some_and(|control| {
+                    control.source == source
+                        && (if control.active {
+                            control.lease.target
+                        } else {
+                            control.source.entity
+                        }) == target
+                })
+            }
+            Delivery::TemporaryControlScript { source, target, .. } => {
+                self.temporary_control.as_ref().is_some_and(|control| {
+                    control.active && control.source == source && control.lease.target == target
+                })
+            }
             Delivery::BodyScript { id, .. } => self
                 .body_script
                 .as_ref()
@@ -647,6 +685,10 @@ impl WorldDelivery {
                 .is_some_and(|projectiles| projectiles.confirmation_current(token, entity)),
             Delivery::ProjectileDestroy { id, token } => {
                 self.projectile_destroys.get(&entity) == Some(&(id, token))
+            }
+            Delivery::ProjectilePosition { frame } => {
+                self.projectile_scene_ready(entity)
+                    && self.projectile_position_frames.get(&entity) == Some(&frame)
             }
             Delivery::BioticCreate => self
                 .biotic_views
@@ -732,6 +774,46 @@ impl WorldDelivery {
                         }
                         if delivery.retry {
                             retry.push(record);
+                        }
+                    }
+                    (arrived, Delivery::TemporaryPossession { source, target }) => {
+                        if let Some(control) = self.temporary_control.as_mut().filter(|c| {
+                            c.source == source
+                                && (if c.active {
+                                    c.lease.target
+                                } else {
+                                    c.source.entity
+                                }) == target
+                        }) {
+                            if arrived {
+                                if control.active {
+                                    control.possession_acked = true;
+                                } else {
+                                    self.temporary_control = None;
+                                }
+                            } else {
+                                self.queue_temporary_possession();
+                            }
+                        }
+                    }
+                    (
+                        arrived,
+                        Delivery::TemporaryControlScript {
+                            source,
+                            target,
+                            last,
+                        },
+                    ) => {
+                        if let Some(control) = self
+                            .temporary_control
+                            .as_mut()
+                            .filter(|c| c.active && c.source == source && c.lease.target == target)
+                        {
+                            if arrived {
+                                control.stream.arrived(last);
+                            } else {
+                                control.stream.lost(last);
+                            }
                         }
                     }
                     (arrived, Delivery::BodyScript { last, .. }) => {
@@ -842,6 +924,12 @@ impl WorldDelivery {
                     }
                     (true, Delivery::PlayerSeat { .. }) => {
                         self.team_updates.remove(&record.update.entity);
+                        if record.update.entity == self.owner
+                            && (self.deferred_hero_pick.is_some()
+                                || self.controller_pending.is_some())
+                        {
+                            self.presentation_due = true;
+                        }
                     }
                     (true, Delivery::ObservedProjectile { id, step }) => {
                         self.observed_projectiles.arrived(id, step);
@@ -873,7 +961,10 @@ impl WorldDelivery {
                     }
                     (true, Delivery::ProjectileDestroy { .. }) => {
                         self.projectile_destroys.remove(&record.update.entity);
+                        self.projectile_position_frames
+                            .remove(&record.update.entity);
                     }
+                    (true, Delivery::ProjectilePosition { .. }) => {}
                     (true, Delivery::BioticCreate) => {
                         self.biotic_views
                             .get_mut(&record.update.entity)
@@ -932,7 +1023,23 @@ impl WorldDelivery {
         event: &str,
     ) {
         let entity = record.update.entity;
+        if let Some(Operation::Create(create)) = &record.update.operation {
+            crate::owner_trace::playtest(format_args!(
+                "entity-create event={event} owner={:08x} packet={sequence} entity={entity:08x} definition={:016x} base_flags={:02x} embedded_movement={} movement_parent={:?} position={:?} rotation={:?}",
+                self.owner,
+                create.definition,
+                create.flags,
+                create.movement.is_some(),
+                create.movement_parent,
+                create.position,
+                create.rotation
+            ));
+        }
         match record.delivery {
+            Delivery::SceneScript { last } => crate::owner_trace::playtest(format_args!(
+                "scene-script event={event} owner={:08x} packet={sequence} entity={entity:08x} last={last}",
+                self.owner
+            )),
             Delivery::BotCreate { after: Some(old) } => {
                 crate::owner_trace::playtest(format_args!(
                     "bot-respawn event={event} owner={:08x} packet={sequence} record=create old={old:08x} new={entity:08x}",
@@ -1053,6 +1160,25 @@ impl WorldDelivery {
                     Delivery::DestroyBody(_) | Delivery::Script { close: true, .. } if !bound => {
                         return None;
                     }
+                    Delivery::TemporaryPossession { target, .. }
+                        if !self.created.contains(&target) =>
+                    {
+                        return None;
+                    }
+                    Delivery::TemporaryControlScript {
+                        source,
+                        target,
+                        last,
+                    } if !self.temporary_control.as_ref().is_some_and(|control| {
+                        control.active
+                            && control.possession_acked
+                            && control.source == source
+                            && control.lease.target == target
+                            && control.stream.ready_to_send(last)
+                    }) =>
+                    {
+                        return None;
+                    }
                     Delivery::BodyScript {
                         id, last, delta, ..
                     } if (delta && !bound)
@@ -1092,6 +1218,21 @@ impl WorldDelivery {
             if let Delivery::SceneScript { last } = record.delivery {
                 if let Some(stream) = self.scene_views.get_mut(&record.update.entity) {
                     stream.sent(last);
+                }
+            }
+        }
+        if let Some(control) = &mut self.temporary_control {
+            for &index in indexes {
+                if let Delivery::TemporaryControlScript {
+                    source,
+                    target,
+                    last,
+                } = self.queued[index].delivery
+                {
+                    if control.active && control.source == source && control.lease.target == target
+                    {
+                        control.stream.sent(last);
+                    }
                 }
             }
         }

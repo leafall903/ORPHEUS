@@ -20,6 +20,7 @@ impl WorldDelivery {
             return;
         };
         let created = self.created.contains(&id.entity);
+        let references = self.projectile_reference_aliases(simulation);
         let (health, next) = {
             let Some(runtime) = simulation
                 .player_body_mut(id)
@@ -33,7 +34,7 @@ impl WorldDelivery {
                 .body_script
                 .as_mut()
                 .expect("checked body script")
-                .next_record(runtime, created);
+                .next_record(runtime, created, &references);
             (health, next)
         };
         self.publish_owner_health(simulation, id, health);
@@ -232,6 +233,9 @@ impl WorldDelivery {
             self.custom_mode_view = scene.custom_mode_view();
         }
         self.presentation_due = self.controller.latest_data() == 0 || self.mode.latest_data() == 0;
+        if self.can_handle_game_message() {
+            self.queue_deferred_hero_pick(tick);
+        }
         Ok(())
     }
 
@@ -251,6 +255,7 @@ impl WorldDelivery {
         }
         self.sync_allow_select(scene, tick)?;
         self.sync_select_lock(scene, tick)?;
+        self.queue_spawn_room_visuals(scene, team)?;
         if let Some((graphs, codecs)) = scene.payload_presentation() {
             return self.queue_payload_presentation(scene, tick, team, now, graphs, codecs);
         }
@@ -282,6 +287,39 @@ impl WorldDelivery {
         self.push(Record::script(chunk, false));
         self.custom_mode_view = Some(current);
         self.update_assembly_controller(scene, tick, team, Some(previous.0), current.0)
+    }
+
+    /// Static spawn-room visuals. The scene prep already dropped rows that
+    /// collide with objective barriers, so every remaining row owns its
+    /// placeable: one placement per viewer team (visible or not, so team
+    /// switches retract prior placements), then the visibility snapshot
+    /// once the placement is confirmed and no view exists yet.
+    fn queue_spawn_room_visuals(&mut self, scene: &PreparedScene, team: u8) -> io::Result<()> {
+        if !self.mode_ready() {
+            return Ok(());
+        }
+        let Some((visuals, encoder)) = scene.simulation().spawn_room_visuals() else {
+            return Ok(());
+        };
+        for visual in visuals {
+            let visible = visual.hidden.get(usize::from(team)) == Some(&false);
+            // Request the placement for both states: a team switch must
+            // retract a placement the other team could see.
+            if !self.queue_objective_placement(visual.placeable, visible) {
+                continue;
+            }
+            if !visible {
+                continue;
+            }
+            let entity = crate::room_primitives::MAP_ENTITY_BIT | visual.placeable;
+            if self.objective_views.contains_key(&entity) {
+                continue;
+            }
+            let snapshot =
+                crate::pvp_mode::presentation::spawn_room_visual(encoder.graphs, visual)?;
+            self.queue_objective(&encoder, snapshot, None)?;
+        }
+        Ok(())
     }
 
     pub(in crate::game_replication) fn queue_practice_presentation(
@@ -1087,6 +1125,7 @@ impl WorldDelivery {
     }
 
     pub fn present_scene_scripts(&mut self, scene: &PreparedScene, tick: u32) -> io::Result<()> {
+        let references = self.projectile_reference_aliases(scene.simulation());
         if let Some((gate_entity, team)) = scene.simulation().gate_team_entity() {
             let component = (self.gate_team_sent != Some(team)
                 && self.created.contains(&gate_entity))
@@ -1113,13 +1152,34 @@ impl WorldDelivery {
         }
         for projection in scene.enemy_projections().map_err(io::Error::other)? {
             let dead = scene.simulation().is_bot_dead(projection.snapshot.entity);
-            self.present_scene_script_with_dead(projection, dead)?;
+            self.present_scene_script_with_dead(projection, dead, None)?;
         }
         for projection in scene.simulation().player_projections(self.owner) {
             self.present_scene_script(projection)?;
         }
+        for (projection, selected) in scene.simulation().summoned_character_projections() {
+            self.present_scene_script_with_dead(projection, false, selected.as_deref())?;
+        }
         for baseline in scene.simulation().deployable_baselines() {
             self.present_static_scene_baseline(baseline)?;
+        }
+        self.present_temporary_control(scene, tick)?;
+        self.present_projectile_positions(scene.simulation(), tick)?;
+        for (projection, root) in scene.simulation().projectile_actor_projections() {
+            if let Some((owner, token, _)) = scene
+                .simulation()
+                .projectile_script_binding(projection.snapshot.entity)
+            {
+                if let Some(root) = root {
+                    for alias in
+                        self.projectile_script_aliases_for(projection.snapshot.entity, owner, token)
+                    {
+                        self.present_projectile_script(&projection, root, alias, &references)?;
+                    }
+                }
+            } else {
+                self.present_scene_script(projection)?;
+            }
         }
         self.advance_observed_projectiles(tick)
     }

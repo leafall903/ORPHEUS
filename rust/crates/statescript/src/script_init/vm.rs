@@ -42,13 +42,16 @@ use super::{
 mod contact_combat;
 mod effects;
 mod eval_routing;
+mod message_state;
 mod messaging;
 mod nodes;
+mod observation;
 mod retail_catalog;
 mod static_trace;
 mod switches_lifecycle;
 mod target_tracking;
 mod transitions;
+mod wall_climb;
 
 pub(super) struct Vm<'graph, 'world, 'machine> {
     pub(super) graphs: &'graph GraphStore,
@@ -294,6 +297,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Result<(), InitFault> {
         self.machine.frame = frame;
         self.machine.now_ms = frame_start(frame);
+        self.observe_wall_climb_lifetime();
         if let Some(command) = command {
             self.queue_buttons(command)?;
         }
@@ -428,10 +432,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         if edge.pressed {
             let mut recheck = Vec::new();
             for condition in &self.graph(id).nodes {
-                if condition.class != "STU_7DEB522D"
-                    || (!configured(condition, "m_00994FF0")
-                        && !configured(condition, "m_87F97379"))
-                {
+                if condition.class != "STU_7DEB522D" || !condition.runs_on_server() {
                     continue;
                 }
                 if self.logical_button_id(id, condition, None) != Some(edge.button) {

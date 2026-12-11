@@ -93,7 +93,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.register_tick(key, self.machine.now_ms);
             }
             StateKind::WallClimb => {
-                self.tick_wall_climb(key, node, 16)?;
+                if node.class == "STU_798B41F4"
+                    && configured(node, "m_BA4F8248")
+                    && configured(node, "m_24680BA9")
+                {
+                    self.tick_wall_ride_legacy(key, node, 16)?;
+                } else {
+                    self.tick_wall_climb(key, node)?;
+                }
                 self.register_tick(key, self.machine.now_ms);
             }
             StateKind::Grapple => self.begin_grapple(key, node)?,
@@ -276,6 +283,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 let child = self.spawn_child(key, node)?;
                 self.state_mut(key).expect("active subscript").kind =
                     StateKind::SubScript { child };
+            }
+            StateKind::PersistentMessageSend => self.begin_persistent_sender(key, node)?,
+            StateKind::PersistentReceive { .. } => {
+                self.refresh_persistent_receiver(key, node, true, depth)?;
+                self.register_tick(key, self.machine.now_ms);
             }
             StateKind::MessageIdle | StateKind::BossPauseReceiver { .. } => {
                 self.follow(id, node, "m_33DA5163", Some(key), depth)?;
@@ -528,7 +540,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         {
             if node.class == "STU_54FEB21C"
                 && timed_graph_duration.is_none()
-                && field(&node.fields, "m_0B1AA8CA").is_null()
+                && (node.links("m_onFinishedPlug").next().is_some()
+                    || node.links("m_onEndPlug").next().is_some()
+                    || field(&node.fields, "m_0B1AA8CA").is_null())
             {
                 self.post(id, Event::Finish(key.raw))?;
             } else if node.class == "STU_CA861E44" {

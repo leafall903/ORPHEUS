@@ -661,6 +661,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             StateKind::TargetTag {
                 effect: Some(effect),
+                ..
             } => {
                 self.world
                     .set_target_tag_effect(self.site(id, node), effect, false);
@@ -682,8 +683,22 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.world.set_deflect_state(self.site(id, node), None);
             }
             StateKind::TargetAura { effect } => {
-                self.world
-                    .set_target_aura(self.site(id, node), &[], effect, None, 0);
+                self.world.set_target_aura(
+                    self.site(id, node),
+                    &[],
+                    effect,
+                    None,
+                    &Default::default(),
+                    0,
+                );
+            }
+            StateKind::WallClimb => {
+                if !(node.class == "STU_798B41F4"
+                    && configured(node, "m_BA4F8248")
+                    && configured(node, "m_24680BA9"))
+                {
+                    self.clear_wall_climb(key, node)?;
+                }
             }
             StateKind::Grapple => {
                 if let Some(state) = self.state_mut(key) {
@@ -735,7 +750,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.retain_target_children(key, &[])?;
             }
             StateKind::SubScript { child: Some(child) } => self.destroy(child)?,
-            StateKind::MessageIdle | StateKind::BossPauseReceiver { .. } => {
+            StateKind::PersistentMessageSend => self.clear_persistent_sender(key, node),
+            StateKind::MessageIdle
+            | StateKind::PersistentReceive { .. }
+            | StateKind::BossPauseReceiver { .. } => {
                 self.exit_subgraph(id, node, "m_33DA5163", depth + 1)?;
                 self.exit_subgraph(id, node, "m_452862E6", depth + 1)?;
             }
@@ -774,6 +792,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         state.active = false;
         state.ending = false;
+        state.teleport_end_ms = None;
         state.pending_change = false;
         state.pending_timer = false;
         state.delayed_timers = [false; 2];
@@ -802,7 +821,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             state.kind = StateKind::DisplayName { binding: None };
         }
         if matches!(kind, StateKind::TargetTag { .. }) {
-            state.kind = StateKind::TargetTag { effect: None };
+            state.kind = StateKind::TargetTag {
+                effect: None,
+                target_generation: None,
+            };
         }
         if matches!(kind, StateKind::AiWeaponOverride { .. }) {
             state.kind = StateKind::AiWeaponOverride { record: None };
@@ -831,6 +853,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 under: false,
             };
         }
+        self.machine
+            .priority_watches
+            .retain(|(_, watcher)| *watcher != key);
         if let Some(watched_vars) = self.machine.state_watches.remove(&key) {
             for var_key in watched_vars {
                 if let Some(watchers) = self.machine.watchers.get_mut(&var_key) {
@@ -1000,7 +1025,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                                 | StateKind::ModifierControl { blocks_input: true }
                                 | StateKind::EntityStatus { mode: 1 }
                                 | StateKind::DisplayName { binding: Some(_) }
-                                | StateKind::TargetTag { effect: Some(_) }
+                                | StateKind::TargetTag {
+                                    effect: Some(_),
+                                    ..
+                                }
                                 | StateKind::AiWeaponOverride { record: Some(_) }
                                 | StateKind::AiControlOverride { record: Some(_) }
                                 | StateKind::AiFacing(Some(_))
@@ -1100,6 +1128,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         .set_display_name(self.site(id, node), entity, name, false);
                 } else if let StateKind::TargetTag {
                     effect: Some(effect),
+                    ..
                 } = kind
                 {
                     let node = self.graph(id).state(usize::from(raw)).expect("target tag");
@@ -1135,8 +1164,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         .graph(id)
                         .state(usize::from(raw))
                         .expect("target aura state");
-                    self.world
-                        .set_target_aura(self.site(id, node), &[], effect, None, 0);
+                    self.world.set_target_aura(
+                        self.site(id, node),
+                        &[],
+                        effect,
+                        None,
+                        &Default::default(),
+                        0,
+                    );
                 } else if matches!(kind, StateKind::BallRoll { .. }) {
                     let node = self
                         .graph(id)
@@ -1191,6 +1226,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.machine
                 .state_foreign_watches
                 .retain(|watcher, _| watcher.instance != id);
+            self.machine.priority_watches.retain(|(variable, watcher)| {
+                watcher.instance != id
+                    && !matches!(*variable, VarKey::Instance(instance, _) if instance == id)
+            });
             self.machine.watchers.retain(|key, watchers| {
                 if matches!(key, VarKey::Instance(instance, _) if *instance == id) {
                     return false;

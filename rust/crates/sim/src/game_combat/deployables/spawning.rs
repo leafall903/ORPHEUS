@@ -1,5 +1,31 @@
 use super::*;
 
+fn pet_script_hidden(
+    component: &Component,
+    graphs: &GraphStore,
+    host: &mut crate::room_script_world::RoomScriptWorld<'_>,
+) -> Option<bool> {
+    let snapshot = component.snapshot()?;
+    let mut hidden = false;
+    for (&id, instance) in &snapshot.instances {
+        let graph = graphs.graph(instance.graph)?;
+        for (&raw, state) in &instance.states {
+            if !state.active {
+                continue;
+            }
+            let node = graph.state(usize::from(raw))?;
+            if node.class == "STU_33A46033" {
+                let config = node.field("m_7E42F868")?;
+                let value = component
+                    .evaluate_state_config(id, raw, config, host)
+                    .ok()?;
+                hidden |= script_expr::truthy(&value);
+            }
+        }
+    }
+    Some(hidden)
+}
+
 impl RoomSimulation {
     pub(in crate::game_combat) fn initial_deployable_creates(
         &self,
@@ -12,7 +38,7 @@ impl RoomSimulation {
             {
                 return None;
             }
-            entity_create_update(
+            entity_create_update_ext(
                 wire,
                 pet.team,
                 HERO_BIT,
@@ -23,13 +49,16 @@ impl RoomSimulation {
                 pet.local_offset,
                 pet.vitals.as_ref(),
                 pet.create_components,
+                pet.pet_owner(),
+                false,
             )
         });
         let deployables = self.iter_deployables().filter_map(|(wire, deployable)| {
-            if deployable
-                .vitals
-                .as_ref()
-                .is_some_and(|vitals| vitals.death().is_some())
+            if deployable.native_projectile_token.is_some()
+                || deployable
+                    .vitals
+                    .as_ref()
+                    .is_some_and(|vitals| vitals.death().is_some())
             {
                 return None;
             }
@@ -53,7 +82,9 @@ impl RoomSimulation {
 
     pub fn published_pet_movements(&self) -> impl Iterator<Item = EntityUpdate> + '_ {
         self.iter_pets()
-            .filter(|(_, pet)| pet.published_movement && pet.attach.is_none())
+            .filter(|(_, pet)| {
+                pet.published_movement && !pet.hidden_by_script && pet.attach.is_none()
+            })
             .map(|(entity, pet)| EntityUpdate {
                 entity,
                 movement: Some(Movement {
@@ -82,6 +113,9 @@ impl RoomSimulation {
     #[cfg(test)]
     pub fn deployable_creates(&self) -> impl Iterator<Item = EntityUpdate> + '_ {
         self.iter_deployables().filter_map(|(entity, dep)| {
+            if dep.native_projectile_token.is_some() {
+                return None;
+            }
             entity_create_update_ext(
                 entity,
                 dep.team,
@@ -133,6 +167,36 @@ impl RoomSimulation {
         local_offset: Option<Vec3>,
         tick: u32,
     ) {
+        self.spawn_room_pet_with_owner(
+            owner,
+            team,
+            pet_id,
+            definition,
+            attach,
+            position,
+            yaw,
+            max_health,
+            local_offset,
+            tick,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::game_combat) fn spawn_room_pet_with_owner(
+        &mut self,
+        owner: u32,
+        team: u8,
+        pet_id: u32,
+        definition: u64,
+        attach: Option<u32>,
+        position: Vec3,
+        yaw: i32,
+        max_health: Option<f64>,
+        local_offset: Option<Vec3>,
+        tick: u32,
+        pet_owner: Option<u32>,
+    ) {
         if self.actors_index().pet_entities.contains_key(&pet_id) {
             return;
         }
@@ -142,6 +206,14 @@ impl RoomSimulation {
                 .or_else(|| g.bodies().get(&definition))
                 .map(|b| b.components.clone())
         });
+        let owner_component = entity_body_components
+            .as_ref()
+            .is_some_and(|components| components.contains("STUPetComponent"))
+            || graphs_and_mode
+                .as_ref()
+                .and_then(|(g, _)| g.persistent_projectile(definition))
+                .is_some_and(|p| p.components.contains("STUPetComponent"));
+        let effective_pet_owner = owner_component.then_some(pet_owner.unwrap_or(owner));
         let (mut vitals, authored_body_vitals) = resolve_entity_vitals(
             graphs_and_mode.as_ref().map(|(g, _)| g.as_ref()),
             definition,
@@ -153,6 +225,11 @@ impl RoomSimulation {
             authored_body_vitals,
         );
         let ecs_entity = self.world.spawn_empty().id();
+        if let Some(pet_owner) = effective_pet_owner {
+            self.world.entity_mut(ecs_entity).insert(
+                crate::room_script_world::components::AuthoredPetOwner(pet_owner),
+            );
+        }
         let component = if let Some((graphs, mode)) = graphs_and_mode {
             let spatial_frame = self
                 .spatial()
@@ -171,6 +248,7 @@ impl RoomSimulation {
                 tick,
                 spatial_frame,
                 None,
+                false,
             )
         } else {
             None
@@ -187,7 +265,7 @@ impl RoomSimulation {
                 sv.vitals = v.clone();
             }
         }
-        let Some(update) = entity_create_update(
+        let Some(update) = entity_create_update_ext(
             pet_id,
             team,
             HERO_BIT,
@@ -198,6 +276,8 @@ impl RoomSimulation {
             local_offset,
             vitals.as_ref(),
             create_components,
+            effective_pet_owner,
+            false,
         ) else {
             let _ = self.world.despawn(ecs_entity);
             return;
@@ -219,6 +299,8 @@ impl RoomSimulation {
         self.insert_pet_entity(
             pet_id,
             RoomPet {
+                authored_owner: pet_owner,
+                owner_component,
                 owner,
                 ecs_entity,
                 team,
@@ -231,10 +313,15 @@ impl RoomSimulation {
                 vitals,
                 create_components,
                 published_movement: false,
+                hidden_by_script: false,
                 solid_wall,
                 parent_pet: None,
                 ai_fire_cooldown: 16,
                 charge_ticks,
+                receiver: self
+                    .deployable_graphs()
+                    .and_then(|(g, _)| receivers::ReceiverShape::from_definition(&g, definition)),
+                control_mover: None,
                 component,
             },
         );
@@ -336,6 +423,8 @@ impl RoomSimulation {
         self.insert_pet_entity(
             pet_id,
             RoomPet {
+                authored_owner: None,
+                owner_component: false,
                 owner,
                 ecs_entity,
                 team,
@@ -348,10 +437,15 @@ impl RoomSimulation {
                 vitals,
                 create_components,
                 published_movement: glide_vel != [0.0; 3],
+                hidden_by_script: false,
                 solid_wall: false,
                 parent_pet: None,
                 ai_fire_cooldown: 0,
                 charge_ticks: 0,
+                receiver: self
+                    .deployable_graphs()
+                    .and_then(|(g, _)| receivers::ReceiverShape::from_definition(&g, definition)),
+                control_mover: None,
                 component: Some(component),
             },
         );
@@ -536,6 +630,7 @@ impl RoomSimulation {
                 tick,
                 spatial_frame,
                 spawn.on_spawn_graph,
+                false,
             )
         } else {
             None
@@ -565,6 +660,13 @@ impl RoomSimulation {
                 max_ticks,
                 armed_effects,
                 observer_baseline: None,
+                receiver: self.deployable_graphs().and_then(|(g, _)| {
+                    receivers::ReceiverShape::from_definition(&g, spawn.definition)
+                }),
+                native_projectile_token: None,
+                projectile_controller_stopped: false,
+                projectile_velocity: [0.0; 3],
+                pull: None,
                 component,
             },
         );
@@ -579,16 +681,25 @@ impl RoomSimulation {
         let pet_ids: Vec<Entity> = self.actors_index().pet_entities.values().copied().collect();
         for entity in pet_ids {
             let mut updated_owner = false;
+            let mut effective_pet_owner = None;
             if let Some(mut pet) = self.world.get_mut::<RoomPet>(entity) {
                 if pet.owner == old_owner {
                     pet.owner = new_owner;
                     updated_owner = true;
+                    effective_pet_owner = pet.pet_owner();
                 }
                 if pet.attach == Some(old_owner) {
                     pet.attach = Some(new_owner);
                 }
             }
             if updated_owner {
+                if let (Some(pet_owner), Some(mut component)) = (
+                    effective_pet_owner,
+                    self.world
+                        .get_mut::<crate::room_script_world::components::AuthoredPetOwner>(entity),
+                ) {
+                    component.0 = pet_owner;
+                }
                 if let Some(mut sub) = self
                     .world
                     .get_mut::<crate::room_script_world::components::ScriptSubjectComponent>(
@@ -646,6 +757,7 @@ impl RoomSimulation {
                 position: pet.position,
                 yaw: pet.yaw,
                 local_offset: pet.local_offset,
+                receiver: pet.receiver.clone(),
             });
         }
         for (wire, dep) in self.iter_deployables() {
@@ -666,6 +778,7 @@ impl RoomSimulation {
                 position: dep.position,
                 yaw: dep.yaw,
                 local_offset: None,
+                receiver: dep.receiver.clone(),
             });
         }
         out
@@ -699,7 +812,21 @@ impl RoomSimulation {
             if !entry.solid_wall && !ffa && attacker_team == Some(entry.team) {
                 continue;
             }
-            let hit = if entry.is_pet && entry.attached_barrier {
+            let hit = if let Some(receiver) = &entry.receiver {
+                if !receiver.policy.has_default_response() {
+                    continue;
+                }
+                let position = if entry.is_pet && entry.attached_barrier {
+                    receivers::attached_origin(
+                        entry.position,
+                        entry.yaw,
+                        entry.local_offset.unwrap_or([0.0; 3]),
+                    )
+                } else {
+                    entry.position
+                };
+                receiver.cast(position, entry.yaw, 0, origin, direction, max_dist)
+            } else if entry.is_pet && entry.attached_barrier {
                 // Oriented barrier panel in front of the owner (e.g. Reinhardt / Brigitte shields).
                 let yaw = f64::from(entry.yaw) * std::f64::consts::TAU / 65_536.0;
                 let (sin_y, cos_y) = yaw.sin_cos();
@@ -1029,38 +1156,6 @@ impl RoomSimulation {
         Some(dist)
     }
 
-    /// Immortality Field check: if a living actor stands within 6.5m of an allied
-    /// grounded deployable with a retail lamp health pool (`120..=260` HP), return
-    /// the 20% minimum HP clamp floor.
-    pub(in crate::game_combat) fn immortality_floor_active(
-        &self,
-        position: Vec3,
-        team: u8,
-    ) -> bool {
-        let near = |dep_pos: Vec3| {
-            let dx = dep_pos[0] - position[0];
-            let dy = dep_pos[1] - position[1];
-            let dz = dep_pos[2] - position[2];
-            dx.hypot(dz) <= 6.5 && dy.abs() <= 4.0
-        };
-        self.iter_deployables().any(|(_, dep)| {
-            dep.team == team
-                && dep
-                    .vitals
-                    .as_ref()
-                    .is_some_and(|v| v.death().is_none() && (120.0..=260.0).contains(&v.maximum()))
-                && near(dep.position)
-        }) || self.iter_pets().any(|(_, pet)| {
-            pet.team == team
-                && pet.attach.is_none()
-                && pet
-                    .vitals
-                    .as_ref()
-                    .is_some_and(|v| v.death().is_none() && (120.0..=260.0).contains(&v.maximum()))
-                && near(pet.position)
-        })
-    }
-
     /// Teleporter interact (`F`): when an allied player presses Interact within 2.5m
     /// of one pad of a paired allied deployable/pet (e.g. Symmetra Teleporter),
     /// return the paired exit pad position.
@@ -1180,6 +1275,7 @@ impl RoomSimulation {
                     (pet.component.take(), pet.position)
                 };
                 if let Some(mut component) = component_opt.take() {
+                    let graphs = self.deployable_graphs().map(|(graphs, _)| graphs);
                     if let Some(mut env) = self
                         .world
                         .get_resource_mut::<crate::room_script_world::components::ScriptEnvResource>()
@@ -1198,12 +1294,18 @@ impl RoomSimulation {
                     let mut host =
                         crate::room_script_world::RoomScriptWorld::new(&mut self.world, entity);
                     if component.advance_unposed(tick, false, &mut host).is_ok() {
+                        let hidden = graphs
+                            .as_deref()
+                            .and_then(|graphs| pet_script_hidden(&component, graphs, &mut host));
                         if let Some(shots) = component.take_reported_shots() {
                             if !shots.is_empty() {
                                 queue_deployable_volley_hits(&component, &mut host, &shots, tick);
                             }
                         }
                         if let Some(mut pet) = self.world.get_mut::<RoomPet>(entity) {
+                            if let Some(hidden) = hidden {
+                                pet.observe_script_hidden(hidden);
+                            }
                             pet.component = Some(component);
                         }
                     }

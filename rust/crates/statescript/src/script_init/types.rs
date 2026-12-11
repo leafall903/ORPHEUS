@@ -86,6 +86,7 @@ pub enum StateKind {
     },
     TargetTag {
         effect: Option<TargetTagEffect>,
+        target_generation: Option<u64>,
     },
     DisplayName {
         binding: Option<(u32, u64)>,
@@ -107,6 +108,10 @@ pub enum StateKind {
     PhaseScript,
     PhaseTransition,
     MessageIdle,
+    PersistentReceive {
+        sender: u32,
+    },
+    PersistentMessageSend,
     BossPauseReceiver {
         receiving: bool,
     },
@@ -337,9 +342,14 @@ pub struct State {
     pub(super) ground_wave: Option<Box<super::world::GroundWave>>,
     pub(super) grapple: Option<Box<TetherConstraint>>,
     pub(super) target_children: BTreeMap<u32, u16>,
+    pub(super) message_registration: Option<super::message_state::PersistentMessageToken>,
+    pub(super) message_frame: Option<i32>,
+    pub(super) message_source: Option<u32>,
     pub active: bool,
     pub activation: u16,
     pub start_ms: u64,
+    /// authored end clock for a root teleport; container-owned states keep their lifecycle.
+    pub teleport_end_ms: Option<u64>,
     pub kind: StateKind,
     pub(crate) voice: Option<Box<crate::script_voice::State>>,
     pub chase: Option<ChasePayload>,
@@ -399,9 +409,13 @@ impl State {
             ground_wave: None,
             grapple: None,
             target_children: BTreeMap::new(),
+            message_registration: None,
+            message_frame: None,
+            message_source: None,
             active: false,
             activation: 0,
             start_ms: 0,
+            teleport_end_ms: None,
             kind,
             voice: None,
             chase: None,
@@ -722,6 +736,41 @@ pub struct FrameAction {
 }
 
 impl Snapshot {
+    pub fn foreign_target_tag_effects<'a>(
+        &'a self,
+        generation: impl Fn(u32) -> Option<u64> + 'a,
+    ) -> impl Iterator<Item = TargetTagEffect> + 'a {
+        self.instances
+            .values()
+            .flat_map(|instance| instance.states.values())
+            .filter_map(move |state| {
+                if !state.active {
+                    return None;
+                }
+                let StateKind::TargetTag {
+                    effect: Some(effect),
+                    target_generation: Some(captured),
+                } = state.kind
+                else {
+                    return None;
+                };
+                (effect.entity != self.entity && generation(effect.entity) == Some(captured))
+                    .then_some(effect)
+            })
+    }
+
+    /// Values read by another body at the boundary of a room frame. Local
+    /// instance bindings stay private, and an entity stack shadows its base.
+    pub fn effective_entity_variables(&self) -> Variables {
+        let mut values = self.variables.clone();
+        for (&(instance, variable), value) in &self.resolved_bindings {
+            if instance == 0 {
+                values.insert(variable, value.clone());
+            }
+        }
+        values
+    }
+
     /// Dispatch-target evidence, when compiled with node observations enabled.
     pub fn node_observations(&self) -> Option<&NodeObservations> {
         #[cfg(feature = "node-observations")]

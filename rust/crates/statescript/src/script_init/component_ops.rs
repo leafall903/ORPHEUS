@@ -313,6 +313,28 @@ impl Component {
             .queue_room_entries_from(&self.graphs, sender, message, due_ms)
     }
 
+    pub fn queue_authored_entity_message_from(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        if self.halted {
+            return Err(InitFault::Halted);
+        }
+        if self.machine.owner_dead
+            || !script_expr::valid_entity(sender)
+            || sender == self.machine.snapshot.entity
+            || !message.is_valid()
+        {
+            return Ok(0);
+        }
+        let Some(due_ms) = self.next_vm_frame_ms() else {
+            return Ok(0);
+        };
+        self.machine
+            .queue_authored_entity_entries_from(&self.graphs, sender, message, due_ms)
+    }
+
     /// Notify explicitly subscribed server graphs at the next receiver VM frame.
     pub fn queue_host_event(&mut self, event: HostEvent) -> Result<usize, InitFault> {
         self.queue_host_event_with_context(event, HostHealthContext::default())
@@ -521,6 +543,50 @@ impl Component {
         Ok(id)
     }
 
+    pub fn attach_target_subscript(
+        &mut self,
+        graph: u32,
+        source: u32,
+        parameters: &[(u64, Value)],
+        world: &mut impl World,
+    ) -> Result<u16, InitFault> {
+        if self.graphs.graph(graph).is_none() {
+            return Err(InitFault::MissingPlayerGraph(graph));
+        }
+        if self.halted {
+            return Err(InitFault::Halted);
+        }
+        let existing: std::collections::BTreeSet<u16> =
+            self.machine.snapshot.instances.keys().copied().collect();
+        let mut candidate = self.clone();
+        let id = candidate.machine.next_instance_id(false)?;
+        candidate.run(world, |vm| {
+            vm.create(
+                id,
+                graph,
+                None,
+                Variables::from([(SCRIPT_SOURCE, Value::Entity(source))]),
+                Startup::Ordinary,
+                types::InstanceScope::Projected,
+            )?;
+            vm.queue_script_start(id, graph, source, parameters)?;
+            vm.run()
+        })?;
+        let spawned_children: Vec<(u16, u32)> = candidate
+            .machine
+            .snapshot
+            .instances
+            .iter()
+            .filter(|&(&inst_id, _)| inst_id != id && !existing.contains(&inst_id))
+            .map(|(&inst_id, inst)| (inst_id, inst.graph))
+            .collect();
+        if !spawned_children.is_empty() {
+            candidate.status_children.insert(id, spawned_children);
+        }
+        self.commit_status_change(candidate, graph)?;
+        Ok(id)
+    }
+
     fn commit_status_change(&mut self, candidate: Self, graph: u32) -> Result<(), InitFault> {
         if let Some(diagnostic) = candidate.machine.snapshot.diagnostics.iter().find(|d| {
             d.issue != Issue::ObservationUnavailable
@@ -628,8 +694,28 @@ impl Component {
         tags: HitTags,
         frame: Option<u32>,
     ) -> Result<usize, InitFault> {
+        self.queue_body_death_with_sources(killer, critical, loadout, tags, &[], frame)
+    }
+
+    /// Body death subscribers bind killing hit tags (`0x3d`) and boost sources (`0x3e7`).
+    pub fn queue_body_death_with_sources(
+        &mut self,
+        killer: u32,
+        critical: bool,
+        loadout: Option<u64>,
+        tags: HitTags,
+        sources: &[u32],
+        frame: Option<u32>,
+    ) -> Result<usize, InitFault> {
         if self.halted {
             return Err(InitFault::Halted);
+        }
+        let mut credited = Vec::new();
+        for &source in sources.iter().take(8) {
+            if script_expr::valid_entity(source) && source != killer && !credited.contains(&source)
+            {
+                credited.push(source);
+            }
         }
         let parameters = Variables::from([
             (0x12, Value::Entity(killer)),
@@ -639,7 +725,10 @@ impl Component {
             ),
             (0x95, Value::Bool(critical)),
             (0x3e6, loadout.map_or(Value::Null, Value::Asset)),
-            (0x3e7, Value::Array(Vec::new())),
+            (
+                0x3e7,
+                Value::Array(credited.into_iter().map(Value::Entity).collect()),
+            ),
         ]);
         let due_ms = frame
             .map(frame_start)
@@ -946,13 +1035,18 @@ impl Component {
                 .collect();
             let now_ms = vm.machine.now_ms;
             for key in keys {
-                if let Some(state) = vm.state_mut(key) {
-                    if let Some(cd) = &mut state.ability_cooldown {
-                        cd.current = 0.0;
-                        cd.last_ms = now_ms;
-                    }
+                if let Some(target) = vm.state(key).and_then(|state| state.linked_variable) {
+                    // writing through the slot cancels the old expiry and preserves the link
+                    // that re-arms the next authored cooldown.
+                    vm.write(target, Value::Float(0.0))?;
+                } else if let Some(cd) = vm
+                    .state_mut(key)
+                    .and_then(|state| state.ability_cooldown.as_mut())
+                {
+                    cd.current = 0.0;
+                    cd.last_ms = now_ms;
+                    vm.machine.snapshot_dirty = true;
                 }
-                vm.finish_cooldown(key)?;
                 reset += 1;
             }
             vm.run()
