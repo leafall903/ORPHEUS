@@ -2,6 +2,8 @@
 
 ORPHEUS stores language-neutral JSON contracts under `fixtures/behavior/`. Cross-language consumers compare Python (`main`) and Rust (`rust`) through production code paths. Rust-only regression contracts identify their narrower scope explicitly. Public fixtures use synthetic inputs.
 
+The Rust-only [selectable target respawn fixture](../fixtures/behavior/selectable-target-respawn-v1.json) exercises a hero change, a forced respawn and a second selection. The replacement must own the selector, retain the health, armour and shield pools and leave exactly one target in the original slot after reselection. Run `cargo test --locked -p orpheus-sim --lib selectable_target_respawn_preserves`.
+
 The Rust [Venom Mine handoff fixture](../fixtures/behavior/venom-mine-handoff-v1.json)
 pins the supported hostile scan and instance-local result bindings across
 renumbered graphs. The server rejects different filters or mismatched scopes

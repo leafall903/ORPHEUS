@@ -351,7 +351,7 @@ impl RoomSimulation {
         let result = state.vitals.damage(amount, source);
         if let Some(script) = &mut state.stock_script {
             let tags = impact.map_or(&crate::script_init::HitTags::EMPTY, |hit| &hit.tags);
-            script.on_damage(state.vitals.total(), source, tags);
+            script.on_damage(&state.vitals, result.dealt, source, tags);
         }
         if result.killed {
             state.bot.died(source.frame);
@@ -1186,23 +1186,42 @@ impl RoomSimulation {
             next_bot = next_bot
                 .checked_add(1)
                 .ok_or(CombatError::BotIdsExhausted)?;
-            let created =
-                bot_create(&fresh, None).map_err(|source| CombatError::RespawnCreate {
+            // A selectable body may have distinct health, armour and shield pools.
+            let target_vitals = self
+                .services()
+                .practice_target_bot
+                .as_ref()
+                .filter(|target| target.entity == wire)
+                .and_then(|target| target.heroes.get(target.index))
+                .map(|(_, _, _, pools)| pools.vitals());
+            let created = bot_create(&fresh, target_vitals.as_ref()).map_err(|source| {
+                CombatError::RespawnCreate {
                     wire: fresh.entity,
                     source,
-                })?;
+                }
+            })?;
             prepared.push((
                 slot,
                 previous,
                 fresh,
                 state.base_target_tags.clone(),
+                target_vitals,
                 state.bot.entity,
                 created,
                 resurrect.map(|(_, _, healer)| healer),
             ));
         }
         let mut replacements = Vec::with_capacity(prepared.len());
-        for (slot, previous, fresh, base_target_tags, retired, created, resurrected_by) in prepared
+        for (
+            slot,
+            previous,
+            fresh,
+            base_target_tags,
+            target_vitals,
+            retired,
+            created,
+            resurrected_by,
+        ) in prepared
         {
             let fresh_wire = fresh.entity;
             if !self.world.despawn(previous) {
@@ -1242,6 +1261,9 @@ impl RoomSimulation {
             }
             let mut next_state = BotState::new(fresh, Some(tick));
             next_state.base_target_tags = base_target_tags;
+            if let Some(vitals) = target_vitals {
+                next_state.vitals = vitals;
+            }
             if let Some(catalog) = &self.config().stock_bots {
                 next_state.stock_script = stock_bot::StockBotScript::start(
                     catalog,
@@ -1278,6 +1300,19 @@ impl RoomSimulation {
             crate::owner_trace::playtest(format_args!(
                 "bot-respawn event=created tick={tick} old={retired:08x} new={fresh_wire:08x}"
             ));
+            // Keep the selector and lookup table on the same generation as by_wire.
+            let registry = &mut self.actors_index_mut().entity_registry;
+            registry.remove(retired);
+            registry.register(
+                fresh_wire,
+                entity,
+                crate::sim_ecs::CombatActorKind::StockBot,
+            );
+            if let Some(target) = self.services_mut().practice_target_bot.as_mut() {
+                if target.entity == retired {
+                    target.entity = fresh_wire;
+                }
+            }
             replacements.push(BotReplacement {
                 retired,
                 created,

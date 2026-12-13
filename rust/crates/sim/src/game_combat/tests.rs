@@ -5809,3 +5809,176 @@ fn pet_and_deployable_spatial_targets_expose_absent_instead_of_unavailable_scrip
         assert_eq!(script_state.read(6442), Some(Value::Null));
     }
 }
+
+#[test]
+fn selectable_target_respawn_preserves_pools_seat_and_single_identity_on_reselect() {
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/selectable-target-respawn-v1.json"
+    ))
+    .unwrap();
+    let input = &case["input"];
+    let pools = crate::game_pools::HealthPools {
+        health: input["health"].as_f64().unwrap(),
+        armour: input["armour"].as_f64().unwrap(),
+        shields: input["shields"].as_f64().unwrap(),
+    };
+    let pos = [1.0, 0.0, 0.0];
+    let slot = case["expected"]["slot"].as_u64().unwrap() as u8;
+    let mut bot = Bot::practice_target(
+        BOT_ENTITY,
+        1,
+        2,
+        "First".into(),
+        pools.total(),
+        pos,
+        0.0,
+        Default::default(),
+        0,
+    );
+    bot.slot = Some(slot);
+    let mut sim = RoomSimulation::new(vec![bot]).unwrap();
+    sim.set_practice_target_bot(
+        BOT_ENTITY,
+        pos,
+        0.0,
+        vec![
+            (1, 2, "First".into(), pools),
+            (3, 4, "Second".into(), pools),
+        ],
+    );
+    assert!(sim.set_practice_target_hero(3, 1));
+    let old = sim.services().practice_target_bot.as_ref().unwrap().entity;
+    let state = sim.state_mut(old).unwrap().unwrap();
+    state.bot.dead = true;
+    state.respawn_at = Some(Duration::ZERO);
+    let replacement = sim.respawn_due(100, Duration::ZERO).unwrap().remove(0);
+    let fresh = replacement.created.entity;
+    assert_eq!(
+        sim.services().practice_target_bot.as_ref().unwrap().entity,
+        fresh
+    );
+    assert_eq!(
+        sim.state_mut(fresh).unwrap().unwrap().vitals.component(),
+        pools.vitals().component()
+    );
+    assert_eq!(
+        replacement.created,
+        bot_create(sim.body_mut(fresh).unwrap(), Some(&pools.vitals())).unwrap()
+    );
+    assert!(sim.set_practice_target_hero(1, 200));
+    assert!(!sim.tracks_scene_entity(fresh));
+    let bots: Vec<_> = sim.bodies().unwrap().collect();
+    assert_eq!(
+        bots.len(),
+        case["expected"]["active_targets"].as_u64().unwrap() as usize
+    );
+    assert_eq!(bots[0].slot, Some(slot));
+    assert_eq!(bots[0].spawn.hero, 1);
+}
+
+#[test]
+#[ignore = "requires the private 104319 hero catalog and range"]
+fn prepared_selectable_target_catalog_health_delivery() {
+    use crate::game_combat::health::HealthEffect;
+    use crate::game_content::{MapCatalog, PRACTICE_RANGE_MAP, PRACTICE_RANGE_MODE};
+    use crate::script_snapshot_wire::View;
+    let path = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let assets = SceneAssets::load(&path).unwrap();
+    let map = MapCatalog::load(path.join("data/game_maps_174.json"))
+        .unwrap()
+        .game_map(
+            PRACTICE_RANGE_MAP,
+            PRACTICE_RANGE_MODE,
+            "Practice Range",
+            false,
+            &[1, 0],
+        )
+        .unwrap();
+    let mut scene = assets.prepare(map.clone()).unwrap();
+    let sim = scene.simulation_mut();
+    sim.seat_bots(&map, 1);
+    let heroes = sim
+        .services()
+        .practice_target_bot
+        .as_ref()
+        .unwrap()
+        .heroes
+        .clone();
+    let attacker = sim
+        .bodies()
+        .unwrap()
+        .find(|b| b.spawn.team == 0)
+        .unwrap()
+        .entity;
+    assert!(!heroes.is_empty());
+    let mut failures = Vec::new();
+    for (i, (hero, _, name, pools)) in heroes.iter().enumerate() {
+        let tick = 2000 + i as u32 * 120;
+        assert!(sim.set_practice_target_hero(*hero, tick));
+        let wire = sim.services().practice_target_bot.as_ref().unwrap().entity;
+        assert_eq!(sim.body_healths().unwrap()[&wire], pools.total());
+        sim.prepare_spatial_frame(tick).unwrap();
+        let state = sim.state_mut(wire).unwrap().unwrap();
+        let script = state.stock_script.as_mut().unwrap();
+        for frame in 1..=100 {
+            script.advance(tick + frame, &state.bot);
+        }
+        sim.settle_health(
+            wire,
+            HealthEffect::Damage(10.0),
+            Death {
+                time: 0.0,
+                frame: tick,
+                killer: attacker,
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+        let state = sim.state_mut(wire).unwrap().unwrap();
+        let script = state.stock_script.as_mut().unwrap();
+        script.advance(tick + 101, &state.bot);
+        let hp = sim.body_healths().unwrap()[&wire];
+        let view = sim
+            .enemy_projections()
+            .unwrap()
+            .find(|p| p.snapshot.entity == wire)
+            .and_then(|p| p.encoder.project(p.snapshot, View::Observer).ok());
+        let matched = view.as_ref().is_some_and(|v| {
+            v.has_practice_nameplate()
+                && v.entity_variables().get(&crate::script_init::HUD_HEALTH)
+                    == Some(&crate::script_wire::Value::Float(hp))
+        });
+        eprintln!(
+            "catalog {name} {} -> {hp} match={matched} {:?}",
+            pools.total(),
+            view.as_ref().map(|v| (
+                v.has_practice_nameplate(),
+                v.entity_variables().get(&crate::script_init::HUD_HEALTH)
+            ))
+        );
+        sim.settle_health(
+            wire,
+            HealthEffect::Damage(hp + 100.0),
+            Death {
+                time: 0.0,
+                frame: tick + 102,
+                killer: attacker,
+            },
+            Duration::ZERO,
+        )
+        .unwrap();
+        let state = sim.state_mut(wire).unwrap().unwrap();
+        let script = state.stock_script.as_mut().unwrap();
+        script.advance(tick + 103, &state.bot);
+        assert!(state.bot.dead, "expected fatal damage: {name}");
+        assert!(
+            script.projection().is_some(),
+            "lost projection on death: {name}"
+        );
+        if !matched || hp >= pools.total() {
+            failures.push(name);
+        }
+    }
+    assert!(failures.is_empty(), "failed targets {failures:?}");
+    eprintln!("checked {} selectable targets", heroes.len());
+}

@@ -46,6 +46,7 @@ Target build: **Overwatch 1 retail 1.74.0.0.104319**.
 - [ ] Compare effective weapon damage across authored falloff thresholds. Cassidy's alternate fire already has a [room settlement regression](../fixtures/behavior/cassidy-fan-falloff-v1.json) with a 200 HP target and six controlled torso contacts.
 - [ ] Verify directional hit reactions and human and nonhuman impact effects from authored body data. Verify the communication wheel, emotes and voice lines, and spawn voice cues in the original client.
 - [ ] Compare the Practice Range multikill expiry and elimination eligibility against the authored graph. Verify emplaced-weapon elimination audio once the original Torbjörn turret is usable.
+- [ ] Verify in the 104319 client that selectable targets show damage and knockback, regain their overhead health bar after respawn and can be selected again without leaving a duplicate.
 - [ ] Resolve bot overhead health bars (#7), kill feed localized names (#8), headshot SFX (#9), and Practice Range boundary death (#13).
 
 ### 2. Junkenstein's Revenge (Normal Cassidy, Card `0x3C`)

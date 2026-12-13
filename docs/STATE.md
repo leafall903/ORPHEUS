@@ -1,5 +1,11 @@
 # Verification & Parity State (`rust`)
 
+### Selectable Practice Range targets
+
+On build 104319, the prepared room test puts Doomfist 1.5 m and 4 m in front of a selectable Doomfist target and holds Rocket Punch for 50 commands. The target takes damage and moves forward in both cases. In a separate catalog test, a 10-point hit leaves observer HUD health equal to the settled total on all 32 targets, including armoured heroes. The script retains its projection after lethal damage. The [respawn fixture](../fixtures/behavior/selectable-target-respawn-v1.json) covers identity, pool composition and reselection with synthetic data.
+
+Run `cargo test --locked -p orpheus-sim --lib -- --ignored prepared_selectable_target` with a local 104319 runtime. These checks cover simulation and observer data. Visible nameplates, impact animations and first-person motion still need client verification.
+
 Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **Overwatch 1.74.0.0.104319**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
 
 The [pinned Python → Rust parity matrix](https://github.com/leafall903/ORPHEUS/blob/232486a430b11cb105585ec5c0bfa6c47ee2a6d7/docs/PARITY.md) records 24 behaviors, their evidence and the next acceptance check for each. Use that revision to reproduce a comparison. For later results record the implementation, commit, runtime and kind of evidence, as Python on `main` and Rust on `rust` can both advance. Earlier Python observations remain available at revision `9f8f3bcb`.

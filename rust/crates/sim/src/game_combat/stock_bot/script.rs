@@ -288,7 +288,11 @@ impl StockBotScript {
         tick: u32,
         entry: BodyEntry,
     ) -> Option<Self> {
-        let entity_body = catalog.graphs.entity_body(bot.spawn.body)?;
+        let entity_body = if bot.spawn.hero_body {
+            catalog.graphs.bodies().get(&bot.spawn.body)
+        } else {
+            catalog.graphs.entity_body(bot.spawn.body)
+        }?;
         let mut roots = match script_init::body_roots(entity_body) {
             Ok(roots) => roots,
             Err(error) => {
@@ -296,6 +300,11 @@ impl StockBotScript {
                 return None;
             }
         };
+        // Passive targets need the shared body scripts, not an active player kit.
+        // Preserve the authored instance numbers for the observer stream.
+        if bot.spawn.hero_body {
+            roots.retain(|root| catalog.graphs.is_shared_hero_base_graph(root.graph));
+        }
         let common_body_graph = catalog.graphs.common_body_health_graph();
         let has_body_graph = common_body_graph.is_some_and(|body_graph| {
             roots
@@ -381,7 +390,7 @@ impl StockBotScript {
                     death_source: None,
                 },
                 ScriptTagsAndModsComponent {
-                    base_target_tags: None,
+                    base_target_tags: entity_body.target_tags.clone(),
                     target_tag_effects: TargetTagEffects::default(),
                     combat_mods: BTreeMap::new(),
                     deflect: BTreeMap::new(),
@@ -468,17 +477,19 @@ impl StockBotScript {
 
     pub(in super::super::super) fn on_damage(
         &mut self,
-        remaining_health: f64,
+        settled: &Vitals,
+        dealt: f64,
         source: Death,
         tags: &crate::script_init::HitTags,
     ) {
         if self.faulted {
             return;
         }
-        let current = self.vitals().total();
-        let dealt = (current - remaining_health).max(0.0);
+        // Settlement already applied armour. Replaying the net loss as raw
+        // damage would apply its reduction a second time on the HUD.
+        let remaining_health = settled.total();
         if dealt > 0.0 {
-            self.vitals_mut().damage(dealt, source);
+            self.vitals_mut().clone_from(settled);
         }
         let dead = self.subject_comp().dead;
         let result = self.publish_health(remaining_health).and_then(|()| {
@@ -606,7 +617,11 @@ impl StockBotScript {
     pub(in super::super::super) fn target_tags(&self) -> crate::script_init::TargetTagSnapshot {
         static EMPTY_TAGS: std::sync::LazyLock<std::collections::BTreeSet<u64>> =
             std::sync::LazyLock::new(std::collections::BTreeSet::new);
-        let base = self.graphs.entity_body(self.subject_comp().body_definition);
+        let definition = self.subject_comp().body_definition;
+        let base = self
+            .graphs
+            .entity_body(definition)
+            .or_else(|| self.graphs.bodies().get(&definition));
         self.tags_mods().target_tag_effects.snapshot(Some(
             base.and_then(|body| body.target_tags.as_ref())
                 .unwrap_or(&EMPTY_TAGS),

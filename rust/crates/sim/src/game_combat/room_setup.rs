@@ -257,6 +257,10 @@ impl RoomSimulation {
         yaw: f64,
         heroes: Vec<(u64, u64, String, crate::game_pools::HealthPools)>,
     ) {
+        if let (Some((_, _, _, pools)), Ok(Some(state))) = (heroes.first(), self.state_mut(entity))
+        {
+            state.vitals = pools.vitals();
+        }
         self.services_mut().practice_target_bot = Some(PracticeTargetBotState {
             entity,
             position,
@@ -365,6 +369,7 @@ impl RoomSimulation {
                     .and_then(|s| s.bot.slot);
                 self.world.despawn(ecs_entity);
                 self.remove_actor_status(old_wire);
+                self.actors_index_mut().entity_registry.remove(old_wire);
                 Arc::make_mut(&mut self.actors_index_mut().retired_entity_ids).insert(old_wire);
                 self.events_mut().retired_enemies.push(old_wire);
                 slot
@@ -383,7 +388,7 @@ impl RoomSimulation {
         bot.slot = preserved_slot;
         let vitals = pools.vitals();
         if let Ok(update) = bot_create(&bot, Some(&vitals)) {
-            let state = BotState {
+            let mut state = BotState {
                 bot,
                 vitals,
                 history: crate::game_hitscan::TargetHistory::new(None),
@@ -393,6 +398,14 @@ impl RoomSimulation {
                 stock_script: None,
                 base_target_tags: Default::default(),
             };
+            if let Some(catalog) = &self.config().stock_bots {
+                state.stock_script = stock_bot::StockBotScript::start(
+                    catalog,
+                    &state.bot,
+                    tick,
+                    stock_bot::BodyEntry::Initial,
+                );
+            }
             let entity = self.world.spawn(state).id();
             self.actors_index_mut().by_wire.insert(new_wire, entity);
             self.actors_index_mut().entity_registry.register(
@@ -436,7 +449,7 @@ impl RoomSimulation {
                 .world
                 .get_mut::<BotState>(entity)
                 .expect("live bot handle");
-            if state.enemy.is_none() && state.stock_script.is_none() && !state.bot.spawn.hero_body {
+            if state.enemy.is_none() && state.stock_script.is_none() {
                 state.stock_script = stock_bot::StockBotScript::start(
                     &catalog,
                     &state.bot,

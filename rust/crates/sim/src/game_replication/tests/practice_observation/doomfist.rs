@@ -204,7 +204,32 @@ fn prepared_doomfist_rising_uppercut_applies_authored_target_velocity() {
     );
 }
 
+#[test]
+#[ignore = "requires a local 104319 Practice Range runtime"]
+fn prepared_selectable_target_punch() {
+    for distance in [1.5, 4.0] {
+        let hit = exercise_target(
+            Trial {
+                button: 29,
+                graph: 0x0d06,
+                height: 0.0,
+                distance,
+                pitch: 0,
+                hold_frames: 50,
+            },
+            Some("Doomfist"),
+        );
+        assert_eq!(hit.notices.len(), 1, "distance {distance}");
+        assert!(hit.health_after < hit.health_before, "distance {distance}");
+        assert!(hit.max_forward_displacement > 0.2, "distance {distance}");
+    }
+}
+
 fn exercise(trial: Trial) -> Impact {
+    exercise_target(trial, None)
+}
+
+fn exercise_target(trial: Trial, selected: Option<&str>) -> Impact {
     let Trial {
         button,
         graph,
@@ -213,8 +238,27 @@ fn exercise(trial: Trial) -> Impact {
         pitch,
         hold_frames: held,
     } = trial;
-    let assets = SceneAssets::load(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap()).unwrap();
-    let mut scene = assets.prepare(GameMap::practice_range()).unwrap();
+    let path = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let assets = SceneAssets::load(&path).unwrap();
+    let map = if selected.is_some() {
+        use crate::game_content::{MapCatalog, PRACTICE_RANGE_MAP, PRACTICE_RANGE_MODE};
+        MapCatalog::load(path.join("data/game_maps_174.json"))
+            .unwrap()
+            .game_map(
+                PRACTICE_RANGE_MAP,
+                PRACTICE_RANGE_MODE,
+                "Practice Range",
+                false,
+                &[1, 0],
+            )
+            .unwrap()
+    } else {
+        GameMap::practice_range()
+    };
+    let mut scene = assets.prepare(map.clone()).unwrap();
+    if selected.is_some() {
+        scene.simulation_mut().seat_bots(&map, 1);
+    }
     let hero = scene.heroes().get(0x02e0_0000_0000_012f).unwrap().clone();
     let viewer = PlayerAppearance {
         entity: OWNER,
@@ -224,10 +268,26 @@ fn exercise(trial: Trial) -> Impact {
     };
     let (mut world, id, mut tick) =
         select_practice_hero(&mut scene, &viewer, hero.guid, &mut GameEgress::default());
-    let target = crate::game_bots::BOT_ENTITY + 7;
+    let target = if let Some(name) = selected {
+        let guid = scene.heroes().find_hero(name).unwrap().guid;
+        let sim = scene.simulation_mut();
+        assert!(sim.set_practice_target_hero(guid, tick));
+        let mut targets = sim.bodies().unwrap().filter(|bot| bot.spawn.hero_body);
+        let bot = targets.next().unwrap();
+        assert!(targets.next().is_none());
+        assert_eq!(bot.spawn.hero, guid);
+        bot.entity
+    } else {
+        crate::game_bots::BOT_ENTITY + 7
+    };
     let source = scene.simulation_mut().body_mut(target).unwrap().position;
     let [x, y, z] = source;
-    let yaw = 0x8000;
+    let yaw = if selected.is_some() && button == 29 {
+        let facing = scene.simulation_mut().body_mut(target).unwrap().yaw as i32;
+        (facing + 0x8000) as i16 as i32
+    } else {
+        0x8000
+    };
     let aim = crate::game_hitscan::direction_for_angles(yaw, 0);
     let press = 165;
     let buttons = crate::script_runtime::held_button_mask(button).unwrap();

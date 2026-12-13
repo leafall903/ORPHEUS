@@ -465,18 +465,22 @@ impl RoomScriptWorld<'_> {
                         return Some(present);
                     }
                 }
-                if let Some(entities) = self.spatial_frame().and_then(|f| f.entity_facts()) {
-                    if let Some(facts) = entities.get(&entity) {
-                        return facts.tags.presence(tag);
-                    }
-                }
-                if self.tags_mods().is_some_and(|t| {
+            }
+            // Bot death handlers also query attacker tags from the room snapshot.
+            if let Some(facts) = self
+                .spatial_frame()
+                .and_then(|frame| frame.entity_facts())
+                .and_then(|entities| entities.get(&entity))
+            {
+                return facts.tags.presence(tag);
+            }
+            if self.owner_input().is_some()
+                && (self.tags_mods().is_some_and(|t| {
                     t.spawned_possessables.contains_key(&entity)
                         || t.pet_positions.contains_key(&entity)
-                }) || entity >= 0xc008_0000
-                {
-                    return Some(false);
-                }
+                }) || entity >= 0xc008_0000)
+            {
+                return Some(false);
             }
             return None;
         }
