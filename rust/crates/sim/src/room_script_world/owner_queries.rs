@@ -426,9 +426,11 @@ impl RoomScriptWorld<'_> {
         if !self.is_owner_site(site) {
             return None;
         }
-        let pose = &self.pose()?.movement;
+        let pose_comp = self.pose()?;
+        let pose = &pose_comp.movement;
         Some(MovementSample {
-            flags: sample_movement_flags(pose)?,
+            flags: sample_movement_flags(pose)?
+                | (u16::from(!pose_comp.wall_contacts.is_empty()) << 8),
             air_ticks: pose.air_ticks,
             pose_frame: pose.frame,
         })
@@ -1043,6 +1045,22 @@ impl RoomScriptWorld<'_> {
             return false;
         }
         if delta > 0.0 {
+            if let Some(source) = instigator.filter(|source| {
+                // Entity kind zero addresses authored placements. Actor IDs use
+                // the same high bit with a different wire kind.
+                const ENTITY_KIND_MASK: u32 = 0xe000_0000;
+                source & ENTITY_KIND_MASK == crate::room_primitives::MAP_ENTITY_BIT
+                    && *source != crate::room_primitives::MAP_ENTITY_BIT
+            }) {
+                let frame = self.env().spatial_frame.clone();
+                return frame.as_deref().is_some_and(|frame| {
+                    self.requests_mut().is_some_and(|outbox| {
+                        outbox
+                            .script_requests
+                            .queue_health_from(frame, target, delta, Some(source))
+                    })
+                });
+            }
             return self.ecs_queue_health_change(site, target, delta);
         }
         false
@@ -1057,7 +1075,9 @@ impl RoomScriptWorld<'_> {
             return source.target.script_state.read(id);
         }
         let sub = self.subject_comp()?;
-        if entity == sub.controller && self.spatial_frame().is_some() {
+        // The current controller is bound before the owner's first spatial
+        // sample. This host has no separate controller variable store yet.
+        if entity == sub.controller && entity != sub.entity && valid_entity(entity) {
             return Some(Value::Null);
         }
         if entity != GAME_MODE_ENTITY {

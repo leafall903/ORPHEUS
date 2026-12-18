@@ -3,32 +3,25 @@
     "receiver_attachment": 12,
     "hud_values_attachment": 50,
     "hud_values": [0],
-    "common": [4, 95, 171],
+    "common": [4, 171],
     "receiver_common": [0, 4, 5, 9, 11, 56],
     "phases": {
       "WAITING": {"mode": [5], "receiver": [12, 51], "heading": 24852},
       "ASSEMBLE": {"mode": [9, 10], "receiver": [1, 52], "heading": 24853},
-      "SETUP": {"mode": [14, 93], "receiver": [10, 53], "heading": 4292, "defend_heading": 4293},
-      "ACTIVE": {"mode": [18, 111, 112, 160], "receiver": [2, 54], "heading": 245, "defend_heading": 247},
-      "COMPLETE": {"mode": [19, 20, 44, 111, 112, 160], "receiver": [3, 55], "heading": 0}
+      "SETUP": {"mode": [14], "receiver": [10, 53], "heading": 4292, "defend_heading": 4293},
+      "ACTIVE": {"mode": [18, 111, 112], "receiver": [2, 54], "heading": 245, "defend_heading": 247},
+      "COMPLETE": {"mode": [20, 44, 111, 112], "receiver": [3, 55], "heading": 0}
     },
     "waiting_hud_attachment": 11,
     "waiting_hud_states": [16],
-    "final_music": 147,
     "overtime": [131, 177],
     "overtime_countdown": 136,
     "progress_bindings": [105, 110],
     "cart_changed_action": 508
   },
   "cart": {
-    "locked": 23,
-    "unlocking": 21,
-    "forward": 17,
     "reverse": 18,
-    "automatic": 22,
-    "result": 29,
-    "waypoint": 137,
-    "finish_music": 75
+    "waypoint": 137
   },
   "capture": {
     "point_presenter": 47,

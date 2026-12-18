@@ -251,8 +251,13 @@ impl VelocityStep<'_> {
             )
         };
         let speed = length(x, z);
-        let rate = base * data.run_forward
-            + (speed - base_speed).max(0.0) * per_speed * self.base.run_forward;
+        let brake_ref = if grounded && data.run_forward <= 0.01 {
+            self.base.run_forward
+        } else {
+            data.run_forward
+        };
+        let rate =
+            base * brake_ref + (speed - base_speed).max(0.0) * per_speed * self.base.run_forward;
         let slow = speed.min(self.dt * rate);
         if speed * speed > EPSILON && slow > 0.0 {
             x -= x / speed * slow;
@@ -443,8 +448,8 @@ mod tests {
         let expected = match raw.len() {
             38 => Some("1cc8efee5023b28c77d6cfca201498c0c64e7706b0088fb4651cf6156d551347"),
             43 => Some("0d49f5c3fd7997de7cb51a12540af01d48faab5b145e77d85b326b550445efba"),
-            // Clean-room pure-Rust 104319 CASC mover catalog (32 heroes + 9 NPC movers).
-            41 => None,
+            // Clean-room pure-Rust 104319 CASC mover catalog (32 heroes + 9..40 NPC/entity movers).
+            41 | 42 | 72 => None,
             count => panic!("no Python reference vector for the {count}-mover velocity corpus"),
         };
         let indexes = [

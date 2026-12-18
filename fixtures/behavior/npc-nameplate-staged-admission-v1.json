@@ -9,7 +9,8 @@
   "allied_health": {
     "bot_damage": 17,
     "script_heal": 6,
-    "field_heal": 4
+    "field_heal": 4,
+    "living_kill_feed_pulses": 0
   },
   "expected": {
     "parent_baseline_has_nameplate": false,

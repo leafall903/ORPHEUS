@@ -2,7 +2,7 @@
   "schema_version": 1,
   "case_id": "match-audio",
   "target_build": 104319,
-  "source": "Synthetic match clocks and stages for ow174.game.match_audio",
+  "source": "Synthetic match clocks and stages for server-scheduled cues and mode actions",
   "evidence": "synthetic-reference",
   "client_acceptance": "pending",
   "input": {
@@ -56,23 +56,35 @@
     "escort_defense": [
       [], ["05DB", "0646"], [], [], ["05E0"], [], [], [],
       ["05EC"], ["05EB"], ["05EA"], ["05E9"], ["05E7"],
-      ["05F2", "0620"], ["0622"], ["0623"], ["0624"], ["0625"], [],
-      ["061D"], ["061D"], ["061C"], [], [], ["061C"], [], ["0625", "061C"], ["0627"]
+      [], ["0622"], ["0623"], ["0624"], ["0625"], [],
+      [], [], [], [], [], [], [], ["0625"], ["0627"]
     ],
     "escort_attack": [
       [], ["05DA", "0646"], [], [], ["05DF"], [], [], [],
       ["05EC"], ["05EB"], ["05EA"], ["05E9"], ["05E7"],
-      ["05F1", "0619"], ["0622"], ["0623"], ["0624"], ["0625"], [],
-      ["061D"], ["061D"], ["061C"], [], [], ["061C"], [], ["0625", "061C"], ["0628"]
+      [], ["0622"], ["0623"], ["0624"], ["0625"], [],
+      [], [], [], [], [], [], [], ["0625"], ["0628"]
     ],
-    "assault_attack_a": ["05F1", "05F5"],
-    "assault_defense_b": ["0613", "05FA"],
-    "hybrid_attack_start": ["05F1", "05F5"],
+    "assault_attack_a": [],
+    "assault_defense_b": ["0613"],
+    "hybrid_attack_start": [],
     "control_start": ["7B53"],
     "assembly_playback": [["05DA"], [], [], [], ["0646"]],
-    "capture_playback": [["060D"], [], [], [], ["05F6"]],
+    "capture_playback": [["060D"], [], [], [], []],
     "finish_near": [false, true, true, false, false, false],
     "checkpoint_effects": ["0D4C", "0B45"],
-    "mode_actions": [469, 470, 529, null, 532, 472, null, 471, null, 473]
+    "mode_actions": [469, 470, 529, null, 532, 472, null, 471, null, 473],
+    "timed_battle_opening": {
+      "rooms": [
+        {"map": "0x08000000000002C3", "mode": "0x0230000000000015", "name": "Escort"},
+        {"map": "0x08000000000000D4", "mode": "0x0230000000000016", "name": "Hybrid"},
+        {"map": "0x0800000000000165", "mode": "0x0230000000000014", "name": "Assault"}
+      ],
+      "message": "0x02400000000000D3",
+      "state": 34,
+      "remote": 4,
+      "attack_team_input": 10795,
+      "retired_lines": ["0x05F1", "0x05F2"]
+    }
   }
 }

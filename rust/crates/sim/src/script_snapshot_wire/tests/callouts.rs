@@ -190,6 +190,160 @@ fn assert_authored_action_retry(class: &str, mut fields: Json) {
                     .unwrap()
                     .is_none()
             );
+
+            // Live-created entity whose actions fired before OP_CREATE / full ACK
+            // must NOT have its baseline callout sequence pre-seeded to 2, so both
+            // actions are delivered sequentially once the full frame is ACKed.
+            let mut live_created = BodyStream::new(ENTITY);
+            let full = encoder
+                .queue_full_replaying_callouts(&mut live_created, &second)
+                .unwrap();
+            live_created.create_arrived();
+            assert!(live_created.arrived(full.last).advanced);
+            assert_eq!(live_created.base().unwrap().1.acknowledged_callout(), 0);
+            let d1 = encoder
+                .queue_delta(&mut live_created, &second, kind, 16)
+                .unwrap()
+                .expect("first pre-ACK action must not be swallowed");
+            assert!(live_created.arrived(d1.last).advanced);
+            assert_eq!(live_created.base().unwrap().1.acknowledged_callout(), 1);
+            let d2 = encoder
+                .queue_delta(&mut live_created, &second, kind, 16)
+                .unwrap()
+                .expect("second pre-ACK action must not be swallowed");
+            assert!(live_created.arrived(d2.last).advanced);
+            assert_eq!(live_created.base().unwrap().1.acknowledged_callout(), 2);
+            assert!(
+                encoder
+                    .queue_delta(&mut live_created, &second, kind, 16)
+                    .unwrap()
+                    .is_none()
+            );
         }
     }
+}
+
+#[test]
+fn non_conflicting_actions_batch_up_to_16_per_delta_and_respect_late_join_floor() {
+    use crate::{
+        script_graph::GraphStore,
+        script_init::{FrameAction, FrameCallout},
+        script_snapshot_wire::{ProjectedInstance, ProjectedSnapshot, SnapshotEncoder, View},
+        script_stream::{BodyStream, DeltaKind},
+    };
+    use serde_json::json;
+
+    let bundle = json!({
+        "version": 1,
+        "missing": [],
+        "bodies": {},
+        "graphs": [{
+            "index": 1,
+            "header": {
+                "m_nodesBitCount": 5,
+                "m_statesBitCount": 1,
+                "m_remoteSyncNodesBitCount": 5,
+                "m_syncVarsBitCount": 1
+            },
+            "fields": {},
+            "containers": {},
+            "items": 2,
+            "unknown_nodes": [],
+            "states": [],
+            "entries": [0],
+            "remote": [null, 1],
+            "sync_vars": [],
+            "nodes": [
+                {
+                    "pos": 0, "uid": 0, "rid": 0, "remote": -1, "state": null,
+                    "client_only": 0, "server_only": 0,
+                    "class": "STUStatescriptEntry",
+                    "fields": {}
+                },
+                {
+                    "pos": 1, "uid": 1, "rid": 1, "remote": 1, "state": null,
+                    "client_only": 0, "server_only": 0,
+                    "class": "STUStatescriptActionEffect",
+                    "fields": { "m_ADEB6E05": 1 }
+                }
+            ]
+        }]
+    });
+    let graphs = GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let codecs =
+        crate::script_codecs::CodecTable::from_json(crate::script_snapshot_wire::FIXTURE_CODECS)
+            .unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+
+    let mut snap = ProjectedSnapshot::scene(0xa000_0001, Default::default());
+    snap.view = View::Owner;
+    snap.instances.insert(
+        1,
+        std::sync::Arc::new(ProjectedInstance {
+            graph: 1,
+            parent: None,
+            start_ms: 0,
+            states: Default::default(),
+            variables: Default::default(),
+            events: Default::default(),
+            revision: 1,
+            variables_revision: 1,
+            time_dependent: false,
+        }),
+    );
+    snap.callouts = (1..=17)
+        .map(|serial| FrameAction {
+            callout: FrameCallout {
+                serial,
+                instance: 1,
+                position: 1,
+            },
+            values: Default::default(),
+        })
+        .collect();
+
+    let mut stream = BodyStream::new(0xa000_0001);
+    let mut empty = snap.clone();
+    empty.callouts.clear();
+    let full = encoder
+        .queue_full_replaying_callouts(&mut stream, &empty)
+        .unwrap();
+    stream.create_arrived();
+    assert!(stream.arrived(full.last).advanced);
+
+    let kind = DeltaKind::InitialOwner(1);
+    let d1 = encoder
+        .queue_delta(&mut stream, &snap, kind, 16)
+        .unwrap()
+        .unwrap();
+    assert!(stream.arrived(d1.last).advanced);
+    assert_eq!(stream.base().unwrap().1.acknowledged_callout(), 16);
+
+    let d2 = encoder
+        .queue_delta(&mut stream, &snap, kind, 16)
+        .unwrap()
+        .unwrap();
+    assert!(stream.arrived(d2.last).advanced);
+    assert_eq!(stream.base().unwrap().1.acknowledged_callout(), 17);
+
+    // Late joiner via `queue_full` advances action_floor past all 17 historical actions.
+    let mut late_snap = snap.clone();
+    late_snap.view = View::Observer;
+    let mut late = BodyStream::new(0xa000_0001);
+    let late_full = encoder.queue_full(&mut late, &late_snap).unwrap();
+    late.create_arrived();
+    assert!(late.arrived(late_full.last).advanced);
+    assert_eq!(late.base().unwrap().1.acknowledged_callout(), 17);
+    assert!(
+        encoder
+            .queue_delta(
+                &mut late,
+                &late_snap,
+                DeltaKind::Observer { resend: false },
+                16
+            )
+            .unwrap()
+            .is_none()
+    );
+    let _ = View::Observer;
 }

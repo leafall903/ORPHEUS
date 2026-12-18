@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-room-tracking-v1",
+  "target_build": 104319,
+  "source": {
+    "commit": "fbd6d23e",
+    "paths": [
+      "rust/crates/sim/src/pvp_mode/cart_progress/tracking.rs",
+      "rust/crates/sim/src/game_replication/tests/payload.rs"
+    ]
+  },
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "near_radius": 4.0,
+    "outside_authored_radius": 7.25,
+    "sample_interval_ms": 16,
+    "placement_speed": 1.25,
+    "ruleset_speed": 0.8,
+    "samples": [
+      {"exclude_from_push": true, "exclude_from_tracking": false},
+      {"exclude_from_push": false, "exclude_from_tracking": false},
+      {"exclude_from_push": false, "exclude_from_tracking": true}
+    ]
+  },
+  "expected": {
+    "attackers": [1, 1, 0],
+    "defenders": [0, 0, 0],
+    "eligible_attackers": [0, 1, 0],
+    "moving": [false, true, false],
+    "rail_speed": [0.0, 1.5, 0.0],
+    "retry_identical": true,
+    "late_join_attackers": 0
+  },
+  "hybrid": {
+    "map": "0x08000000000000D4",
+    "mode": "0x0230000000000016",
+    "unlock_delay_ms": 4000,
+    "unlock_duration_ms": 5000,
+    "ruleset_speed": 0.75,
+    "compatibility_automatic_speed": 11.0,
+    "expected_automatic_speed": 1.5,
+    "arrival_wait_ms": 125,
+    "expected_player_speed": 1.125
+  }
+}

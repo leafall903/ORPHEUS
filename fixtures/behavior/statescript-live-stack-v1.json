@@ -1,0 +1,16 @@
+{
+  "case_id": "statescript-live-stack-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "tag": "0x0D60000000000071",
+  "abort": "0x0240000000000012",
+  "base": 7,
+  "samples": [
+    {"ms": 0, "live": [], "count": 0, "queries": 1},
+    {"ms": 16, "live": [20], "count": 1, "queries": 2},
+    {"ms": 16, "live": [20], "count": 1, "queries": 2},
+    {"ms": 32, "live": [20, 33], "count": 2, "queries": 3},
+    {"ms": 48, "live": [], "count": 0, "queries": 4},
+    {"ms": 64, "live": [41], "count": 7, "queries": 4, "abort_before_sample": true}
+  ]
+}

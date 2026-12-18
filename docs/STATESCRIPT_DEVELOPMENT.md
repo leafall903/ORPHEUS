@@ -1006,6 +1006,25 @@ $env:ORPHEUS_DIRECTED_GRAPH_BUNDLE = 'private/directed.json.gz'
 cargo test --locked -p orpheus-statescript --test stock_charge -- --ignored --exact prepared_bonus_actions_preserve_local_and_directed_delivery
 ```
 
+## Sample a persistent room publication
+
+A host that routes persistent publications can opt in to sampling
+`STU_38EE1100` states with notification mode zero and default priority.
+The VM evaluates a directed recipient set or a room-wide selector and
+the authored parameter values from the active state. A directed set
+keeps unique live-shaped entity references and an empty set sends
+nothing. Room-wide publications carry no explicit recipient list.
+Each sample includes the source site and the time its state began.
+The room passes an authoritative snapshot to each receiving component.
+The VM matches literal topics and recipients and uses the oldest eligible
+source, with source-site ordering for ties. It restores the receiver's
+defaults when a source omits a parameter or the last source withdraws.
+Withdrawal exits the present branch and starts the absent branch. Ordinary
+one-shot messages and client presentation retain their existing routing.
+
+See the [room publication contract](../fixtures/behavior/statescript-room-publication-v1.json)
+and the [room subscription contract](../fixtures/behavior/statescript-room-subscription-v1.json).
+
 ## Send a cue to selected players
 
 A server-only action can declare `"action_behavior": "room_cue"` or use
@@ -1779,6 +1798,20 @@ The room retains its newest 64 ray samples across script and weapon
 queries. A request that fails before reaching a captured room frame still
 has its normal VM error path. The overlay records results from the same
 queries the VM uses.
+
+## Query a placement AREA
+
+`STU_73E1C5F0` takes a placement entity in `m_entity` and an authored
+world point or entity in `m_A8D12F28`. A position operand such as
+`STU_8CBDD81C` uses the ordinary room pose query. The VM delegates point
+membership to `RoomScriptWorld`, which uses the union of the placement's
+authored, oriented AREA boxes. The room builds these boxes from the
+selected mode's placement records. Box boundaries are included.
+
+A known AREA can return false for an outside point. If the placement has
+no available AREA data, evaluation reports an unsupported config. Named
+hardpoint operands still require a separately resolved attachment pose.
+See the [placement AREA contract](../fixtures/behavior/statescript-placement-area-v1.json).
 
 ## Match a room entity against authored conditions
 

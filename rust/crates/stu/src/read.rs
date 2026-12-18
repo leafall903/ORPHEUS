@@ -266,16 +266,54 @@ impl Reader<'_> {
     /// Asset references are stored xored with the field hash and the header
     /// checksum, with their bytes shuffled.
     fn guid(&self, field: u32, stored: u64) -> u64 {
-        if stored == 0 {
-            return 0;
-        }
-        let field = u64::from(field) | (u64::from(field) << 32);
-        let mut bytes = (stored ^ field ^ self.checksum).to_le_bytes();
-        for (a, b) in [(0, 3), (7, 1), (2, 6), (4, 5)] {
-            bytes.swap(a, b);
-        }
-        u64::from_le_bytes(bytes)
+        decode_guid(field, self.checksum, stored)
     }
+}
+
+#[cfg(test)]
+pub(crate) fn legacy_object_for_test(
+    data: &[u8],
+    field_bags: Vec<Vec<(u32, i32)>>,
+    class: u32,
+) -> Result<Object, Error> {
+    Reader {
+        types: Types::get(),
+        data: Cursor::new(data),
+        dynamic: Cursor::new(&[]),
+        field_bags,
+        checksum: 0,
+        instance_count: 0,
+    }
+    .object(class)
+}
+
+#[cfg(test)]
+pub(crate) fn legacy_map_for_test(
+    data: &[u8],
+    dynamic: &[u8],
+    count: usize,
+) -> Result<Value, Error> {
+    Reader {
+        types: Types::get(),
+        data: Cursor::new(data),
+        dynamic: Cursor::new(dynamic),
+        field_bags: Vec::new(),
+        checksum: 0,
+        instance_count: count,
+    }
+    .map()
+}
+
+pub(crate) fn decode_guid(field: u32, checksum: u64, stored: u64) -> u64 {
+    if stored == 0 {
+        return 0;
+    }
+    let field = u64::from(field) | (u64::from(field) << 32);
+    let mut bytes = (stored ^ field ^ checksum).to_le_bytes();
+    for (a, b) in [(0, 3), (7, 1), (2, 6), (4, 5)] {
+        bytes.swap(a, b);
+    }
+    u64::from_le_bytes(bytes)
 }
 
 struct V1Reader<'a> {
@@ -639,13 +677,17 @@ const CRC64: [u64; 256] = {
     table
 };
 
-fn crc64(bytes: &[u8]) -> u64 {
+pub(crate) fn crc64(bytes: &[u8]) -> u64 {
     let mut crc = 0u64;
     for &byte in bytes {
         crc = (crc >> 8) ^ CRC64[((crc ^ u64::from(byte)) & 0xFF) as usize];
     }
     !crc
 }
+
+#[cfg(test)]
+#[path = "read_inline_tests.rs"]
+mod inline_tests;
 
 #[cfg(test)]
 mod tests {

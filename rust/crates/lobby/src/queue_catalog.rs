@@ -105,6 +105,7 @@ pub struct QueueCard {
     pub max_party: u8,
     pub has_ai_teams: bool,
     pub has_roles: bool,
+    pub role_slots: BTreeMap<u8, u8>,
     pub maps: Vec<QueueMapEntry>,
     pub rulesets: Vec<QueueRuleset>,
 }
@@ -183,6 +184,7 @@ impl QueueCatalog {
                     })
                 })
                 .collect();
+            let role_slots = parse_role_slots(&card.roles);
             cards.insert(
                 card_guid,
                 QueueCard {
@@ -192,7 +194,8 @@ impl QueueCatalog {
                     groups_only: card.groups_only,
                     max_party: card.max_party,
                     has_ai_teams: !card.ai_teams.is_empty(),
-                    has_roles: !card.roles.is_empty(),
+                    has_roles: !role_slots.is_empty() || !card.roles.is_empty(),
+                    role_slots,
                     maps,
                     rulesets,
                 },
@@ -332,6 +335,28 @@ fn resolve_team_sizes(free_for_all: bool, players: u8, map: &BTreeMap<String, u8
     }
 }
 
+fn parse_role_slots(raw: &BTreeMap<String, serde_json::Value>) -> BTreeMap<u8, u8> {
+    let mut slots = BTreeMap::new();
+    for (key, value) in raw {
+        let Some(guid) = parse_guid(key) else {
+            continue;
+        };
+        let role = match guid {
+            0x0d80_0000_0000_084e => 1, // Damage
+            0x0d80_0000_0000_0850 => 2, // Tank
+            0x0d80_0000_0000_0851 => 3, // Support
+            _ => continue,
+        };
+        let Some(count) = value.as_u64().and_then(|n| u8::try_from(n).ok()) else {
+            continue;
+        };
+        if count > 0 {
+            slots.insert(role, count);
+        }
+    }
+    slots
+}
+
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
 }
@@ -361,6 +386,7 @@ mod tests {
                 max_party: 6,
                 has_ai_teams: false,
                 has_roles: true,
+                role_slots: BTreeMap::from([(1, 2), (2, 2), (3, 2)]),
                 maps: vec![QueueMapEntry {
                     map_guid: kings_row,
                     modes: vec![hybrid],

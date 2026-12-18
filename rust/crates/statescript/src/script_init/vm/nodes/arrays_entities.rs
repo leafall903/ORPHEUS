@@ -334,13 +334,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         else {
             return Ok(());
         };
-        let positions = match values {
+        let candidates = match values {
             Value::Array(values) => values,
             Value::Null => Vec::new(),
             value => vec![value],
         };
-        if positions.iter().any(|value| !matches!(value, Value::Vector(point) if point.iter().all(|axis| axis.is_finite()))) {
-            self.report(site, Issue::UnsupportedField("spawn history positions"));
+        if candidates.iter().any(|value| match value {
+            Value::Vector(point) => !point.iter().all(|axis| axis.is_finite()),
+            Value::Entity(entity) => !script_expr::valid_entity(*entity),
+            _ => true,
+        }) {
+            self.report(site, Issue::UnsupportedField("spawn history candidates"));
             return Ok(());
         }
         let lifetime_ms = (lifetime * 1000.0).round() as i64;
@@ -354,10 +358,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 history.swap_remove(index);
             }
         }
-        let selected = if positions.is_empty() {
+        let selected = if candidates.is_empty() {
             Value::Null
         } else {
-            if history.len() >= positions.len() {
+            if history.len() >= candidates.len() {
                 let oldest = history
                     .iter()
                     .enumerate()
@@ -366,10 +370,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .expect("populated history");
                 history.swap_remove(oldest);
             }
-            let bound = positions.len() as u64;
+            let bound = candidates.len() as u64;
             let threshold = bound.wrapping_neg() % bound;
             let first = loop {
-                self.spend("spawn position random selection")?;
+                self.spend("spawn candidate random selection")?;
                 let draw = self.machine.random_u64();
                 if draw >= threshold {
                     break (draw % bound) as usize;
@@ -381,7 +385,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 .recent_inputs;
             let mut slot = first;
             while history.iter().any(|&(used, _)| used == slot) {
-                slot = (slot + 1) % positions.len();
+                slot = (slot + 1) % candidates.len();
                 if slot == first {
                     break;
                 }
@@ -393,7 +397,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     history.push((slot, now));
                 }
             }
-            positions[slot].clone()
+            candidates[slot].clone()
         };
         self.write(source_key(key.instance, output), selected)?;
         self.follow(key.instance, node, "m_1405CDCB", Some(key), depth)?;
@@ -457,7 +461,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         ];
         if hero.is_null() {
             unsupported.extend([
-                "m_1C558638",
                 "m_3EBF988B",
                 "m_F8E56B94",
                 "m_DE3B4F01",
@@ -469,12 +472,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         let output = field(&node.fields, "m_E95B313B");
         let target = script_expr::lvalue(output);
-        let flags_valid = ["m_A086DB58", "m_294B652A", "m_607F6292"]
-            .iter()
-            .all(|name| {
-                let value = field(&node.fields, name);
-                value.is_null() || value.as_bool() == Some(false) || value.as_i64() == Some(0)
-            });
+        let clear = |value: &Json| {
+            value.is_null() || value.as_bool() == Some(false) || value.as_i64() == Some(0)
+        };
+        let definition_flag = field(&node.fields, "m_607F6292");
+        // The native definition callback forwards the evaluated angle independently of this byte.
+        let flags_valid = clear(field(&node.fields, "m_A086DB58"))
+            && clear(field(&node.fields, "m_294B652A"))
+            && (clear(definition_flag)
+                || hero.is_null()
+                    && (definition_flag.as_u64() == Some(1)
+                        || definition_flag.as_bool() == Some(true)));
         let mode = field(&node.fields, "m_51AB9D21");
         if unsupported
             .iter()
@@ -517,7 +525,23 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.report(site, Issue::UnsupportedField("entity creation resource"));
                 return Ok(false);
             }
-            CreationKind::Definition(definition)
+            let Some(yaw_radians) = self
+                .creation_scalar(
+                    id,
+                    node,
+                    field(&node.fields, "m_1C558638"),
+                    Value::Float(0.0),
+                )?
+                .and_then(pool_number)
+                .filter(|yaw| (*yaw as f32).is_finite())
+            else {
+                self.report(site, Issue::UnsupportedField("entity creation transform"));
+                return Ok(false);
+            };
+            CreationKind::Definition {
+                definition,
+                yaw_radians,
+            }
         } else {
             let Some(Value::Asset(hero)) = self.creation_scalar(id, node, hero, Value::Asset(0))?
             else {
@@ -747,7 +771,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         // The public reference host maps successful travel to FINISH and
         // obstructed travel to ABORT (match.py, body_command).
-        self.end(state_key, outcome == MoveOutcome::Arrived, 0)
+        self.end(state_key, outcome == MoveOutcome::Arrived, 0)?;
+        self.machine.delivered_move_result = Some(key);
+        Ok(())
     }
 
     pub(in crate::script_init) fn begin_static_target(
@@ -783,6 +809,41 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 target,
                 Value::Array(entities.into_iter().map(Value::Entity).collect()),
             )?;
+            return Ok(true);
+        }
+        if let Some((primary, required)) = required_target_operands(node) {
+            let primary = self.evaluate(id, node, primary, Some(key));
+            let required = self.evaluate(id, node, required, Some(key));
+            let (Some(primary), Some(required)) = (primary, required) else {
+                return Ok(false);
+            };
+            let entities = match (primary, required) {
+                (Value::Asset(primary), Value::Asset(required))
+                    if primary >> 48 == 0x0d60 && required >> 48 == 0x0d60 =>
+                {
+                    self.world
+                        .tagged_collection_placements(site, primary)
+                        .zip(self.world.tagged_collection_placements(site, required))
+                        .map(|(primary, required)| {
+                            primary
+                                .into_iter()
+                                .filter(|entity| required.contains(entity))
+                                .map(Value::Entity)
+                                .collect()
+                        })
+                }
+                (Value::Asset(primary), Value::Null) if primary >> 48 == 0x0d60 => self
+                    .world
+                    .tagged_collection_placements(site, primary)
+                    .map(|entities| entities.into_iter().map(Value::Entity).collect()),
+                (Value::Null, _) => Some(Vec::new()),
+                _ => None,
+            };
+            let Some(entities) = entities else {
+                self.report(site, Issue::UnsupportedField("required placement tags"));
+                return Ok(false);
+            };
+            self.write(target, Value::Array(entities))?;
             return Ok(true);
         }
         let config = static_target_operand(node).expect("unfiltered static target");
@@ -824,6 +885,24 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.world.tagged_placements(site, tag).map(<[u32]>::to_vec),
                 "scene target collection",
             )
+        } else if let Some(operand) = scene_placement_collection(node) {
+            let targets = match self.evaluate(id, node, operand, None) {
+                Some(Value::Asset(tag)) if tag >> 48 == 0x0d60 => {
+                    self.world.tagged_scene_placements(site, tag)
+                }
+                Some(Value::Null | Value::Asset(0)) => Some(Vec::new()),
+                _ => None,
+            };
+            (targets, "scene placement tag")
+        } else if let Some(operand) = dynamic_placement_collection(node) {
+            let targets = match self.evaluate(id, node, operand, None) {
+                Some(Value::Asset(tag)) if tag >> 48 == 0x0d60 => {
+                    self.world.tagged_placements(site, tag).map(<[u32]>::to_vec)
+                }
+                Some(Value::Null) => Some(Vec::new()),
+                _ => None,
+            };
+            (targets, "computed scene target collection")
         } else {
             (None, "scene target collection")
         };

@@ -301,11 +301,21 @@ impl Collection {
         let Some(item) = self.items.get(guid) else {
             return Ok(false);
         };
+        if !self.owns(profile, guid) {
+            return Ok(false);
+        }
         if item.item_type == "Icon" {
             profile.icon_guid = guid;
             return Ok(true);
         }
-        if hero == 0 {
+        if hero == 0 || !self.heroes.contains_key(&hero) {
+            return Ok(false);
+        }
+        if let Some(owner) = self.hero_for(guid) {
+            if owner != hero {
+                return Ok(false);
+            }
+        } else if item.item_type != "Spray" {
             return Ok(false);
         }
         let (slot, list) = match item.item_type.as_str() {
@@ -319,7 +329,9 @@ impl Collection {
             _ => return Ok(false),
         };
         let value = if list {
-            let position = position.max(0) as usize;
+            let Ok(position) = usize::try_from(position) else {
+                return Ok(false);
+            };
             if position >= MAX_ARRAY_COUNT {
                 return Ok(false);
             }
@@ -727,7 +739,11 @@ mod tests {
         golden.item_type = "WeaponSkin".into();
         golden.skin_theme = 0;
         items.unlocks.insert(golden.guid, golden);
-        let mut profile = Profile::default();
+        collection.hero_of.insert(0x23, HERO);
+        let mut profile = Profile {
+            unlocked_items: vec![json!(guid_text(NEW_SKIN)), json!(guid_text(0x23))],
+            ..Profile::default()
+        };
         assert_eq!(
             collection.equipped_skin(&profile, HERO).unwrap(),
             SkinTheme::default()
@@ -836,7 +852,10 @@ mod tests {
     #[test]
     fn equips_account_icons_and_retains_profile_loadout_text() {
         let collection = synthetic_collection();
-        let mut profile = Profile::default();
+        let mut profile = Profile {
+            unlocked_items: vec![json!(guid_text(NEW_SKIN)), json!(guid_text(HERO_SPRAY))],
+            ..Profile::default()
+        };
         assert!(
             collection
                 .equip(&mut profile, HERO, ACCOUNT_ICON, 0)
@@ -872,6 +891,66 @@ mod tests {
                 guid_text(0x12),
                 guid_text(HERO_SPRAY)
             ])
+        );
+    }
+
+    #[test]
+    fn equip_rejects_unowned_negative_position_unknown_hero_and_foreign_items() {
+        let mut collection = synthetic_collection();
+        let other_hero = 0x11u64;
+        let other_skin = 0x24u64;
+        let global_spray = 0x34u64;
+        let items = Arc::get_mut(&mut collection.items).unwrap();
+        items.hero_names.insert(other_hero, "Other Hero".into());
+        for (guid, item_type, hero_name) in [
+            (other_skin, "Skin", Some("Other Hero")),
+            (global_spray, "Spray", None),
+        ] {
+            items.unlocks.insert(
+                guid,
+                orpheus_content::catalog::Unlock {
+                    guid,
+                    name: guid_text(guid),
+                    item_type: item_type.into(),
+                    rarity: String::new(),
+                    hero: hero_name.map(str::to_owned),
+                    source: String::new(),
+                    box_type: None,
+                    categories: Vec::new(),
+                    available_in: String::new(),
+                    skin_theme: 0,
+                    esports_team: String::new(),
+                },
+            );
+        }
+        collection.hero_of.insert(other_skin, other_hero);
+
+        let mut profile = Profile::default();
+        // Unowned skin/spray/icon rejected.
+        assert!(!collection.equip(&mut profile, HERO, NEW_SKIN, 0).unwrap());
+        assert!(!collection.equip(&mut profile, HERO, HERO_SPRAY, 0).unwrap());
+
+        profile.unlocked_items = vec![
+            json!(guid_text(NEW_SKIN)),
+            json!(guid_text(HERO_SPRAY)),
+            json!(guid_text(other_skin)),
+            json!(guid_text(global_spray)),
+        ];
+        // Negative position rejected.
+        assert!(
+            !collection
+                .equip(&mut profile, HERO, HERO_SPRAY, -1)
+                .unwrap()
+        );
+        // Unknown hero rejected.
+        assert!(!collection.equip(&mut profile, 0x9999, NEW_SKIN, 0).unwrap());
+        // Cross-hero skin rejected.
+        assert!(!collection.equip(&mut profile, HERO, other_skin, 0).unwrap());
+        // Global spray allowed on any known hero.
+        assert!(
+            collection
+                .equip(&mut profile, HERO, global_spray, 0)
+                .unwrap()
         );
     }
 

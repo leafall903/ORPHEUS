@@ -5,6 +5,8 @@
 //! `LoadLibraryW` injection FFI boundary in `win_inject` and the `winmm.dll`
 //! 1ms timer resolution boundary in `win_timer`.
 
+pub mod p5_sampler;
+pub mod settings_ini;
 #[cfg(windows)]
 #[allow(unsafe_code)]
 mod win_inject;
@@ -12,6 +14,7 @@ mod win_inject;
 #[cfg_attr(windows, allow(unsafe_code))]
 mod win_timer;
 
+pub use settings_ini::{MAX_174_FPS, MIN_174_FPS};
 pub use win_timer::HighResTimerGuard;
 
 use std::{
@@ -34,10 +37,40 @@ pub struct LaunchOptions {
     pub server_host: Option<String>,
     pub stall_port: u16,
     pub rpc_port: u16,
+    pub lobby_port: Option<u16>,
     pub locale: Option<String>,
     pub region: Option<String>,
     pub windowed: bool,
+    pub max_fps: Option<u16>,
+    pub tournament: bool,
     pub repo_root: Option<PathBuf>,
+}
+
+/// Build the command-line arguments passed to `Overwatch.exe`.
+pub fn build_client_args(options: &LaunchOptions, locale: Option<&str>) -> Vec<String> {
+    let host = options
+        .server_host
+        .as_deref()
+        .filter(|h| !h.is_empty())
+        .unwrap_or("127.0.0.1");
+    let mut args = vec![format!("--BNetServer={host}:{}", options.stall_port)];
+    if options.tournament {
+        let lobby_port = options.lobby_port.unwrap_or(3724);
+        args.push("--tank_TournamentMode".to_owned());
+        args.push(format!("--lobbyServer={host}:{lobby_port}"));
+    }
+    if let Some(loc) = locale {
+        args.push(format!("--tank_Locale={loc}"));
+    }
+    if let Some(region) = &options.region {
+        if !region.is_empty() {
+            args.push(format!("--tank_Region={region}"));
+        }
+    }
+    if options.windowed {
+        args.push("--tank_NoFullScreen=1".to_owned());
+    }
+    args
 }
 
 /// Detect the best client `--tank_Locale` tag from `.build.info` and OS settings.
@@ -247,6 +280,10 @@ pub fn launch_and_inject_client(options: &LaunchOptions) -> io::Result<Child> {
         ));
     }
     let _ = save_game_path(&exe);
+    win_inject::close_stale_same_install(&exe, std::time::Duration::from_secs(4));
+    if let Some(ini_path) = settings_ini::default_settings_ini_path() {
+        let _ = settings_ini::prepare_client_settings_ini(&ini_path, options.max_fps);
+    }
     let relay =
         resolve_or_build_relay_dll(options.relay_dll.as_deref(), options.repo_root.as_deref())?;
     let locale = detect_tank_locale(&options.game_install, options.locale.as_deref());
@@ -257,17 +294,8 @@ pub fn launch_and_inject_client(options: &LaunchOptions) -> io::Result<Child> {
         .filter(|h| !h.is_empty())
         .unwrap_or("127.0.0.1");
     let mut cmd = Command::new(&exe);
-    cmd.arg(format!("--BNetServer={host}:{}", options.stall_port));
-    if let Some(loc) = locale {
-        cmd.arg(format!("--tank_Locale={loc}"));
-    }
-    if let Some(region) = &options.region {
-        if !region.is_empty() {
-            cmd.arg(format!("--tank_Region={region}"));
-        }
-    }
-    if options.windowed {
-        cmd.arg("--tank_NoFullScreen=1");
+    for arg in build_client_args(options, locale.as_deref()) {
+        cmd.arg(arg);
     }
     if let Some(parent) = exe.parent() {
         cmd.current_dir(parent);
@@ -276,7 +304,7 @@ pub fn launch_and_inject_client(options: &LaunchOptions) -> io::Result<Child> {
     cmd.env("ORPHEUS_RELAY_RPC_PORT", options.rpc_port.to_string());
 
     let mut child = cmd.spawn()?;
-    if let Err(error) = win_inject::wait_and_inject(child.id(), &relay, 30_000) {
+    if let Err(error) = win_inject::wait_and_inject(&mut child, &relay, 30_000) {
         let _ = child.kill();
         return Err(error);
     }
@@ -316,5 +344,35 @@ mod tests {
 
         let found = find_existing_relay_dll(None, Some(root.path())).expect("relay DLL found");
         assert_eq!(found, rust_dll);
+    }
+
+    #[test]
+    fn build_client_args_emits_tournament_and_windowed_flags() {
+        let opts = LaunchOptions {
+            game_install: PathBuf::from("C:/OW174"),
+            relay_dll: None,
+            server_host: Some("192.168.1.50".into()),
+            stall_port: 1119,
+            rpc_port: 21119,
+            lobby_port: Some(3725),
+            locale: None,
+            region: Some("CN".into()),
+            windowed: true,
+            max_fps: Some(300),
+            tournament: true,
+            repo_root: None,
+        };
+        let args = build_client_args(&opts, Some("zhCN"));
+        assert_eq!(
+            args,
+            vec![
+                "--BNetServer=192.168.1.50:1119",
+                "--tank_TournamentMode",
+                "--lobbyServer=192.168.1.50:3725",
+                "--tank_Locale=zhCN",
+                "--tank_Region=CN",
+                "--tank_NoFullScreen=1",
+            ]
+        );
     }
 }

@@ -23,6 +23,184 @@ use crate::{
     retail_templates::{IN_CONNECT, RetailTemplates},
 };
 
+mod custom_mode_referral;
+
+use crate::game_service::tests::harness::ReceivedChunk;
+
+fn has_mode_graph(script: &ReceivedChunk, graph: u64) -> bool {
+    assert_eq!(script.first, 0);
+    consume_mode_descriptors(script, Some(graph)).1
+}
+
+fn consume_mode_descriptors<'a>(
+    script: &'a ReceivedChunk,
+    graph: Option<u64>,
+) -> (crate::bits::BitReader<'a>, bool) {
+    let mut bits = script.bits();
+    assert_eq!(bits.bits(2).unwrap(), 0);
+    let mut contains = false;
+    while bits.w_u16().unwrap() != 0 {
+        if script.first != 0 && (bits.bit().unwrap() || !bits.bit().unwrap()) {
+            continue;
+        }
+        let current = bits.bits(16).unwrap();
+        contains |= graph == Some(current);
+        assert_eq!(bits.bits(2).unwrap(), 0);
+        if bits.bit().unwrap() {
+            bits.w_var().unwrap();
+            bits.w_var().unwrap();
+        }
+        assert!(!bits.bit().unwrap());
+    }
+    (bits, contains)
+}
+
+fn mode_entity_variables(
+    script: &ReceivedChunk,
+) -> std::collections::BTreeMap<u32, crate::script_wire::Value> {
+    use crate::script_wire::Value as ScriptValue;
+    fn read_val(bits: &mut orpheus_wire::bits::BitReader<'_>) -> ScriptValue {
+        let tag = bits.bits(4).unwrap();
+        match tag {
+            0 => ScriptValue::Bool(bits.bit().unwrap()),
+            1 => ScriptValue::Integer(bits.signed(4).unwrap()),
+            2 => ScriptValue::Integer(bits.signed(8).unwrap()),
+            3 => ScriptValue::Integer(bits.signed(16).unwrap()),
+            4 => ScriptValue::Integer(bits.signed(32).unwrap()),
+            5 => ScriptValue::Float(bits.bits(4).unwrap() as f64),
+            6 => ScriptValue::Float(bits.signed(8).unwrap() as f64),
+            8 => ScriptValue::Float(f64::from(bits.f32().unwrap())),
+            9 => {
+                if bits.bit().unwrap() {
+                    let kind = bits.bits(16).unwrap();
+                    let low = if kind != 0 {
+                        u64::from(bits.w_var().unwrap())
+                    } else {
+                        0
+                    };
+                    ScriptValue::Asset((kind << 48) | low)
+                } else {
+                    let mask = bits.bits(8).unwrap() as u8;
+                    let mut bytes = [0u8; 8];
+                    for (i, slot) in bytes.iter_mut().enumerate() {
+                        if (mask & (1 << i)) != 0 {
+                            *slot = bits.bits(8).unwrap() as u8;
+                        }
+                    }
+                    ScriptValue::Asset(u64::from_le_bytes(bytes))
+                }
+            }
+            12 => {
+                let present = [
+                    bits.bit().unwrap(),
+                    bits.bit().unwrap(),
+                    bits.bit().unwrap(),
+                ];
+                let mut parts = [0.0; 3];
+                for i in 0..3 {
+                    if present[i] {
+                        parts[i] = f64::from(bits.f32().unwrap());
+                    }
+                }
+                ScriptValue::Vector(parts)
+            }
+            13 => {
+                let entity = if bits.bit().unwrap() {
+                    bits.bits(32).unwrap() as u32
+                } else {
+                    0
+                };
+                ScriptValue::Entity(entity)
+            }
+            14 => {
+                let kind = bits.bits(3).unwrap() as u8;
+                let instance = bits.w_var().unwrap();
+                let state = bits.w_u16().unwrap();
+                let extra = bits.w_u16().unwrap();
+                ScriptValue::Handle {
+                    kind,
+                    instance,
+                    state,
+                    extra,
+                }
+            }
+            15 => match bits.bits(3).unwrap() {
+                2 => {
+                    let mut bytes = Vec::new();
+                    loop {
+                        let b = bits.bits(8).unwrap() as u8;
+                        if b == 0 {
+                            break;
+                        }
+                        bytes.push(b);
+                    }
+                    ScriptValue::String(String::from_utf8(bytes).unwrap())
+                }
+                3 => ScriptValue::Null,
+                6 => {
+                    let len = usize::from(bits.w_u16().unwrap());
+                    let keyed = bits.bit().unwrap();
+                    if keyed {
+                        if len > 0 {
+                            assert!(!bits.bit().unwrap());
+                        }
+                        let mut pairs = Vec::with_capacity(len);
+                        for i in 0..len {
+                            if i != 0 {
+                                assert!(bits.bit().unwrap());
+                            }
+                            let key = bits.bits(16).unwrap() as i64;
+                            let val = read_val(bits);
+                            pairs.push((ScriptValue::Integer(key), val));
+                        }
+                        ScriptValue::Map(pairs)
+                    } else {
+                        if len > 0 {
+                            assert!(!bits.bit().unwrap());
+                        }
+                        let mut items = Vec::with_capacity(len);
+                        for _ in 0..len {
+                            items.push(read_val(bits));
+                        }
+                        ScriptValue::Array(items)
+                    }
+                }
+                7 => {
+                    let len = usize::from(bits.w_u16().unwrap());
+                    assert!(!bits.bit().unwrap());
+                    if len > 0 {
+                        assert!(!bits.bit().unwrap());
+                    }
+                    let mut pairs = Vec::with_capacity(len);
+                    for _ in 0..len {
+                        let k = read_val(bits);
+                        let v = read_val(bits);
+                        pairs.push((k, v));
+                    }
+                    ScriptValue::Map(pairs)
+                }
+                other => panic!("unsupported extended script value tag {other}"),
+            },
+            other => panic!("unsupported script value tag {other}"),
+        }
+    }
+
+    let (mut bits, _) = consume_mode_descriptors(script, None);
+    let mut vars = std::collections::BTreeMap::new();
+    if bits.bit().unwrap() {
+        loop {
+            let id = bits.w_var().unwrap();
+            if id == 0 {
+                break;
+            }
+            let value = read_val(&mut bits);
+            assert!(!bits.bit().unwrap(), "unexpected binding on mode var {id}");
+            vars.insert(id, value);
+        }
+    }
+    vars
+}
+
 fn handshake(client: &mut TcpStream) -> (Jam, Jam) {
     fn proof(first: &[u8], second: &[u8]) -> [u8; 32] {
         use hmac::{Hmac, Mac};
@@ -538,180 +716,6 @@ fn native_server_logs_in_saved_profile_and_loads_practice_over_udp() {
                 match_id: [*lo, *hi],
             }
         };
-        let decode_delta_entity_variables =
-                |script: &crate::game_service::tests::harness::ReceivedChunk|
-                 -> std::collections::BTreeMap<u32, crate::script_wire::Value> {
-                    use crate::script_wire::Value as ScriptValue;
-                    fn read_val(bits: &mut orpheus_wire::bits::BitReader<'_>) -> ScriptValue {
-                        let tag = bits.bits(4).unwrap();
-                        match tag {
-                            0 => ScriptValue::Bool(bits.bit().unwrap()),
-                            1 => ScriptValue::Integer(bits.signed(4).unwrap()),
-                            2 => ScriptValue::Integer(bits.signed(8).unwrap()),
-                            3 => ScriptValue::Integer(bits.signed(16).unwrap()),
-                            4 => ScriptValue::Integer(bits.signed(32).unwrap()),
-                            5 => ScriptValue::Float(bits.bits(4).unwrap() as f64),
-                            6 => ScriptValue::Float(bits.signed(8).unwrap() as f64),
-                            8 => ScriptValue::Float(f64::from(bits.f32().unwrap())),
-                            9 => {
-                                if bits.bit().unwrap() {
-                                    let kind = bits.bits(16).unwrap();
-                                    let low = if kind != 0 {
-                                        u64::from(bits.w_var().unwrap())
-                                    } else {
-                                        0
-                                    };
-                                    ScriptValue::Asset((kind << 48) | low)
-                                } else {
-                                    let mask = bits.bits(8).unwrap() as u8;
-                                    let mut bytes = [0u8; 8];
-                                    for (i, slot) in bytes.iter_mut().enumerate() {
-                                        if (mask & (1 << i)) != 0 {
-                                            *slot = bits.bits(8).unwrap() as u8;
-                                        }
-                                    }
-                                    ScriptValue::Asset(u64::from_le_bytes(bytes))
-                                }
-                            }
-                            12 => {
-                                let present = [
-                                    bits.bit().unwrap(),
-                                    bits.bit().unwrap(),
-                                    bits.bit().unwrap(),
-                                ];
-                                let mut parts = [0.0; 3];
-                                for i in 0..3 {
-                                    if present[i] {
-                                        parts[i] = f64::from(bits.f32().unwrap());
-                                    }
-                                }
-                                ScriptValue::Vector(parts)
-                            }
-                            13 => {
-                                let entity = if bits.bit().unwrap() {
-                                    bits.bits(32).unwrap() as u32
-                                } else {
-                                    0
-                                };
-                                ScriptValue::Entity(entity)
-                            }
-                            14 => {
-                                let kind = bits.bits(3).unwrap() as u8;
-                                let instance = bits.w_var().unwrap();
-                                let state = bits.w_u16().unwrap();
-                                let extra = bits.w_u16().unwrap();
-                                ScriptValue::Handle {
-                                    kind,
-                                    instance,
-                                    state,
-                                    extra,
-                                }
-                            }
-                            15 => match bits.bits(3).unwrap() {
-                                2 => {
-                                    let mut bytes = Vec::new();
-                                    loop {
-                                        let b = bits.bits(8).unwrap() as u8;
-                                        if b == 0 {
-                                            break;
-                                        }
-                                        bytes.push(b);
-                                    }
-                                    ScriptValue::String(String::from_utf8(bytes).unwrap())
-                                }
-                                3 => ScriptValue::Null,
-                                6 => {
-                                    let len = usize::from(bits.w_u16().unwrap());
-                                    let keyed = bits.bit().unwrap();
-                                    if keyed {
-                                        if len > 0 {
-                                            assert!(!bits.bit().unwrap());
-                                        }
-                                        let mut pairs = Vec::with_capacity(len);
-                                        for i in 0..len {
-                                            if i != 0 {
-                                                assert!(bits.bit().unwrap());
-                                            }
-                                            let key = bits.bits(16).unwrap() as i64;
-                                            let val = read_val(bits);
-                                            pairs.push((ScriptValue::Integer(key), val));
-                                        }
-                                        ScriptValue::Map(pairs)
-                                    } else {
-                                        if len > 0 {
-                                            assert!(!bits.bit().unwrap());
-                                        }
-                                        let mut items = Vec::with_capacity(len);
-                                        for _ in 0..len {
-                                            items.push(read_val(bits));
-                                        }
-                                        ScriptValue::Array(items)
-                                    }
-                                }
-                                7 => {
-                                    let len = usize::from(bits.w_u16().unwrap());
-                                    assert!(!bits.bit().unwrap());
-                                    if len > 0 {
-                                        assert!(!bits.bit().unwrap());
-                                    }
-                                    let mut pairs = Vec::with_capacity(len);
-                                    for _ in 0..len {
-                                        let k = read_val(bits);
-                                        let v = read_val(bits);
-                                        pairs.push((k, v));
-                                    }
-                                    ScriptValue::Map(pairs)
-                                }
-                                other => panic!("unsupported extended script value tag {other}"),
-                            },
-                            other => panic!("unsupported script value tag {other}"),
-                        }
-                    }
-
-                    let mut bits = script.bits();
-                    assert_eq!(bits.bits(2).unwrap(), 0);
-                    while bits.w_u16().unwrap() != 0 {
-                        let removed = bits.bit().unwrap();
-                        if !removed && bits.bit().unwrap() {
-                            bits.bits(16).unwrap();
-                            assert_eq!(bits.bits(2).unwrap(), 0);
-                            if bits.bit().unwrap() {
-                                bits.w_var().unwrap();
-                                bits.w_var().unwrap();
-                            }
-                            assert!(!bits.bit().unwrap());
-                        }
-                    }
-                    let mut vars = std::collections::BTreeMap::new();
-                    if bits.bit().unwrap() {
-                        loop {
-                            let id = bits.w_var().unwrap();
-                            if id == 0 {
-                                break;
-                            }
-                            let value = read_val(&mut bits);
-                            assert!(!bits.bit().unwrap(), "unexpected binding on mode var {id}");
-                            vars.insert(id, value);
-                        }
-                    }
-                    vars
-                };
-        let waiting_hud = |script: &crate::game_service::tests::harness::ReceivedChunk| {
-            assert_eq!(script.first, 0);
-            let mut bits = script.bits();
-            assert_eq!(bits.bits(2).unwrap(), 0);
-            let mut waiting = false;
-            while bits.w_u16().unwrap() != 0 {
-                waiting |= bits.bits(16).unwrap() == controls.waiting_hud_graph;
-                assert_eq!(bits.bits(2).unwrap(), 0);
-                if bits.bit().unwrap() {
-                    bits.w_var().unwrap();
-                    bits.w_var().unwrap();
-                }
-                assert!(!bits.bit().unwrap());
-            }
-            waiting
-        };
         for (index, start) in starts.cases.iter().enumerate() {
             let current = if index == 0 {
                 recreated.clone()
@@ -822,7 +826,10 @@ fn native_server_logs_in_saved_profile_and_loads_practice_over_udp() {
                         if let Some(script) =
                             record.script.as_ref().filter(|script| script.first == 0)
                         {
-                            assert_eq!(waiting_hud(script), start.waiting);
+                            assert_eq!(
+                                has_mode_graph(script, controls.waiting_hud_graph),
+                                start.waiting
+                            );
                             mode_frame = true;
                         }
                     }
@@ -888,9 +895,9 @@ fn native_server_logs_in_saved_profile_and_loads_practice_over_udp() {
                             continue;
                         };
                         if script.first == 0 {
-                            assembled |= !waiting_hud(&script);
+                            assembled |= !has_mode_graph(&script, controls.waiting_hud_graph);
                         } else {
-                            let vars = decode_delta_entity_variables(&script);
+                            let vars = mode_entity_variables(&script);
                             if vars.get(&59) == Some(&crate::script_wire::Value::Integer(1))
                                 && vars.get(&0x4c48) == Some(&crate::script_wire::Value::Bool(true))
                                 && vars.get(&0x4c49)

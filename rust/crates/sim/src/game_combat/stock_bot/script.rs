@@ -182,6 +182,14 @@ impl StockBotScript {
         )
     }
 
+    pub(in super::super::super) fn active_critical_profile(&self) -> Option<u64> {
+        self.tags_mods()
+            .combat_mods
+            .values()
+            .rev()
+            .find_map(|entry| entry.critical_profile)
+    }
+
     pub(in super::super::super) fn vitals_snapshot(&self) -> Vitals {
         self.vitals().clone()
     }
@@ -265,6 +273,23 @@ impl StockBotScript {
             });
         self.drain_self_play_scripts();
         self.check_projection(result);
+    }
+
+    pub(in super::super::super) fn frame(&self) -> u32 {
+        self.frame
+    }
+
+    pub(in super::super::super) fn movement_modifiers(
+        &self,
+    ) -> Option<BTreeMap<crate::mover_modifiers::ModifierKey, crate::mover_modifiers::Modifier>>
+    {
+        if self.faulted || self.subject_comp().dead {
+            return Some(BTreeMap::new());
+        }
+        // check_projection already retires public script faults. A diagnostic
+        // in an isolated private root must not freeze previously published
+        // movement controls (including their later removal).
+        self.component.published_movement_modifiers().cloned()
     }
 
     pub(in super::super::super) fn take_velocity_changes(
@@ -396,6 +421,7 @@ impl StockBotScript {
                 ScriptAiControlComponent::default(),
                 ScriptRequestsOutboxComponent {
                     script_requests: RoomScriptRequests::default(),
+                    ..Default::default()
                 },
             ))
             .id();
@@ -522,12 +548,7 @@ impl StockBotScript {
         self.check_projection(result);
     }
 
-    pub(in super::super::super) fn on_heal(
-        &mut self,
-        healer: u32,
-        current_health: f64,
-        dealt: f64,
-    ) {
+    pub(in super::super::super) fn on_heal(&mut self, current_health: f64) {
         if self.faulted || self.subject_comp().dead {
             return;
         }
@@ -535,23 +556,7 @@ impl StockBotScript {
         if delta > 0.0 {
             self.vitals_mut().heal(delta);
         }
-        let result = self.publish_health(current_health).and_then(|()| {
-            if dealt > 0.0 && crate::script_expr::valid_entity(healer) {
-                let params = Variables::from([
-                    (0x12, Value::Entity(healer)),
-                    (0x3d, Value::Array(Vec::new())),
-                ]);
-                if self
-                    .component
-                    .queue_entity_message_from(healer, HEALED_MESSAGE, params)?
-                    > 0
-                {
-                    let mut host = RoomScriptWorld::new(&mut self.ecs, self.subject);
-                    self.component.run_now(&mut host)?;
-                }
-            }
-            Ok(())
-        });
+        let result = self.publish_health(current_health);
         self.drain_self_play_scripts();
         self.check_projection(result);
     }
@@ -619,7 +624,9 @@ impl StockBotScript {
         use crate::script_entity_state::EntityScriptState;
         self.projection()
             .map_or(EntityScriptState::Unavailable, |projection| {
-                EntityScriptState::Running(Arc::new(projection.snapshot.variables.clone()))
+                EntityScriptState::Running(Arc::new(
+                    projection.snapshot.effective_entity_variables(),
+                ))
             })
     }
 
@@ -638,6 +645,18 @@ impl StockBotScript {
     ) {
         if self.accepts_room_messages() {
             let _ = self.component.queue_room_message_from(sender, message);
+        }
+    }
+
+    pub(in super::super::super) fn receive_authored_entity_message(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) {
+        if self.accepts_room_messages() {
+            let _ = self
+                .component
+                .queue_authored_entity_message_from(sender, message);
         }
     }
 
@@ -665,6 +684,53 @@ impl StockBotScript {
             requests
         } else {
             Vec::new()
+        }
+    }
+
+    /// Recipient MoveTo states are body motion, independent of AI placement
+    /// graphs and movement input restrictions applied by the recipient itself.
+    pub(in super::super::super) fn owner_move(
+        &self,
+    ) -> Option<(script_init::MoveToKey, [f64; 3], f64)> {
+        if self.faulted || self.subject_comp().dead {
+            return None;
+        }
+        let mut requests = self
+            .component
+            .snapshot()?
+            .instances
+            .iter()
+            .filter(|(_, instance)| !instance.is_server_only())
+            .flat_map(|(&id, instance)| {
+                instance.states.iter().filter_map(move |(&raw, state)| {
+                    if !matches!(state.kind, script_init::StateKind::MoveTo { .. }) {
+                        return None;
+                    }
+                    let (destination, speed) = state.move_request()?;
+                    Some((
+                        script_init::MoveToKey {
+                            instance: id,
+                            raw,
+                            activation: state.activation,
+                            start_ms: state.start_ms,
+                        },
+                        destination,
+                        speed,
+                    ))
+                })
+            });
+        let request = requests.next()?;
+        requests.next().is_none().then_some(request)
+    }
+
+    pub(in super::super::super) fn report_move(
+        &mut self,
+        frame: u32,
+        key: script_init::MoveToKey,
+        outcome: script_init::MoveOutcome,
+    ) {
+        if let Err(error) = self.component.queue_move_result(frame, key, outcome) {
+            self.stop_script(error);
         }
     }
 

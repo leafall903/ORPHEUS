@@ -17,7 +17,10 @@ pub use crate::game_combat::CombatError;
 use crate::{
     actor_voice::ActorVoiceCatalog,
     bits::BitWriter,
-    collision_cache::{RayCacheIdentity, chunk_guid, read_movement_cache, read_ray_cache},
+    collision_cache::{
+        CollisionCache, Placement, RayCacheIdentity, chunk_guid, read_movement_cache,
+        read_ray_cache,
+    },
     collision_index::TriangleIndex,
     collision_scene::CollisionScene,
     combat_voice::CombatVoiceCatalog,
@@ -26,6 +29,7 @@ use crate::{
     game_combat::{ENCOUNTER_INSTANCE, EncounterRegistration, GateState, RoomSimulation},
     game_content::{
         GameMap, JUNKENSTEIN_GATE, JunkensteinCard, PRACTICE_RANGE_MAP, PRACTICE_RANGE_MODE,
+        SceneCollision,
     },
     game_controller::Controller,
     game_heroes::{Hero, HeroCatalog},
@@ -201,6 +205,7 @@ struct MapCollision {
     combat_rays: Arc<CollisionScene>,
     combat_sweeps: Option<Arc<ContactWorld>>,
     contacts: Option<Arc<ContactWorld>>,
+    fracture_zones: Arc<BTreeMap<u32, (u16, u8)>>,
 }
 
 #[derive(Clone, Eq, PartialEq)]
@@ -217,14 +222,15 @@ fn file_stamp(path: &Path) -> Option<FileStamp> {
     })
 }
 
-#[derive(Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq)]
 struct CollisionKey {
     map: u64,
     mode: u64,
     contacts: bool,
+    scene: Vec<SceneCollision>,
 }
 
-#[derive(Clone, Eq, PartialEq)]
+#[derive(Clone, PartialEq)]
 struct CollisionCacheEntryKey {
     path: PathBuf,
     key: CollisionKey,
@@ -252,6 +258,7 @@ fn scene_assets_cache() -> &'static Mutex<SceneCacheEntries> {
 fn scene_cache_key(runtime: &Path) -> Option<SceneCacheKey> {
     const WATCHED: &[&str] = &[
         "data/game_graphs_174.json.gz",
+        "data/game_maps_174.json",
         "data/statescript_codecs_174.json",
         COMBAT_VOICE_CATALOG,
         "data/game_movers_174.json",
@@ -281,6 +288,7 @@ fn scene_cache_key(runtime: &Path) -> Option<SceneCacheKey> {
 
 #[doc(hidden)]
 pub struct SharedSceneAssets {
+    maps: crate::game_content::MapCatalog,
     junkenstein_map_world: PathBuf,
     collisions: Mutex<Vec<(CollisionCacheEntryKey, MapCollision)>>,
     mode_props: BTreeMap<u64, BTreeSet<u64>>,
@@ -317,7 +325,11 @@ impl std::ops::Deref for SceneAssets {
     }
 }
 
+mod assembly_controller;
+mod assembly_picker;
+pub(crate) use assembly_picker::AssemblyPicker;
 mod encounter;
+mod placed_voice;
 mod prepared;
 mod queries;
 #[cfg(test)]
@@ -364,6 +376,7 @@ impl SceneAssets {
         let mut movers = MoverCatalog::load(data.join("game_movers_174.json"))?;
         movers.bind_model_eye_heights(&graphs);
         let shared = Arc::new(SharedSceneAssets {
+            maps: crate::game_content::MapCatalog::load(data.join("game_maps_174.json"))?,
             junkenstein_map_world: runtime.join(JUNKENSTEIN_MAP_WORLD),
             collisions: Mutex::new(Vec::new()),
             mode_props: read_mode_props(&data.join("collision_props_174.json"))?,
@@ -436,6 +449,36 @@ impl SceneAssets {
                 "Junkenstein queue does not match the admitted map and roster",
             ));
         }
+        let mut variables = authored_mode_variables(&self.graphs, card.mode)
+            .ok_or_else(|| invalid("Junkenstein mode variables are missing"))?;
+        if let Some(challenge) = card.challenge {
+            variables.insert(challenge, Value::Bool(true));
+            if challenge == 0x7d62 {
+                variables.insert(0x7e0f, Value::Float(1.0));
+            }
+        }
+        let mut scene = self.prepare_encounter(map, None, variables, card.difficulty)?;
+        scene.junkenstein_validation = self
+            .junkenstein_validation
+            .and_then(|settings| settings.for_card(card));
+        if let Some(capacity) = scene
+            .junkenstein_validation
+            .and_then(|settings| settings.gate_capacity)
+        {
+            scene.set_gate_capacity(capacity)?;
+        }
+        Ok(scene)
+    }
+
+    fn prepare_encounter(
+        &self,
+        map: GameMap,
+        custom_slot: Option<i8>,
+        variables: Variables,
+        difficulty: u64,
+    ) -> io::Result<PreparedScene> {
+        let mode = map.mode_guid;
+        let defender_team = 0;
         let npcs = Arc::new(crate::npc_catalog::NpcCatalog::load(
             self.collision
                 .parent()
@@ -454,32 +497,24 @@ impl SceneAssets {
                 )));
             }
         }
-        let mut scene = self.prepare(map)?;
+        let mut scene = self.prepare_scene(map, custom_slot, None, None)?;
         let gate = scene
             .junkenstein_gate()
             .cloned()
-            .expect("prepared Junkenstein gate");
+            .ok_or_else(|| invalid("encounter map is missing its authored gate"))?;
         let anchors = scene
             .simulation()
             .spawn_anchors()
             .cloned()
             .unwrap_or_default();
-        let (shared, encounter) = self.encounter_roots(card.mode)?;
-        let mut variables = authored_mode_variables(&self.graphs, card.mode)
-            .ok_or_else(|| invalid("Junkenstein mode variables are missing"))?;
-        if let Some(challenge) = card.challenge {
-            variables.insert(challenge, Value::Bool(true));
-            if challenge == 0x7d62 {
-                variables.insert(0x7e0f, Value::Float(1.0));
-            }
-        }
+        let (shared, encounter_graph) = self.encounter_roots(mode)?;
         let (ready_message, ready_parameter) = junkenstein_ready_binding(&self.graphs)?;
         let mut gate_state = GateState::default();
         let gate_script = scene
             .simulation_mut()
             .with_gate_script_world(
                 Arc::clone(&self.graphs),
-                card.mode,
+                mode,
                 gate.entity,
                 &mut gate_state,
                 Arc::new(variables.clone()),
@@ -512,12 +547,12 @@ impl SceneAssets {
             .simulation_mut()
             .with_encounter_script_world(
                 Arc::clone(&self.graphs),
-                card.mode,
+                mode,
                 gate.clone(),
                 Arc::clone(&anchors),
                 gate_variables,
-                admitted_team,
-                card.difficulty,
+                defender_team,
+                difficulty,
                 None,
                 &mut result_action,
                 &mut screens_complete,
@@ -528,7 +563,7 @@ impl SceneAssets {
                         variables,
                         vec![
                             Root::new(1, shared),
-                            Root::new(ENCOUNTER_INSTANCE, encounter),
+                            Root::new(ENCOUNTER_INSTANCE, encounter_graph),
                         ],
                         0,
                         startup,
@@ -539,28 +574,28 @@ impl SceneAssets {
             .map_err(invalid)?;
         let snapshot = encounter.snapshot().expect("newly started encounter");
         scene.mode_ui = junkenstein_presentation(&self.graphs, snapshot)?;
-        if snapshot.variables.get(&6751) != Some(&Value::Asset(card.difficulty))
+        if snapshot.variables.get(&encounter::DIFFICULTY_SETTING) != Some(&Value::Asset(difficulty))
             || snapshot.variables.get(&8439)
                 != Some(&Value::Array(vec![Value::Entity(gate.entity)]))
         {
             return Err(invalid(
-                "Junkenstein script did not bind the queue difficulty and gate",
+                "Junkenstein script did not bind the encounter difficulty and gate",
             ));
         }
         let voice_set = self
             .graphs
-            .graph(0x0c8c)
-            .and_then(|graph| graph.node(240))
-            .filter(|node| {
+            .graph(encounter_graph)
+            .into_iter()
+            .flat_map(|graph| &graph.nodes)
+            .find(|node| {
                 node.class == "STU_353AF1A9"
                     && native_shape(&node.fields["m_target"], "STU_B5A0CAF0", None)
+                    && node.fields["m_DA4846A5"]["$"] == "STUConfigVoiceDefinition"
             })
-            .filter(|node| node.fields["m_DA4846A5"]["$"] == "STUConfigVoiceDefinition")
             .and_then(|node| asset_guid(&node.fields["m_DA4846A5"]["m_C6C61CB0"]))
             .filter(|&guid| guid == crate::pve_encounter::voice::ENCOUNTER_VOICE_SET)
             .ok_or_else(|| invalid("Junkenstein narrator voice-set binding is unavailable"))?;
         let npcs = Some(npcs);
-        let mode = scene.map.mode_guid;
         scene
             .simulation_mut()
             .register_junkenstein_encounter(EncounterRegistration {
@@ -574,48 +609,82 @@ impl SceneAssets {
                 codecs: self.codecs.clone(),
                 gate_script,
                 gate_state,
-                team: admitted_team,
-                difficulty: card.difficulty,
+                team: defender_team,
+                difficulty,
                 ready_message,
                 ready_parameter,
                 result_action,
                 screens_complete,
             })
             .map_err(invalid)?;
-        scene.junkenstein_validation = self
-            .junkenstein_validation
-            .and_then(|settings| settings.for_card(card));
-        if let Some(capacity) = scene
-            .junkenstein_validation
-            .and_then(|settings| settings.gate_capacity)
-        {
-            scene.set_gate_capacity(capacity)?;
-        }
         Ok(scene)
     }
 
     /// Load the map before handing it to the worker. The render layouts and
     /// graph requirements are checked without blocking a game tick.
     pub fn prepare(&self, map: GameMap) -> io::Result<PreparedScene> {
-        self.prepare_scene(map, None, None)
-    }
-
-    pub fn prepare_custom(
-        &self,
-        map: GameMap,
-        slot: i8,
-        start_mode: u32,
-    ) -> io::Result<PreparedScene> {
-        let start_mode = (map.mode_guid != PRACTICE_RANGE_MODE).then_some(start_mode);
-        self.prepare_scene(map, Some(slot), start_mode)
+        self.prepare_scene(map, None, None, None)
     }
 
     fn prepare_scene(
         &self,
-        map: GameMap,
+        mut map: GameMap,
         custom_slot: Option<i8>,
         start_mode: Option<u32>,
+        custom_rules: Option<&crate::pvp_rules::CustomModeRules>,
     ) -> io::Result<PreparedScene> {
+        self.prepare_voice_placements(&mut map)?;
+        let receivers = crate::game_combat::placed_messages::prepare(
+            &self.graphs,
+            self.maps.area_placements(map.map_guid, map.mode_guid),
+            &mut map,
+        )?;
+        let route_gate_effects =
+            crate::pvp_mode::route_gate_effects::prepare(&mut map, &self.maps, &self.graphs)?;
+        if map.spawn_room_script_placements.is_empty() {
+            if let Some(placements) = self.maps.spawn_room_placements(map.map_guid, map.mode_guid) {
+                map.spawn_room_script_placements = placements.to_vec();
+            }
+        }
+        for placement in &map.spawn_room_script_placements {
+            for binding in &placement.script_bindings {
+                if self.graphs.graph(binding.graph).is_none() {
+                    return Err(io::Error::other(format!(
+                        "spawn room placement {} references missing graph {:04X}",
+                        placement.placeable, binding.graph
+                    )));
+                }
+            }
+        }
+        let health_packs = self.maps.health_pack_placements(map.map_guid)?;
+        for placement in &health_packs {
+            for binding in placement.scripts {
+                if self.graphs.graph(binding.graph).is_none() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "map {:016X} health pack {:?} references missing graph {:04X}",
+                            map.map_guid, placement.spec.placeable, binding.graph,
+                        ),
+                    ));
+                }
+            }
+        }
+        // The built-in training room can arrive with a minimal list of map entities.
+        for placeable in health_packs
+            .iter()
+            .filter_map(|placement| placement.spec.placeable)
+        {
+            if !map.placeables.contains(&placeable) {
+                map.placeables.push(placeable);
+            }
+        }
+        if map.mode_guid == crate::game_content::PRACTICE_RANGE_MODE {
+            map.practice_health_packs = health_packs
+                .iter()
+                .filter_map(|placement| placement.spec.placeable)
+                .collect();
+        }
         let (junkenstein_gate, junkenstein_anchors) = if map.is_junkenstein() {
             let (gate, anchors) =
                 read_junkenstein_map(&self.junkenstein_map_world, &map, &self.graphs)?;
@@ -681,6 +750,7 @@ impl SceneAssets {
             combat_rays,
             combat_sweeps,
             contacts,
+            fracture_zones,
         } = self.map_collision(&map, true)?;
         let breakables = Arc::new(crate::collision_scene::BreakableState::new());
         if let Some(world) = &contacts {
@@ -723,8 +793,10 @@ impl SceneAssets {
                 mode_ui,
                 Some(prepared::CustomMode {
                     start: CustomMatchStart::new(start_mode),
+                    picker_source: None,
+                    picker_publisher: None,
                     graphs: Arc::clone(&self.graphs),
-                    variables,
+                    variables: variables.clone(),
                     presentation,
                     codecs: self.codecs.clone(),
                 }),
@@ -750,6 +822,12 @@ impl SceneAssets {
         );
         let junkenstein_anchors = Arc::new(junkenstein_anchors);
         let mut simulation = RoomSimulation::new(bots).map_err(io::Error::other)?;
+        crate::room_script_world::components::mount_scene_placements(
+            &mut simulation.world,
+            &self.graphs,
+            &map,
+        )
+        .map_err(io::Error::other)?;
         if let Some((entity, position, yaw, heroes)) = practice_target_setup {
             simulation.set_practice_target_bot(entity, position, yaw, heroes);
         }
@@ -765,10 +843,50 @@ impl SceneAssets {
         simulation.enable_authored_hit_feedback(1.0);
         simulation.enable_authored_elimination_feedback();
         simulation.set_map_guid(map.map_guid);
-        simulation.set_environment(self.environment.for_map(map.map_guid));
-        if let Some(pvp) = pvp {
-            simulation.set_pvp_objective(pvp, custom_mode.is_some());
+        let mut environment = self.environment.for_map(map.map_guid);
+        if ground.triangles().triangle_count() > 0 {
+            environment.use_collision_fallback(ground.triangles().lowest());
         }
+        environment.ultimate_station = environment
+            .ultimate_station
+            .filter(|station| station.enabled(map.mode_guid));
+        environment.select_health_packs(map.mode_guid);
+        // Objective barriers own any placement they reference; a static
+        // visual row for the same placeable would fight the barrier's
+        // stage- and team-driven visibility, so keep only mode-applicable
+        // rows that no objective barrier claims.
+        environment.spawn_room_visuals.retain(|visual| {
+            visual.applies_to(map.mode_guid)
+                && !map
+                    .payload_route
+                    .iter()
+                    .flat_map(|route| &route.barriers)
+                    .chain(
+                        map.capture_course
+                            .iter()
+                            .flat_map(|course| &course.barriers),
+                    )
+                    .chain(&map.practice_barriers)
+                    .any(|entry| entry.placeable == visual.placeable)
+        });
+        // A visual replaces the base map placement of its placeable.
+        let replaced: BTreeSet<u32> = environment
+            .spawn_room_visuals
+            .iter()
+            .map(|visual| visual.placeable)
+            .collect();
+        map.placeables.retain(|id| !replaced.contains(id));
+        simulation.set_environment(environment);
+        if let Some(pvp) = pvp {
+            simulation.mount_pvp_objective(
+                &self.graphs,
+                &map,
+                pvp,
+                custom_mode.is_some(),
+                custom_rules,
+            )?;
+        }
+        simulation.mount_route_gate_effects(&self.graphs, route_gate_effects)?;
         if let (Some(route), Some(base)) = (&map.payload_route, &contacts) {
             simulation.set_payload_contacts(Arc::clone(base), route)?;
         }
@@ -778,7 +896,36 @@ impl SceneAssets {
         if self.graphs.uses_host_health_events() {
             simulation.enable_host_health_events();
         }
-        if self.graphs.uses_room_spatial_frame() || self.actor_voice.is_some() {
+        let membership_facts = simulation
+            .pvp_objective()
+            .map_or(crate::room_membership::ModeFacts::default(), |round| {
+                round.membership_objective()
+            });
+        let membership = crate::room_membership::RoomMembership::mount(
+            &mut simulation.world,
+            &self.graphs,
+            &map,
+            variables.clone(),
+            membership_facts,
+        )?;
+        let routes_membership = membership.is_some();
+        simulation.mount_placed_pickups(&self.graphs, map.mode_guid, &health_packs)?;
+        simulation.mount_placed_voice(
+            &self.graphs,
+            map.mode_guid,
+            &variables,
+            self.maps.voice_placements(map.map_guid, map.mode_guid),
+            self.actor_voice.as_ref(),
+        )?;
+        if let Some(membership) = membership {
+            simulation.world.insert_resource(membership);
+        }
+        if !receivers.is_empty()
+            || routes_membership
+            || !health_packs.is_empty()
+            || self.graphs.uses_room_spatial_frame()
+            || self.actor_voice.is_some()
+        {
             simulation.enable_spatial_queries(
                 map.free_for_all,
                 Arc::clone(&combat_rays),
@@ -796,6 +943,16 @@ impl SceneAssets {
             simulation.enable_movement_contacts(map.free_for_all, Arc::clone(&self.movers));
         }
         simulation.set_script_graphs(Arc::clone(&self.graphs), map.mode_guid);
+        if start_mode.is_some() && !receivers.is_empty() {
+            crate::room_script_world::components::mount_area_rules(
+                &mut simulation.world,
+                &self.graphs,
+                map.mode_guid,
+                map.preset_guid,
+                custom_rules,
+            );
+        }
+        simulation.mount_placed_messages(receivers)?;
         if let Some(codecs) = self.codecs.as_ref() {
             simulation.set_script_codecs(Arc::clone(codecs));
         }
@@ -828,6 +985,7 @@ impl SceneAssets {
             combat_sweeps,
             contacts,
             breakables,
+            fracture_zones,
             controller,
             mode_ui,
             custom_mode,
@@ -846,27 +1004,6 @@ impl SceneAssets {
         Ok(scene)
     }
 
-    fn encounter_roots(&self, mode_guid: u64) -> io::Result<(u32, u32)> {
-        let mode = self
-            .graphs
-            .mode_scripts(mode_guid)
-            .filter(|mode| mode.pve && !mode.scripted_loading)
-            .ok_or_else(|| invalid("missing Junkenstein mode scripts"))?;
-        let shared = mode
-            .shared_graph
-            .ok_or_else(|| invalid("missing Junkenstein shared graph"))?;
-        let encounter = mode
-            .graph
-            .ok_or_else(|| invalid("missing Junkenstein encounter graph"))?;
-        let body = mode.teams.get(&0).and_then(|team| team.body);
-        for (graph, label) in [(Some(shared), "shared"), (body, "defender body")] {
-            if graph.and_then(|index| self.graphs.graph(index)).is_none() {
-                return Err(invalid(format!("missing Junkenstein {label} graph")));
-            }
-        }
-        Ok((shared, encounter))
-    }
-
     fn map_collision(&self, map: &GameMap, mover_contacts: bool) -> io::Result<MapCollision> {
         let movement_cache = format!("{:04X}.col", map.map_guid as u32);
         let path = self.collision.join(&movement_cache);
@@ -880,6 +1017,7 @@ impl SceneAssets {
                 map: map.map_guid,
                 mode: map.mode_guid,
                 contacts: mover_contacts,
+                scene: map.scene_collision.clone(),
             },
             movement: file_stamp(&path),
             rays: file_stamp(&path.with_extension("rays.col")),
@@ -895,7 +1033,7 @@ impl SceneAssets {
             }
         }
 
-        let cache = read_movement_cache(BufReader::new(File::open(&path)?)).map_err(invalid)?;
+        let mut cache = read_movement_cache(BufReader::new(File::open(&path)?)).map_err(invalid)?;
         for (field, expected) in [("map", map.map_guid), ("chunk", chunk_guid(map.map_guid))] {
             if let Some(value) = cache.header.source.get(field) {
                 if value.as_str().and_then(parse_guid) != Some(expected) {
@@ -905,9 +1043,11 @@ impl SceneAssets {
         }
         let empty = BTreeSet::new();
         let identifiers = self.mode_props.get(&map.mode_guid).unwrap_or(&empty);
+        append_scene_collision(&mut cache, &map.scene_collision);
         let ground =
             Arc::new(CollisionScene::movement_probe(&cache, identifiers).map_err(invalid)?);
-        let expanded = match load_combat_geometry(&path, map.map_guid, identifiers) {
+        let fracture_zones = std::mem::take(&mut cache.header.breakable_zone_ranges);
+        let expanded = match load_combat_geometry(&path, map, identifiers) {
             Ok(expanded) => expanded,
             Err(error) => {
                 eprintln!(
@@ -932,6 +1072,7 @@ impl SceneAssets {
             combat_rays,
             combat_sweeps,
             contacts,
+            fracture_zones: Arc::new(fracture_zones),
         };
         if entry_key.movement.is_some() {
             let mut guard = self
@@ -1063,45 +1204,8 @@ impl SceneAssets {
     }
 }
 
-fn load_combat_geometry(
-    movement_path: &Path,
-    map_guid: u64,
-    identifiers: &BTreeSet<u64>,
-) -> io::Result<Option<(CollisionScene, ContactWorld)>> {
-    let file = match File::open(movement_path.with_extension("rays.col")) {
-        Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(error),
-    };
-    let data = movement_path
-        .parent()
-        .and_then(Path::parent)
-        .ok_or_else(|| invalid("missing runtime directory for combat ray cache"))?
-        .join("data");
-    let map_key = format!("0x{map_guid:016X}");
-    let keys: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(
-        data.join("collision_keys_174.json"),
-    )?))
-    .map_err(invalid)?;
-    let collision_ckey = keys[&map_key]["ckey"]
-        .as_str()
-        .ok_or_else(|| invalid("missing map collision key"))?;
-    let props: serde_json::Value = serde_json::from_reader(BufReader::new(File::open(
-        data.join("collision_props_174.json"),
-    )?))
-    .map_err(invalid)?;
-    let identity = RayCacheIdentity {
-        map_guid,
-        collision_ckey,
-        placement_ckey: props["maps"][&map_key]["ckey"].as_str(),
-        prop_records_sha256: None,
-    };
-    let cache = read_ray_cache(BufReader::new(file), identity).map_err(invalid)?;
-    let rays = CollisionScene::expanded_rays(&cache, identifiers, identity).map_err(invalid)?;
-    let sweeps =
-        ContactWorld::from_expanded_ray_cache(cache, identifiers, identity).map_err(invalid)?;
-    Ok(Some((rays, sweeps)))
-}
+mod geometry;
+use geometry::{append_scene_collision, load_combat_geometry};
 
 #[derive(Deserialize)]
 struct PropCatalog {

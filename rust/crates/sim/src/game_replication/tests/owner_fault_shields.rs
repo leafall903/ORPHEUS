@@ -99,7 +99,8 @@ fn owner_fault_clears_named_shields_for_both_views_and_retries_the_same_clear() 
     );
     assert!(room.take_player_deaths().is_empty());
 
-    let clear = pool(0, SHIELDS_POOL as u32, 0.0, 0.0);
+    let mut clear = pool(0, SHIELDS_POOL as u32, 0.0, 0.0);
+    clear[17] = 0;
     let component = pool_component([
         (
             0,

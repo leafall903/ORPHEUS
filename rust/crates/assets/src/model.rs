@@ -523,6 +523,7 @@ struct AnchorSkinRow {
     skin: &'static str,
     hardpoints: BTreeSet<String>,
     reference_positions: BTreeMap<String, [f32; 3]>,
+    reference_frames: BTreeMap<String, [f32; 16]>,
 }
 
 #[derive(Serialize)]
@@ -542,6 +543,7 @@ struct BoneRecord {
 struct HardpointBinding {
     bone_index: Option<usize>,
     local_position: [f32; 3],
+    local_rotation: [f32; 4],
 }
 
 #[derive(Serialize)]
@@ -650,6 +652,7 @@ pub fn derive_stock_models(install: &Install) -> Result<Vec<Output>> {
 
         let mut names = BTreeSet::new();
         let mut positions = BTreeMap::new();
+        let mut frames = BTreeMap::new();
         let mut bindings = BTreeMap::new();
 
         for item in hardpoints {
@@ -681,16 +684,18 @@ pub fn derive_stock_models(install: &Install) -> Result<Vec<Output>> {
             let transform = Mat4::rotation_quat(rot)
                 .mul(&Mat4::translation(pos))
                 .mul(&parent);
-            let [tx, ty, tz] = [transform.0[12], transform.0[13], transform.0[14]];
-            if !tx.is_finite() || !ty.is_finite() || !tz.is_finite() {
+            if !transform.0.iter().all(|v| v.is_finite()) {
                 continue;
             }
+            let [tx, ty, tz] = [transform.0[12], transform.0[13], transform.0[14]];
             positions.insert(key.clone(), [tx, ty, tz]);
+            frames.insert(key.clone(), transform.0);
             bindings.insert(
                 key,
                 HardpointBinding {
                     bone_index,
                     local_position: pos,
+                    local_rotation: rot,
                 },
             );
         }
@@ -713,6 +718,7 @@ pub fn derive_stock_models(install: &Install) -> Result<Vec<Output>> {
                 skin: DEFAULT_SKIN,
                 hardpoints: names,
                 reference_positions: positions,
+                reference_frames: frames,
             }],
         );
         rigs_bodies.insert(
@@ -742,6 +748,144 @@ pub fn derive_stock_models(install: &Install) -> Result<Vec<Output>> {
         Output::json_compact("stock-model-anchors.json", &anchors_doc),
         Output::json_compact("stock-skeletons.json", &skeletons_doc),
     ])
+}
+
+/// Attach `model_hardpoints` (hardpoints, reference positions/frames, and
+/// `reference_bones`) to non-hero `entities` entries that carry a
+/// `STUModelComponent`.
+pub(crate) fn attach_entity_models(install: &Install, bundle: &mut serde_json::Value) {
+    let Some(entities_obj) = bundle
+        .get("entities")
+        .and_then(serde_json::Value::as_object)
+    else {
+        return;
+    };
+    let mut entity_guids = Vec::new();
+    for key in entities_obj.keys() {
+        if let Some(g) = key
+            .strip_prefix("0x")
+            .and_then(|s| u64::from_str_radix(s, 16).ok())
+        {
+            entity_guids.push(g);
+        }
+    }
+    if entity_guids.is_empty() {
+        return;
+    }
+
+    let mut entity_to_model: BTreeMap<u64, u64> = BTreeMap::new();
+    let mut model_guids = BTreeSet::new();
+    for (entity, result) in install.stu_all(&entity_guids) {
+        let Ok(asset) = result else {
+            continue;
+        };
+        let Some(comp) = asset.instance(STU_MODEL_COMPONENT) else {
+            continue;
+        };
+        let model_guid = comp.guid("m_model");
+        if model_guid != 0 {
+            entity_to_model.insert(entity, model_guid);
+            model_guids.insert(model_guid);
+        }
+    }
+    if model_guids.is_empty() {
+        return;
+    }
+
+    let model_list: Vec<u64> = model_guids.into_iter().collect();
+    let model_bytes: HashMap<u64, Vec<u8>> = install
+        .game()
+        .read_all(&model_list)
+        .into_iter()
+        .filter_map(|(guid, res)| res.ok().map(|b| (guid, b)))
+        .collect();
+
+    let Some(entities_mut) = bundle
+        .get_mut("entities")
+        .and_then(serde_json::Value::as_object_mut)
+    else {
+        return;
+    };
+
+    for (entity, model_guid) in entity_to_model {
+        let Some(bytes) = model_bytes.get(&model_guid) else {
+            continue;
+        };
+        let Some(chunk_map) = chunks(bytes) else {
+            continue;
+        };
+        let skeleton = chunk_map.get(b"mskl").and_then(|c| Skeleton::parse(c));
+        let Some(model_stu) = chunk_map.get(b"MSTU").and_then(|c| parse_model_stu(c)) else {
+            continue;
+        };
+        let Some(stu_model) = model_stu.instance(STU_MODEL) else {
+            continue;
+        };
+        let mut names = BTreeSet::new();
+        let mut positions = BTreeMap::new();
+        let mut frames = BTreeMap::new();
+        if let Some(Value::Array(hardpoints)) = stu_model.get("m_hardPoints") {
+            for item in hardpoints {
+                let Some(point) = model_stu.resolve(item) else {
+                    continue;
+                };
+                let hp_id = point.u64_or_guid("m_EDF0511C");
+                let key = guid_hex(hp_id);
+                names.insert(key.clone());
+
+                let parent_id = point.u64_or_guid("m_FF592924");
+                let mut parent = Mat4::IDENTITY;
+                if parent_id != 0 {
+                    let target_idx = parent_id & 0xFFFF_FFFF_FFFF;
+                    let found = skeleton.as_ref().and_then(|skel| {
+                        skel.ids.iter().position(|&id| u64::from(id) == target_idx)
+                    });
+                    let Some(bone) = found else {
+                        continue;
+                    };
+                    if let Some(skel) = &skeleton {
+                        parent = skel.world[bone];
+                    }
+                }
+                let rot = point.quat("m_rotation").unwrap_or([0.0, 0.0, 0.0, 1.0]);
+                let pos = point.vec3("m_position").unwrap_or([0.0, 0.0, 0.0]);
+                let transform = Mat4::rotation_quat(rot)
+                    .mul(&Mat4::translation(pos))
+                    .mul(&parent);
+                if !transform.0.iter().all(|v| v.is_finite()) {
+                    continue;
+                }
+                let [tx, ty, tz] = [transform.0[12], transform.0[13], transform.0[14]];
+                positions.insert(key.clone(), [tx, ty, tz]);
+                frames.insert(key, transform.0);
+            }
+        }
+        let mut reference_bones = Vec::new();
+        if let Some(skel) = &skeleton {
+            for i in 0..skel.ids.len() {
+                reference_bones.push(serde_json::json!([skel.ids[i], skel.world[i].0]));
+            }
+        }
+        if names.is_empty() && reference_bones.is_empty() {
+            continue;
+        }
+        let row = serde_json::json!({
+            "skin": DEFAULT_SKIN,
+            "hardpoints": names,
+            "reference_positions": positions,
+            "reference_frames": frames,
+            "reference_bones": reference_bones,
+        });
+        if let Some(entry) = entities_mut
+            .get_mut(&guid_hex(entity))
+            .and_then(serde_json::Value::as_object_mut)
+        {
+            entry.insert(
+                "model_hardpoints".into(),
+                serde_json::Value::Array(vec![row]),
+            );
+        }
+    }
 }
 
 #[cfg(test)]
@@ -782,5 +926,27 @@ mod tests {
         }
         let dot = dq[0] * q[0] + dq[1] * q[1] + dq[2] * q[2] + dq[3] * q[3];
         assert!(dot.abs() > 0.99999, "quat dot = {dot}");
+    }
+
+    #[test]
+    fn hardpoint_transform_preserves_affine_column_and_translation_parity() {
+        let q = [
+            0.0f32,
+            std::f32::consts::FRAC_1_SQRT_2,
+            0.0,
+            std::f32::consts::FRAC_1_SQRT_2,
+        ];
+        let pos = [0.4f32, 0.75, -0.2];
+        let parent = Mat4::translation([1.0, 2.0, 3.0]);
+        let frame = Mat4::rotation_quat(q)
+            .mul(&Mat4::translation(pos))
+            .mul(&parent)
+            .0;
+        assert!(frame.iter().all(|v| v.is_finite()));
+        assert_eq!(
+            [frame[3], frame[7], frame[11], frame[15]],
+            [0.0, 0.0, 0.0, 1.0]
+        );
+        assert_eq!([frame[12], frame[13], frame[14]], [1.4, 2.75, 2.8]);
     }
 }

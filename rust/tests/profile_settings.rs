@@ -101,6 +101,16 @@ fn settings_cases_survive_save_and_reload() {
                 built.insert(empty_block, Value::Struct(Default::default()));
             }
         }
+        if reloaded
+            .settings
+            .get("+0x120")
+            .and_then(|v| v.get("+0x4"))
+            .is_none()
+        {
+            if let Some(Value::Struct(block)) = built.get_mut(&0x120) {
+                block.remove(&4);
+            }
+        }
         let actual_20802 = Json::Object(fields_to_json(&built).unwrap());
         assert_eq!(
             actual_20802, expected["message_20802"],

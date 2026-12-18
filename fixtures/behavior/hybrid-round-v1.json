@@ -30,10 +30,19 @@
     "capture_timeout": [[true, null], [true, null], [false, 0]],
     "restricted_sign": {
       "hide_blue": false,
-      "hide_red": false,
-      "disabled": false,
+      "hide_red": true,
+      "checkpoint_section": 1,
+      "matching_section": 0,
+      "section_message": "0x0240000000000071",
+      "reset_message": "0x0240000000000656",
+      "section_parameter": 85,
+      "section_variable": 2054,
+      "suppression_variable": 1926,
       "visible_state": 4,
-      "remote_slot": 1
+      "remote_slot": 1,
+      "suppressed_state": 3,
+      "signed_variants": 2,
+      "signs_per_variant": 3
     },
     "room_flow": {"spawn_door": 20, "gate": 21, "sign": 22, "debris_delay": 3.0,
                   "rubble": 23, "rubble_rail_node": 2, "rubble_seconds": 3.0,

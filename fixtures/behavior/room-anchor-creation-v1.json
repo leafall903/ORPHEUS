@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "case_id": "room-anchor-creation",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": "Evaluate the retail mode entry's live query and definition expressions in a prepared room. Run the original collection, selection, creation and retirement actions in that scoped VM.",
+  "input": {
+    "setup_entry": 65,
+    "reset_entry": 302,
+    "selection_state": 316,
+    "live_tag": "0x0D600000000002F7"
+  },
+  "expected": {
+    "ordinary": "0x04000000000015DE",
+    "weighted": "0x0400000000003B45",
+    "preplaced": {
+      "0x08000000000006B3": null,
+      "0x0800000000000CEB": {
+        "placeable": 93,
+        "definition": "0x04000000000015DE"
+      }
+    }
+  }
+}

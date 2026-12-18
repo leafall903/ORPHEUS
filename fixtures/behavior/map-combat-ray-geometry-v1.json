@@ -2,6 +2,11 @@
   "schema_version": 1,
   "case_id": "map-combat-ray-geometry.synthetic.v1",
   "evidence": "synthetic-rust",
+  "static_root_model_catalog": {
+    "maps": {},
+    "defs": {"0x01": "0x15"},
+    "ray_defs": {"0x01": "0x15", "0x02": "0x16"}
+  },
   "movement_triangles": [
     [[-2, -1, 2], [2, -1, 2], [-2, 3, 2]],
     [[2, -1, 2], [2, 3, 2], [-2, 3, 2]]

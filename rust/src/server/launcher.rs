@@ -4,7 +4,7 @@
 //! Arcade cards (including Junkenstein's Revenge and holiday map variants), and
 //! Custom Games onto a single scene-preparation and handoff pipeline.
 
-use std::io;
+use std::{io, net::Ipv4Addr};
 
 use super::{Lobby, match_id};
 use crate::{
@@ -20,12 +20,13 @@ use crate::{
 };
 
 /// Unified launch specification for any solo/matchmade room open request.
-pub(super) enum MatchLaunchSpec {
+pub(super) enum MatchLaunchSpec<'a> {
     PracticeRange,
     Queue {
         card: u64,
         key: Fields,
         wall_time: u64,
+        events: &'a [String],
     },
 }
 
@@ -41,8 +42,7 @@ pub(super) struct PreparedLaunch {
 /// `MapCatalog`, active seasonal celebration variants, and `SceneAssets`.
 pub(super) fn prepare_launch_scene(
     lobby: &Lobby,
-    login: &PreparedLogin,
-    spec: MatchLaunchSpec,
+    spec: MatchLaunchSpec<'_>,
     rotation_seed: u64,
 ) -> io::Result<Option<PreparedLaunch>> {
     match spec {
@@ -75,17 +75,14 @@ pub(super) fn prepare_launch_scene(
             card,
             key,
             wall_time,
+            events,
         } => {
-            let events = {
-                let profile = login.account.profile();
-                if lobby.arcade.is_event_card(card)
-                    && !lobby.arcade.is_offered(card, &profile, wall_time)
-                {
-                    return Ok(None);
-                }
-                profile.events.clone()
-            };
-            let active_celebrations = active_celebration_types(&events);
+            if lobby.arcade.is_event_card(card)
+                && !lobby.arcade.is_offered_for_events(card, events, wall_time)
+            {
+                return Ok(None);
+            }
+            let active_celebrations = active_celebration_types(events);
             let candidates = lobby
                 .queues
                 .candidates(card, &active_celebrations, rotation_seed);
@@ -157,7 +154,9 @@ pub(crate) fn prepare_queue_candidate_parts(
 pub(super) fn launch_solo_match(
     lobby: &Lobby,
     login: &PreparedLogin,
-    spec: MatchLaunchSpec,
+    spec: MatchLaunchSpec<'_>,
+    reached_ip: Ipv4Addr,
+    peer_ip: Ipv4Addr,
     mut send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
 ) -> io::Result<Option<LobbySeat>> {
     let fallback_key = match &spec {
@@ -165,13 +164,13 @@ pub(super) fn launch_solo_match(
         MatchLaunchSpec::PracticeRange => None,
     };
     let id = match_id()?;
-    let Some(prepared) = prepare_launch_scene(lobby, login, spec, id[0])? else {
+    let Some(prepared) = prepare_launch_scene(lobby, spec, id[0])? else {
         if let Some(key) = fallback_key {
             send(&lobby_practice::queue_unavailable(key))?;
         }
         return Ok(None);
     };
-    let host = lobby.game.local_addr().ip().to_string();
+    let host = lobby.game_host_for(reached_ip, peer_ip);
     let input = SoloPracticeHandoff::new(id, &host);
     let seat = lobby_practice::transfer_prepared_solo(
         lobby_practice::SoloTransfer {

@@ -18,6 +18,24 @@ enum Phase {
 #[test]
 #[ignore = "requires the private 104319 voice catalog and Practice Range runtime"]
 fn prepared_respawn_reaches_the_voice_graph_once_per_natural_respawn() {
+    let contract: Json = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/behavior/player-lifecycle-voice-v1.json"
+    )))
+    .unwrap();
+    let expected = &contract["expected"];
+    let guid = |value: &Json| orpheus_core::parse_guid(value.as_str().unwrap()).unwrap();
+    let body_graph = guid(&expected["body_graph"]) as u32;
+    let respawn_flag = expected["respawn_flag"].as_u64().unwrap() as u32;
+    let wait_state = expected["wait_state"].as_u64().unwrap() as u16;
+    let wait_ms = expected["wait_ms"].as_u64().unwrap();
+    let watched_stimulus_indices = contract["input"]["watch_stimuli"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|value| guid(value) & 0xffff)
+        .collect::<Vec<_>>();
+    let respawn_stimulus = guid(&expected["respawn"][0]);
     let dir = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
     let assets = SceneAssets::load(&dir).unwrap();
     let mut scene = assets.prepare(GameMap::practice_range()).unwrap();
@@ -132,34 +150,44 @@ fn prepared_respawn_reaches_the_voice_graph_once_per_natural_respawn() {
                 .snapshot()
                 .unwrap();
             for diagnostic in &snapshot.diagnostics {
-                if diagnostic.site.graph == 0x01ca && diagnostic.site.node == Some(176) {
+                if diagnostic.site.graph == body_graph && diagnostic.site.node == Some(176) {
                     reset_diagnostics.insert(format!("{:?}", diagnostic.issue));
                 }
             }
             let graph = snapshot
                 .instances
                 .values()
-                .find(|instance| instance.graph == 0x01ca)
+                .find(|instance| instance.graph == body_graph)
                 .expect("the stock body mounted its voice graph");
-            reset_seen |= graph.variables.get(&2227) == Some(&ScriptValue::Bool(true));
-            if let Some(state) = graph.states.get(&8).filter(|state| state.active) {
+            reset_seen |= graph.variables.get(&respawn_flag) == Some(&ScriptValue::Bool(true));
+            let active_wait = graph.states.get(&wait_state).filter(|state| state.active);
+            if let Some(state) = active_wait {
                 wait_starts.insert(state.start_ms);
             }
+            let wait_active = active_wait.is_some();
+            let now_ms = snapshot.now_ms;
             for cue in room.take_player_cues() {
                 if let CombatNotice::Voice {
                     speaker,
                     listener,
                     stimulus,
+                    line,
                     ..
                 } = cue.notice
                 {
-                    let kind = stimulus & 0xffff;
-                    if matches!(kind, 0x20 | 0x2b | 0x2c) {
+                    if watched_stimulus_indices.contains(&(stimulus & 0xffff)) {
                         assert_eq!(
                             (speaker, listener, cue.owner, cue.listener),
                             (current.entity, current.entity, viewer.entity, current)
                         );
-                        voices.push(kind);
+                        assert_eq!(cue.source.wire, current.entity);
+                        assert_ne!(line, 0);
+                        if stimulus == respawn_stimulus {
+                            let started = wait_starts.first().expect("respawn wait started");
+                            assert!(!wait_active, "respawn wait still running");
+                            assert!(now_ms >= *started + wait_ms, "respawn cue too early");
+                        }
+                        voices.push(stimulus);
                     }
                 }
             }
@@ -177,11 +205,18 @@ fn prepared_respawn_reaches_the_voice_graph_once_per_natural_respawn() {
         assert_eq!(wait_starts.len(), usize::from(respawn));
         // First pick and hero switch emit HeroSelect (0x2B), respawn emits Respawn (0x2C),
         // and skin-only refreshes / duplicate picks remain silent.
-        let expected: &[u64] = match phase {
-            Phase::FirstPick | Phase::HeroSwitch => &[0x2b],
-            Phase::Respawn => &[0x2c],
-            Phase::SkinRefresh => &[],
+        let phase_key = match phase {
+            Phase::FirstPick => "first_pick",
+            Phase::Respawn => "respawn",
+            Phase::HeroSwitch => "hero_switch",
+            Phase::SkinRefresh => "skin_refresh",
         };
-        assert_eq!(voices.as_slice(), expected);
+        let expected_voices: Vec<_> = expected[phase_key]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(guid)
+            .collect();
+        assert_eq!(voices, expected_voices);
     }
 }

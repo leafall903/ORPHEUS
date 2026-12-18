@@ -30,7 +30,7 @@ const FLAG_FIELDS: [u32; 13] = [
     0xD608_21FE,
 ];
 const FLAG_BITS: [u8; 13] = [0, 8, 12, 7, 6, 5, 2, 9, 1, 3, 4, 10, 11];
-const DEFAULT_MASK: u16 = 0x1FDF;
+pub(crate) const DEFAULT_MASK: u16 = 0x1FDF;
 
 const SHAPES: u32 = 0xCB4D_298D;
 const SHAPE: u32 = 0xB7C8_314A;
@@ -109,6 +109,15 @@ pub enum ModelShape {
 }
 
 impl ModelShape {
+    fn participates_in(&self, category: u16) -> bool {
+        match self {
+            Self::Mesh { triangles, .. } => triangles.iter().any(|tri| tri.mask & category != 0),
+            Self::Hull { mask, .. } | Self::Capsule { mask, .. } | Self::Sphere { mask, .. } => {
+                *mask & category != 0
+            }
+        }
+    }
+
     /// Serialize in `ow174/game/props.py` JSON tuple shape (widening `f32` to `f64`).
     pub fn to_json(&self) -> serde_json::Value {
         let v3 = |v: [f32; 3]| -> serde_json::Value {
@@ -170,6 +179,7 @@ impl ModelShape {
 pub struct ClientPlacement {
     pub definition: u64,
     pub identifier: u64,
+    pub fracture_zones: (u16, u8),
     pub translation: [f32; 3],
     pub scale: [f32; 3],
     pub rotation: [f32; 4],
@@ -316,6 +326,7 @@ pub fn placements(data: &[u8]) -> Vec<ClientPlacement> {
             out.push(ClientPlacement {
                 definition,
                 identifier,
+                fracture_zones: (u16_le(data, body + 106), data[body + 108]),
                 translation: [
                     f32_le(data, body + 24),
                     f32_le(data, body + 28),
@@ -348,25 +359,58 @@ pub fn model_shapes_with_breakables(
     data: &[u8],
     category: u16,
 ) -> Result<(Vec<ModelShape>, Vec<usize>)> {
-    let chunk_map = chunks(data).ok_or_else(|| asset_error("not a chunked .00C model"))?;
-    let Some(&payload) = chunk_map.get(b"MSTU") else {
+    let Some(stu) = model_physics(data)? else {
         return Ok((Vec::new(), Vec::new()));
     };
+    Ok(physics_shapes(&stu, category))
+}
+
+/// Models on server-owned fixed props need a player-blocking shape. Preserve
+/// their other categories for weapon queries and leave breakables to their own path.
+pub(crate) fn fixed_scene_shapes(data: &[u8]) -> Result<Vec<ModelShape>> {
+    const STU_BREAKABLE: u32 = 0x22BD_6AAD;
+
+    let Some(stu) = model_physics(data)? else {
+        return Ok(Vec::new());
+    };
+    if stu.instance(STU_BREAKABLE).is_some() {
+        return Ok(Vec::new());
+    }
+    let (shapes, _) = physics_shapes(&stu, ALL_CATEGORIES);
+    let blocks_mover = shapes.iter().any(|shape| shape.participates_in(MOVER));
+    Ok(if blocks_mover { shapes } else { Vec::new() })
+}
+
+/// Report whether a static root model has movement shapes and expanded ray shapes.
+pub(crate) fn static_model_coverage(data: &[u8]) -> Result<(bool, bool)> {
+    let shapes = model_shapes(data, ALL_CATEGORIES)?;
+    Ok((
+        shapes.iter().any(|shape| shape.participates_in(MOVER)),
+        !shapes.is_empty(),
+    ))
+}
+
+pub(crate) fn model_physics(data: &[u8]) -> Result<Option<Asset>> {
+    let chunk_map = chunks(data).ok_or_else(|| asset_error("not a chunked .00C model"))?;
+    let Some(&payload) = chunk_map.get(b"MSTU") else {
+        return Ok(None);
+    };
     if payload.len() < 16 {
-        return Ok((Vec::new(), Vec::new()));
+        return Ok(None);
     }
     let offset = i64_le(payload, 0);
     let size = i64_le(payload, 8);
     if offset < 0 || size <= 0 || (offset as usize) + (size as usize) > payload.len() {
         return Err(asset_error("invalid MSTU payload slice in .00C model"));
     }
-    let stu = orpheus_stu::read(&payload[offset as usize..(offset + size) as usize])
-        .map_err(|error| asset_error(format!("MSTU STU decode failed: {error}")))?;
-    let Some(root) = stu.root() else {
-        return Ok((Vec::new(), Vec::new()));
-    };
-    let Some(Value::Array(entries)) = root.stored(SHAPES) else {
-        return Ok((Vec::new(), Vec::new()));
+    orpheus_stu::read(&payload[offset as usize..(offset + size) as usize])
+        .map(Some)
+        .map_err(|error| asset_error(format!("MSTU STU decode failed: {error}")))
+}
+
+fn physics_shapes(stu: &Asset, category: u16) -> (Vec<ModelShape>, Vec<usize>) {
+    let Some(Value::Array(entries)) = stu.root().and_then(|root| root.stored(SHAPES)) else {
+        return (Vec::new(), Vec::new());
     };
 
     let mut out = Vec::new();
@@ -386,7 +430,7 @@ pub fn model_shapes_with_breakables(
         if !static_part(wrapper, holder) {
             continue;
         }
-        let Some(geometry) = shape_geometry(&stu, shape, holder, category) else {
+        let Some(geometry) = shape_geometry(stu, shape, holder, category) else {
             continue;
         };
         let slot = out.len();
@@ -394,14 +438,14 @@ pub fn model_shapes_with_breakables(
             breakable_slots.push(slot);
         }
         let node_id = wrapper.stored(NODE).and_then(as_u32);
-        let table = node_table.get_or_insert_with(|| collect_nodes(&stu));
+        let table = node_table.get_or_insert_with(|| collect_nodes(stu));
         let frame = node_frame(table, node_id);
         out.push(match frame {
             Some(frame) => at_node(geometry, frame),
             None => geometry,
         });
     }
-    Ok((out, breakable_slots))
+    (out, breakable_slots)
 }
 
 pub fn model_shapes(data: &[u8], category: u16) -> Result<Vec<ModelShape>> {
@@ -425,6 +469,18 @@ fn static_part(wrapper: &Object, holder: &Object) -> bool {
     !(holder_class == 0x897B_ADC9 && byte_stored(holder, SENSOR, 0) != 0)
 }
 
+pub(crate) fn pack_domino_flags(flags: &Object) -> u16 {
+    let mut mask = 0u16;
+    for (&field, &bit) in FLAG_FIELDS.iter().zip(FLAG_BITS.iter()) {
+        if let Some(val) = flags.stored(field).and_then(as_u8) {
+            if val != 0 {
+                mask |= 1u16 << bit;
+            }
+        }
+    }
+    mask
+}
+
 fn holder_mask(stu: &Asset, holder: &Object) -> u16 {
     let flags_obj = holder.stored(FLAGS).and_then(|v| stu.resolve(v));
     let mut mask = DEFAULT_MASK;
@@ -438,6 +494,22 @@ fn holder_mask(stu: &Asset, holder: &Object) -> u16 {
         }
     }
     mask
+}
+
+pub(crate) fn default_ray_mask(flags: &Object) -> Option<u16> {
+    // The static ray packer's bit order for non-default flag rows is unconfirmed.
+    FLAG_FIELDS
+        .into_iter()
+        .zip(FLAG_BITS)
+        .all(|(field, bit)| {
+            let expected = u64::from((DEFAULT_MASK >> bit) & 1);
+            match flags.stored(field) {
+                None => true,
+                Some(Value::UInt(value)) => *value == expected,
+                _ => false,
+            }
+        })
+        .then_some(DEFAULT_MASK)
 }
 
 fn shape_geometry(
@@ -533,6 +605,31 @@ fn shape_geometry(
         }),
         _ => None,
     }
+}
+
+/// Read the supported single, root-attached sphere from an authored rigid model.
+pub(crate) fn single_root_rigid_sphere(stu: &Asset) -> Option<(&Object, ModelShape)> {
+    let Value::Array(entries) = stu.root()?.stored(SHAPES)? else {
+        return None;
+    };
+    let [item] = entries.as_slice() else {
+        return None;
+    };
+    let wrapper = stu.resolve(item)?;
+    if byte_stored(wrapper, MOTION, 0) != 0
+        || !matches!(
+            wrapper.stored(NODE).map(as_u32),
+            None | Some(Some(u32::MAX))
+        )
+    {
+        return None;
+    }
+    let shape = stu.resolve(wrapper.stored(SHAPE)?)?;
+    let holder = stu.resolve(wrapper.stored(HOLDER)?)?;
+    if shape.class != SPHERE || holder.class != 0x897B_ADC9 {
+        return None;
+    }
+    Some((holder, shape_geometry(stu, shape, holder, ALL_CATEGORIES)?))
 }
 
 fn collect_nodes(stu: &Asset) -> NodeTable {

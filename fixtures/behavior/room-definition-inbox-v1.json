@@ -1,0 +1,294 @@
+{
+  "schema_version": 1,
+  "case_id": "room-definition-inbox-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "input": {
+    "mode": "0x023000000000F401",
+    "mode_graph": 97,
+    "send_node": 0,
+    "receiver": "0x040000000000F401",
+    "unbound": "0x040000000000F402",
+    "topic": "0x024000000000F101",
+    "slot": 7,
+    "sequence": [17, 3],
+    "unknown_wire": 1234,
+    "now_ms": 112
+  },
+  "expected": {
+    "payload_variable": 18,
+    "source_variable": 19,
+    "binding_variable": 20,
+    "startup_variable": 21,
+    "final_value": 3,
+    "binding_value": 41,
+    "return_sender": 31,
+    "return_payload": 32,
+    "read_after_send": 33
+  },
+  "bundle": {
+    "version": 1,
+    "graphs": [
+      {
+        "index": 98,
+        "items": 5,
+        "header": {
+          "m_nodesBitCount": 4,
+          "m_statesBitCount": 4,
+          "m_remoteSyncNodesBitCount": 4,
+          "m_syncVarsBitCount": 5
+        },
+        "fields": {},
+        "containers": {},
+        "nodes": [
+          {
+            "pos": 0,
+            "uid": 0,
+            "rid": 0,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptEntry",
+            "fields": {"m_outPlug": {"$": "Plug", "links": [[1, "m_inPlug"]]}}
+          },
+          {
+            "pos": 1,
+            "uid": 1,
+            "rid": 1,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptActionSetVar",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_value": 99,
+              "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 21, "m_60DB8F99": true}
+            }
+          },
+          {
+            "pos": 2,
+            "uid": 2,
+            "rid": 2,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptEntryGameMessage",
+            "fields": {
+              "m_gameMessage": {"$": "STUConfigVarGameMessage", "m_gameMessage": "0x024000000000F101"},
+              "m_params": [{
+                "m_B5051BCE": "0x0A40000000000007",
+                "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 18, "m_60DB8F99": true}
+              }],
+              "m_B60ABDA4": {"$": "STUConfigVarDynamic", "m_identifier": 19, "m_60DB8F99": true},
+              "m_outPlug": {"$": "Plug", "links": [[4, "m_inPlug"]]}
+            }
+          },
+          {
+            "pos": 3,
+            "uid": 3,
+            "rid": 3,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptActionSetVar",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_value": {"$": "STUConfigVarDynamic", "m_identifier": 22, "m_60DB8F99": false},
+              "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 20, "m_60DB8F99": true}
+            }
+          },
+          {
+            "pos": 4,
+            "uid": 4,
+            "rid": 4,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STU_57692020",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_gameMessage": {
+                "$": "STUConfigVarGameMessage",
+                "m_gameMessage": "0x024000000000F102"
+              },
+              "m_params": [
+                {
+                  "$": "STU_814D595E",
+                  "m_B5051BCE": "0x0A40000000000007",
+                  "m_value": {
+                    "$": "STUConfigVarDynamic",
+                    "m_identifier": 18,
+                    "m_60DB8F99": true
+                  }
+                }
+              ],
+              "m_outPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    3,
+                    "m_inPlug"
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "entries": [0, 2],
+        "states": [],
+        "remote": [],
+        "sync_vars": [],
+        "unknown_nodes": []
+      },
+      {
+        "index": 97,
+        "items": 2,
+        "header": {
+          "m_nodesBitCount": 4,
+          "m_statesBitCount": 4,
+          "m_remoteSyncNodesBitCount": 4,
+          "m_syncVarsBitCount": 5
+        },
+        "fields": {},
+        "containers": {},
+        "nodes": [
+          {
+            "pos": 0,
+            "uid": 0,
+            "rid": 0,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptEntryGameMessage",
+            "fields": {
+              "m_gameMessage": {
+                "$": "STUConfigVarGameMessage",
+                "m_gameMessage": "0x024000000000F102"
+              },
+              "m_params": [
+                {
+                  "m_B5051BCE": "0x0A40000000000007",
+                  "m_out_Var": {
+                    "$": "STUConfigVarDynamic",
+                    "m_identifier": 32,
+                    "m_60DB8F99": true
+                  }
+                }
+              ],
+              "m_B60ABDA4": {
+                "$": "STUConfigVarDynamic",
+                "m_identifier": 31,
+                "m_60DB8F99": true
+              },
+              "m_outPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    1,
+                    "m_inPlug"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "pos": 1,
+            "uid": 1,
+            "rid": 1,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptActionSetVar",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_value": {
+                "$": "STU_919FD47C",
+                "m_configVars": [
+                  {
+                    "$": "STUConfigVarDynamic",
+                    "m_identifier": 31,
+                    "m_60DB8F99": true
+                  }
+                ],
+                "m_expression": {
+                  "m_opcodes": [
+                    14,
+                    0,
+                    7,
+                    0,
+                    15,
+                    0
+                  ],
+                  "m_dynamicVars": [
+                    {
+                      "$": "STUConfigVarDynamic",
+                      "m_identifier": 20,
+                      "m_60DB8F99": true
+                    }
+                  ],
+                  "m_D99EF254": []
+                }
+              },
+              "m_out_Var": {
+                "$": "STUConfigVarDynamic",
+                "m_identifier": 33,
+                "m_60DB8F99": true
+              }
+            }
+          }
+        ],
+        "entries": [
+          0
+        ],
+        "states": [],
+        "remote": [],
+        "sync_vars": [],
+        "unknown_nodes": []
+      }
+    ],
+    "mode_scripts": {
+      "0x023000000000F401": {"pve": false, "scripted_loading": false, "graph": "0x0580000000000061", "teams": {}}
+    },
+    "bodies": {},
+    "entities": {
+      "0x040000000000F401": {
+        "name": "synthetic receiver sphere",
+        "graphs": [{
+          "graph": 98,
+          "m_1EB5A024": [{"m_0D09D2D9": "0x0D80000000000016", "m_value": 41}],
+          "m_75408640": 0
+        }],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100751,
+          "collision_mask": 8,
+          "center": [0.0, 0.0, 0.0],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {}
+        }
+      },
+      "0x040000000000F402": {
+        "name": "synthetic unbound sphere",
+        "graphs": [],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100752,
+          "collision_mask": 8,
+          "center": [0.0, 0.0, 0.0],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {}
+        }
+      }
+    },
+    "missing": []
+  }
+}

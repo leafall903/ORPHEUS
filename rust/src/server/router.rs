@@ -5,7 +5,9 @@
 
 use orpheus_lobby::lobby_transport::LobbyMessage;
 use orpheus_macro::OpcodeEnum;
+#[cfg(debug_assertions)]
 use orpheus_wire::jam_codec::{Fields, Value};
+#[cfg(debug_assertions)]
 use std::sync::atomic::{AtomicU64, Ordering};
 
 #[derive(OpcodeEnum)]
@@ -28,6 +30,12 @@ pub enum Crcode {
     MatchLobby = 0x1cfb_43cd,
     MatchMake = 0x1c6e_c712,
     Queue = 0xb4f8_bc62,
+    OutConnect = 0x3c7e_3468,
+    FriendsOut = 0xa287_df29,
+    PartyOut = 0xb2ff_5a5e,
+    GroupFinder = 0x9529_f0ed,
+    LeaderboardOut = 0x1f8a_43dd,
+    StoreQuery = 0x5217_e4cd,
 }
 #[repr(u64)]
 #[derive(OpcodeEnum, Eq, Hash, PartialEq, Copy, Clone)]
@@ -44,13 +52,14 @@ pub enum Opcode {
     ReqSettingsValues = make_opcode(Crcode::SocialOut, 22204),
     ReqUxState = make_opcode(Crcode::SocialOut, 22207),
 
-    ReqCareerProfile = make_opcode(Crcode::Profiles, 22206),
+    ReqCareerProfile = make_opcode(Crcode::SocialOut, 22206),
     ReqNameQuery = make_opcode(Crcode::NameQuery, 58202),
     ReqOwlLive = make_opcode(Crcode::Owl, 42600),
 
     ReqSeasonSeen = make_opcode(Crcode::RankedOut, 36200),
 
     ReqEquip = make_opcode(Crcode::GalleryOut, 24500),
+    ReqItemSeen = make_opcode(Crcode::GalleryOut, 24501),
 
     ReqOpenBox = make_opcode(Crcode::ProgressionOut, 24201),
     ReqPurchase = make_opcode(Crcode::ProgressionOut, 24203),
@@ -77,14 +86,49 @@ pub enum Opcode {
     ReqArcade = make_opcode(Crcode::MatchMake, 44100),
     ReqQueueCancel = make_opcode(Crcode::MatchMake, 44101),
     ReqQueueCancelAlt = make_opcode(Crcode::MatchMake, 44102),
+    ReqSetRoles = make_opcode(Crcode::MatchMake, 44103),
+    ReqAcceptRoleCheck = make_opcode(Crcode::MatchMake, 44104),
+    ReqDeclineRoleCheck = make_opcode(Crcode::MatchMake, 44105),
+    ReqPassRole = make_opcode(Crcode::MatchMake, 44106),
+    ReqChangeRole = make_opcode(Crcode::MatchMake, 44107),
     ReqRoleQueueJoin = make_opcode(Crcode::MatchMake, 44110),
     ReqRoleQueueJoinPass = make_opcode(Crcode::MatchMake, 44111),
+
+    ReqMatchLobbyAnswer = make_opcode(Crcode::MatchLobbyOut, 52903),
+    ReqLeavingGame = make_opcode(Crcode::OutConnect, 21801),
+    ReqLeaderboard = make_opcode(Crcode::LeaderboardOut, 39100),
+    ReqStore = make_opcode(Crcode::StoreQuery, 26500),
+
+    ReqFriendSend = make_opcode(Crcode::FriendsOut, 27000),
+    ReqFriendAnswer = make_opcode(Crcode::FriendsOut, 27001),
+    ReqFriendRemove = make_opcode(Crcode::FriendsOut, 27002),
+    ReqWhisper = make_opcode(Crcode::FriendsOut, 27004),
+    ReqPresenceStatus = make_opcode(Crcode::FriendsOut, 27011),
+
+    ReqPartyInvite = make_opcode(Crcode::PartyOut, 22102),
+    ReqPartyJoinGroup = make_opcode(Crcode::PartyOut, 22103),
+    ReqPartyInviteGroup = make_opcode(Crcode::PartyOut, 22104),
+    ReqPartyKick = make_opcode(Crcode::PartyOut, 22105),
+    ReqPartyPromote = make_opcode(Crcode::PartyOut, 22106),
+    ReqPartyLeave = make_opcode(Crcode::PartyOut, 22107),
+    ReqPartyAccept = make_opcode(Crcode::PartyOut, 22108),
+    ReqPartyDecline = make_opcode(Crcode::PartyOut, 22109),
+    ReqPartyAcceptMerge = make_opcode(Crcode::PartyOut, 22110),
+    ReqPartyDeclineMerge = make_opcode(Crcode::PartyOut, 22111),
+
+    ReqGroupSearch = make_opcode(Crcode::GroupFinder, 52200),
+    ReqGroupList = make_opcode(Crcode::GroupFinder, 52201),
+    ReqGroupStop = make_opcode(Crcode::GroupFinder, 52202),
+    ReqGroupSlots = make_opcode(Crcode::GroupFinder, 52203),
+    ReqGroupWatch = make_opcode(Crcode::GroupFinder, 52204),
+    ReqGroupUnwatch = make_opcode(Crcode::GroupFinder, 52205),
 }
 const fn make_opcode(crc: Crcode, id: u32) -> u64 {
     ((crc as u64) << 32) | (id as u64)
 }
 
 //DEBUG OUTPUT
+#[cfg(debug_assertions)]
 fn hex_bytes(bytes: &[u8]) -> String {
     bytes
         .iter()
@@ -108,12 +152,14 @@ impl DumpOptions {
     };
 }
 
+#[cfg(debug_assertions)]
 struct DumpOutput {
     lines: Vec<String>,
     options: DumpOptions,
     truncated: bool,
 }
 
+#[cfg(debug_assertions)]
 impl DumpOutput {
     fn new(options: DumpOptions) -> Self {
         Self {
@@ -137,6 +183,7 @@ impl DumpOutput {
     }
 }
 
+#[cfg(debug_assertions)]
 fn format_blob(bytes: &[u8], max_bytes: Option<usize>) -> String {
     match max_bytes {
         Some(0) if !bytes.is_empty() => format!("Blob [{}B]: ...", bytes.len()),
@@ -151,6 +198,7 @@ fn format_blob(bytes: &[u8], max_bytes: Option<usize>) -> String {
     }
 }
 
+#[cfg(debug_assertions)]
 fn dump_value_into(val: &Value, indent: usize, prefix: &str, out: &mut DumpOutput) -> bool {
     let pad = "  ".repeat(indent);
     match val {
@@ -197,6 +245,7 @@ fn dump_value_into(val: &Value, indent: usize, prefix: &str, out: &mut DumpOutpu
     }
 }
 
+#[cfg(debug_assertions)]
 fn dump_fields_into(fields: &Fields, indent: usize, out: &mut DumpOutput) -> bool {
     for (k, v) in fields {
         let field_prefix = format!("<{k:#04x}>: ");
@@ -207,8 +256,10 @@ fn dump_fields_into(fields: &Fields, indent: usize, out: &mut DumpOutput) -> boo
     true
 }
 
+#[cfg(debug_assertions)]
 static DUMP_SEQ: AtomicU64 = AtomicU64::new(1);
 
+#[cfg(debug_assertions)]
 fn next_dump_seq() -> u64 {
     DUMP_SEQ.fetch_add(1, Ordering::Relaxed)
 }
@@ -249,5 +300,43 @@ pub fn dump_lobby_message_with((crc, id, fields): &LobbyMessage, options: DumpOp
             println!("  ...");
         }
         println!("=== [#{seq}] end ===");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashSet;
+
+    #[test]
+    fn stage25_lobby_routes_use_expected_groups_and_handlers() {
+        assert_eq!(
+            Opcode::ReqCareerProfile as u64,
+            make_opcode(Crcode::SocialOut, 22206)
+        );
+        assert_eq!(
+            Opcode::ReqSettingsValues as u64,
+            make_opcode(Crcode::SocialOut, 22204)
+        );
+        assert_eq!(
+            Opcode::ReqItemSeen as u64,
+            make_opcode(Crcode::GalleryOut, 24501)
+        );
+
+        let registered: HashSet<u64> = inventory::iter::<crate::server::RouteEntry>
+            .into_iter()
+            .map(|entry| entry.opcode as u64)
+            .collect();
+        for expected in [
+            Opcode::ReqCareerProfile,
+            Opcode::ReqSettingsValues,
+            Opcode::ReqItemSeen,
+        ] {
+            assert!(
+                registered.contains(&(expected as u64)),
+                "missing handler for {:?}",
+                expected.name()
+            );
+        }
     }
 }

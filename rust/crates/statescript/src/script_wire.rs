@@ -35,6 +35,7 @@ impl From<ModeValue> for Value {
         match value {
             ModeValue::Bool(value) => Self::Bool(value),
             ModeValue::Integer(value) => Self::Integer(value),
+            ModeValue::Float(bits) => Self::Float(f64::from(f32::from_bits(bits))),
             ModeValue::Asset(value) => Self::Asset(value),
         }
     }

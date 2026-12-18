@@ -1,13 +1,30 @@
 //! AI overrides, display names, witch-staff tracking, and gate team assignment
 //! for [`super::ecs_host::RoomScriptWorld`].
 
-use super::RoomScriptWorld;
+use super::{
+    RoomScriptWorld,
+    components::{RoomPlacementIdentities, RoomPlacementTeams},
+};
 use crate::script_init::*;
 
 impl RoomScriptWorld<'_> {
     pub(super) fn ecs_assign_team(&mut self, site: Site, entity: u32, team: i8) -> bool {
         if self.owner_input().is_some() {
             return self.is_owner_site(site) && crate::script_expr::valid_entity(entity);
+        }
+        if self
+            .publication_subject()
+            .is_some_and(|subject| subject.wire == site.entity && subject.wire == entity)
+            && self
+                .world
+                .get_resource::<RoomPlacementIdentities>()
+                .is_some_and(|placements| placements.0.contains(&entity))
+        {
+            self.world
+                .get_resource_or_insert_with(RoomPlacementTeams::default)
+                .0
+                .insert(entity, team);
+            return true;
         }
         let Some(gate) = self.gate_mut() else {
             return false;
@@ -123,7 +140,9 @@ impl RoomScriptWorld<'_> {
         if site.entity != sub.entity {
             return None;
         }
-        if self.owner_input().is_none() && sub.owner == 0 {
+        // Stock non-owner hosts and human bodies without an AI controller
+        // have no matching weapon slot for their own body.
+        if sub.owner == 0 && (self.owner_input().is_none() || self.ai_control().is_none()) {
             return (record.target == sub.entity && site.node.is_some()).then_some(false);
         }
         let ai = self.ai_control_mut()?;
@@ -265,6 +284,9 @@ impl RoomScriptWorld<'_> {
         }
         if self.owner_input().is_some() {
             return self.owner_request_corpse_retirement(site, entity);
+        }
+        if crate::game_combat::request_deployable_retirement(self.world, self.subject) {
+            return true;
         }
         let Some(sub) = self.subject_comp() else {
             return false;

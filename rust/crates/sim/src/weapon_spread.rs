@@ -202,31 +202,6 @@ pub fn for_each_authored_hitscan_direction(
             }
         }
     }
-    let mut degrees = |key: &str| {
-        node.field(key)
-            .filter(|value| !value.is_null())
-            .map(|value| evaluate(value).map(|value| to_float(&value) as f32))
-            .unwrap_or(Ok(0.0))
-    };
-    let (Ok(low), Ok(high)) = (
-        degrees("m_5EC1EB38.m_7F0FED02"),
-        degrees("m_5EC1EB38.m_429A6C85"),
-    ) else {
-        emit(forward);
-        return;
-    };
-    let spread = match shot.normalized_spread {
-        Some(normalized) => low + (high - low) * normalized,
-        None if low > 0.0 && (high - low).abs() <= 1.0e-6 => low,
-        None => {
-            emit(forward);
-            return;
-        }
-    };
-    if !(0.0..90.0).contains(&spread) {
-        emit(forward);
-        return;
-    }
     let count = launch
         .filter(|launch| launch["$"] == "STU_239B571E" && launch["m_E2FD6F04"].is_null())
         .and_then(|_| node.field("m_numProjectilesPerShot"))
@@ -234,6 +209,41 @@ pub fn for_each_authored_hitscan_direction(
         .map_or(1, |value| {
             evaluate(value).map_or(0, |value| to_int(&value, 0))
         });
+    let mut degrees = |key: &str| {
+        node.field(key)
+            .filter(|value| !value.is_null())
+            .map(|value| evaluate(value).map(|value| to_float(&value) as f32))
+            .unwrap_or(Ok(0.0))
+    };
+    let emit_forward_count = |emit: &mut dyn FnMut(Vec3)| {
+        let n = if (1..=32).contains(&count) {
+            count as usize
+        } else {
+            1
+        };
+        for _ in 0..n {
+            emit(forward);
+        }
+    };
+    let (Ok(low), Ok(high)) = (
+        degrees("m_5EC1EB38.m_7F0FED02"),
+        degrees("m_5EC1EB38.m_429A6C85"),
+    ) else {
+        emit_forward_count(&mut emit);
+        return;
+    };
+    let spread = match shot.normalized_spread {
+        Some(normalized) => low + (high - low) * normalized,
+        None if low > 0.0 && (high - low).abs() <= 1.0e-6 => low,
+        None => {
+            emit_forward_count(&mut emit);
+            return;
+        }
+    };
+    if !(0.0..90.0).contains(&spread) {
+        emit_forward_count(&mut emit);
+        return;
+    }
     if (1..=32).contains(&count) {
         for pellet in 0..count as usize {
             emit(direct_cone_direction(forward, spread, &shot.event, pellet));
@@ -341,6 +351,7 @@ mod tests {
             },
             presentation: Vec::new(),
             presentation_states: Vec::new(),
+            owner_presentation: None,
             normalized_spread: None,
         };
         let forward = [0.0, 0.0, 1.0];
@@ -470,6 +481,7 @@ mod tests {
             },
             presentation: Vec::new(),
             presentation_states: Vec::new(),
+            owner_presentation: None,
             normalized_spread: None,
         };
         let mut dirs = Vec::new();
@@ -486,5 +498,49 @@ mod tests {
         assert!((dirs[0][0] + dirs[2][0]).abs() < 1e-6);
         assert!((dirs[0][0].abs() - 4.5_f64.to_radians().sin()).abs() < 1e-5);
         assert!(dirs[0][1].abs() < 1e-6 && dirs[2][1].abs() < 1e-6);
+    }
+
+    #[test]
+    fn unramped_dual_shot_cone_emits_authored_pellet_count() {
+        let node: Node = serde_json::from_value(serde_json::json!({
+            "pos": 1, "uid": 1, "rid": 1, "remote": -1,
+            "class": "STUStatescriptState", "state": 0,
+            "server_only": false, "client_only": false,
+            "fields": {
+                "m_numProjectilesPerShot": 2,
+                "m_5EC1EB38": {
+                    "$": "STU_239B571E",
+                    "m_7F0FED02": {"$": "STUConfigVarFloat", "m_value": 0.0},
+                    "m_429A6C85": {"$": "STUConfigVarFloat", "m_value": 3.0}
+                }
+            }
+        }))
+        .unwrap();
+        let shot = ReportedShot {
+            event: ShotEvent {
+                entity: 0xa000_0101,
+                instance: 1,
+                graph: 0x0304,
+                raw_state: 1,
+                frame: 10,
+                time_ms: 160,
+                activation: 1,
+                activation_ms: 160,
+                ordinal: 0,
+            },
+            presentation: Vec::new(),
+            presentation_states: Vec::new(),
+            owner_presentation: None,
+            normalized_spread: None,
+        };
+        let mut dirs = Vec::new();
+        for_each_authored_hitscan_direction(
+            &node,
+            &shot,
+            [0.0, 0.0, 1.0],
+            |v| crate::script_expr::evaluate(v, &mut crate::script_expr::EmptyContext),
+            |dir| dirs.push(dir),
+        );
+        assert_eq!(dirs.len(), 2);
     }
 }

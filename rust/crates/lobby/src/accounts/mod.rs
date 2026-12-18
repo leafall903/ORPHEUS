@@ -1158,6 +1158,9 @@ impl Accounts {
                     Err(error) => return Err(error),
                 };
                 profile.player_name = name.into();
+                profile.friends.clear();
+                profile.friend_requests.clear();
+                profile.last_online = 0;
                 create_profile(profile, saved_account_name.as_deref(), &path)?
             }
             result => result?,
@@ -1201,16 +1204,24 @@ impl Accounts {
         if !wanted.contains('#') {
             return Ok(None);
         }
+        let mut matches = Vec::new();
         if self.bot.battle_tag().to_lowercase() == wanted {
-            return Ok(Some(Arc::clone(&self.bot)));
+            matches.push(Arc::clone(&self.bot));
         }
         for name in self.all_saved()? {
             let account = self.get(&name)?;
-            if account.battle_tag().to_lowercase() == wanted {
-                return Ok(Some(account));
+            if account.battle_tag().to_lowercase() == wanted
+                && !matches.iter().any(|existing| {
+                    Arc::ptr_eq(existing, &account) || existing.account_lo == account.account_lo
+                })
+            {
+                matches.push(account);
+                if matches.len() > 1 {
+                    return Ok(None);
+                }
             }
         }
-        Ok(None)
+        Ok(matches.into_iter().next())
     }
 
     pub fn by_id(&self, account_lo: u32) -> io::Result<Option<Arc<Account>>> {

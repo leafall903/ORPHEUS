@@ -6,10 +6,11 @@
 //! - Explicit `PatchStatus::Indeterminate` when `FlushInstructionCache` or
 //!   protection restore fails so callers never `VirtualFree` a published
 //!   trampoline.
-//! - Wine-only `PAGE_EXECUTE_WRITECOPY` fallback when `PAGE_EXECUTE_READWRITE`
-//!   fails with `ERROR_INVALID_PARAMETER (87)` on a committed `MEM_MAPPED`
-//!   `PAGE_EXECUTE_READ` page, rolling back with `ERROR_INVALID_DATA (13)` if
-//!   the previous protection was not `PAGE_EXECUTE_READ`.
+//! - `PAGE_EXECUTE_WRITECOPY` fallback (both native Windows and Wine) when
+//!   `PAGE_EXECUTE_READWRITE` fails with `ERROR_INVALID_PARAMETER (87)` on a
+//!   committed `MEM_MAPPED` `PAGE_EXECUTE_READ` page, rolling back with
+//!   `ERROR_INVALID_DATA (13)` if the previous protection was not
+//!   `PAGE_EXECUTE_READ`.
 
 pub const MEM_COMMIT: u32 = 0x1000;
 pub const MEM_MAPPED: u32 = 0x40000;
@@ -96,7 +97,7 @@ pub fn patch_aligned8_with_ops<O: PatchOps>(
     let (previous_protect, used_execute_writecopy) =
         match ops.protect8(address, PAGE_EXECUTE_READWRITE) {
             Ok(prev) => (prev, false),
-            Err(ERROR_INVALID_PARAMETER) if ops.is_wine() => {
+            Err(ERROR_INVALID_PARAMETER) => {
                 let eligible = ops.query_region(address).is_some_and(|region| {
                     region.state == MEM_COMMIT
                         && region.type_ == MEM_MAPPED
@@ -261,8 +262,34 @@ mod tests {
     }
 
     #[test]
-    fn native_windows_never_attempts_execute_writecopy_on_error_87() {
+    fn native_windows_falls_back_to_execute_writecopy_on_mapped_rx_page() {
         let mut ops = FakeOps::new(false);
+        ops.protect_results.push_back(Err(ERROR_INVALID_PARAMETER));
+        ops.protect_results.push_back(Ok(PAGE_EXECUTE_READ));
+        ops.protect_results.push_back(Ok(PAGE_EXECUTE_WRITECOPY));
+        let outcome = patch_aligned8_with_ops(&mut ops, 0x1000, [0; 8], [1; 8]);
+        assert!(outcome.applied());
+        assert!(outcome.used_execute_writecopy);
+        assert_eq!(outcome.error, ERROR_SUCCESS);
+        assert_eq!(
+            ops.protect_calls,
+            vec![
+                PAGE_EXECUTE_READWRITE,
+                PAGE_EXECUTE_WRITECOPY,
+                PAGE_EXECUTE_READ
+            ]
+        );
+        assert!(ops.cas_called);
+    }
+
+    #[test]
+    fn rejects_execute_writecopy_fallback_on_non_mapped_or_non_rx_page() {
+        let mut ops = FakeOps::new(false);
+        ops.region = Some(MemoryRegionInfo {
+            state: MEM_COMMIT,
+            protect: PAGE_EXECUTE_READ,
+            type_: 0x0100_0000, // MEM_IMAGE, not MEM_MAPPED
+        });
         ops.protect_results.push_back(Err(ERROR_INVALID_PARAMETER));
         let outcome = patch_aligned8_with_ops(&mut ops, 0x1000, [0; 8], [1; 8]);
         assert_eq!(outcome.status, PatchStatus::Rejected);

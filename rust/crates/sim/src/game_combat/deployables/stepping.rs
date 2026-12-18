@@ -9,6 +9,8 @@ impl RoomSimulation {
     pub(in crate::game_combat) fn step_hero_mechanics(&mut self, tick: u32, now: Duration) {
         let dt = crate::game_clock::TICK_PERIOD.as_secs_f64();
 
+        self.step_resurrect_channels(tick, now);
+
         // 1. Expire old fallen-ally Soul Anchors (10s window).
         let expired_anchors: Vec<Entity> = self
             .world
@@ -24,17 +26,18 @@ impl RoomSimulation {
         }
 
         // 2. Expire timed Echo Duplicates -> revert cleanly to original hero body.
-        let expired_dups: Vec<(u32, u64)> = self
+        let expired_dups: Vec<u32> = self
             .world
             .iter_entities()
             .filter_map(|e| {
                 let dup = e.get::<DuplicateStateComponent>()?;
-                (tick >= dup.expires_tick).then_some((dup.owner, dup.original_body))
+                (tick >= dup.expires_tick).then_some(dup.owner)
             })
             .collect();
-        for (owner, orig_body) in expired_dups {
-            let _ = self.remove_active_duplicate(owner);
-            self.insert_pending_duplicate_revert(owner, orig_body);
+        for owner in expired_dups {
+            if let Some(dup) = self.remove_active_duplicate(owner) {
+                self.finish_echo_duplicate_revert(owner, dup, tick);
+            }
         }
 
         let frame_arc = self
@@ -109,6 +112,7 @@ impl RoomSimulation {
                         .as_ref()
                         .and_then(|force| force.delta(center, position, distance, true, 1.0));
                     let impact = crate::game_hitscan::Impact {
+                        boost_sources: Default::default(),
                         tags: hit.tags,
                         entity,
                         distance,
@@ -346,7 +350,7 @@ impl RoomSimulation {
     }
 
     /// Mercy Resurrect: revive the nearest fallen ally soul anchor (player or
-    /// friendly bot) within 5.5m by clearing their respawn timer immediately.
+    /// friendly bot) within 5.0m by clearing their respawn timer immediately.
     pub(in crate::game_combat) fn try_resurrect_nearest_ally(
         &mut self,
         healer_wire: u32,
@@ -366,11 +370,115 @@ impl RoomSimulation {
                 let d = (a.position[0] - healer_pos[0])
                     .hypot(a.position[2] - healer_pos[2])
                     .hypot(a.position[1] - healer_pos[1]);
-                (d <= 5.5).then_some((e.id(), *a, d))
+                (d <= 5.0).then_some((e.id(), *a, d))
             })
             .min_by(|a, b| a.2.total_cmp(&b.2))
             .map(|(e, a, _)| (e, a))?;
         let _ = self.world.despawn(anchor_entity);
+        self.complete_resurrect_anchor(healer_wire, anchor, now);
+        Some(anchor)
+    }
+
+    /// Begin a Mercy Resurrect channel (5.0m initiate, 7.0m tether break, anti-reuse anchor consumed).
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub(in crate::game_combat) fn begin_resurrect_channel(
+        &mut self,
+        healer_wire: u32,
+        healer_team: u8,
+        healer_pos: Vec3,
+        tick: u32,
+        duration_ticks: u32,
+    ) -> bool {
+        let Some((anchor_entity, anchor)) = self
+            .world
+            .iter_entities()
+            .filter_map(|e| {
+                let a = e.get::<SoulAnchorComponent>()?;
+                if a.team != healer_team || tick >= a.expires_tick {
+                    return None;
+                }
+                let d = (a.position[0] - healer_pos[0])
+                    .hypot(a.position[2] - healer_pos[2])
+                    .hypot(a.position[1] - healer_pos[1]);
+                (d <= 5.0).then_some((e.id(), *a, d))
+            })
+            .min_by(|a, b| a.2.total_cmp(&b.2))
+            .map(|(e, a, _)| (e, a))
+        else {
+            return false;
+        };
+        // Consume the soul anchor immediately so it cannot be reused by another attempt.
+        let _ = self.world.despawn(anchor_entity);
+        self.world.spawn(
+            crate::game_combat::ecs_components::ResurrectChannelComponent {
+                healer: healer_wire,
+                anchor,
+                start_tick: tick,
+                end_tick: tick.saturating_add(duration_ticks),
+                max_tether_dist: 7.0,
+            },
+        );
+        true
+    }
+
+    pub(in crate::game_combat) fn step_resurrect_channels(&mut self, tick: u32, now: Duration) {
+        let channels: Vec<(
+            Entity,
+            crate::game_combat::ecs_components::ResurrectChannelComponent,
+        )> = self
+            .world
+            .iter_entities()
+            .filter_map(|e| {
+                e.get::<crate::game_combat::ecs_components::ResurrectChannelComponent>()
+                    .copied()
+                    .map(|ch| (e.id(), ch))
+            })
+            .collect();
+        if channels.is_empty() {
+            return;
+        }
+        let frame = self
+            .spatial()
+            .spatial_frame
+            .as_ref()
+            .map(|(_, f)| Arc::clone(f));
+        for (entity, ch) in channels {
+            let healer_dead = self.actor_entity_for_wire(ch.healer).is_none_or(|e| {
+                self.world.get::<BotState>(e).is_some_and(|b| b.bot.dead)
+                    || self
+                        .world
+                        .get::<PlayerBodyState>(e)
+                        .is_some_and(|p| p.vitals().is_some_and(|v| v.death().is_some()))
+            });
+            let healer_stunned = self.actor_status(ch.healer).is_some_and(|s| {
+                s.stunned_until.is_some_and(|t| t > tick) || s.sleep_until.is_some_and(|t| t > tick)
+            });
+            let out_of_range = frame
+                .as_deref()
+                .and_then(|f| f.actor_pose(ch.healer))
+                .is_some_and(|(pos, _)| {
+                    let d = (ch.anchor.position[0] - pos[0])
+                        .hypot(ch.anchor.position[2] - pos[2])
+                        .hypot(ch.anchor.position[1] - pos[1]);
+                    d > ch.max_tether_dist
+                });
+            if healer_dead || healer_stunned || out_of_range {
+                let _ = self.world.despawn(entity);
+                continue;
+            }
+            if tick >= ch.end_tick {
+                let _ = self.world.despawn(entity);
+                self.complete_resurrect_anchor(ch.healer, ch.anchor, now);
+            }
+        }
+    }
+
+    fn complete_resurrect_anchor(
+        &mut self,
+        healer_wire: u32,
+        anchor: SoulAnchorComponent,
+        now: Duration,
+    ) {
         if let Some(bot_wire) = anchor.bot {
             if let Ok(Some(state)) = self.state_mut(bot_wire) {
                 if state.bot.dead {
@@ -381,7 +489,6 @@ impl RoomSimulation {
         } else {
             self.schedule_player_respawn(anchor.body, now);
         }
-        Some(anchor)
     }
 
     /// Register an active Echo Duplicate transform (duration from authored `STUStatescriptStateWait`
@@ -429,7 +536,51 @@ impl RoomSimulation {
                 None
             })
             .unwrap_or(62 * 15);
-        self.insert_active_duplicate(owner, original_body, tick.saturating_add(duration));
+        let pre_duplicate_hp = self
+            .player_body_by_owner(owner)
+            .and_then(|s| s.vitals().map(|v| v.total()))
+            .unwrap_or(200.0);
+        if let Some(state) = self.player_body_by_owner_mut(owner) {
+            if let Some(rt) = state.runtime.as_deref_mut() {
+                rt.set_ult_charge_scale(5.5);
+            }
+        }
+        self.insert_active_duplicate(
+            owner,
+            original_body,
+            tick.saturating_add(duration),
+            pre_duplicate_hp,
+        );
+    }
+
+    pub(in crate::game_combat) fn finish_echo_duplicate_revert(
+        &mut self,
+        owner: u32,
+        dup: DuplicateStateComponent,
+        tick: u32,
+    ) {
+        let player_wire = if let Some(state) = self.player_body_by_owner_mut(owner) {
+            if let Some(rt) = state.runtime.as_deref_mut() {
+                rt.set_ult_charge_scale(1.0);
+            }
+            let floor_hp = dup.pre_duplicate_hp.max(100.0);
+            if let Some(cur) = state.vitals().map(|v| v.total()) {
+                if cur < floor_hp {
+                    let _ = state.heal(floor_hp - cur);
+                }
+            }
+            Some(state.id.entity)
+        } else {
+            None
+        };
+        if let Some(wire) = player_wire {
+            let until = tick.saturating_add(30);
+            if let Some(mut entry) = self.actor_status_mut(wire) {
+                entry.invulnerable_until =
+                    Some(entry.invulnerable_until.map_or(until, |c| c.max(until)));
+            }
+        }
+        self.insert_pending_duplicate_revert(owner, dup.original_body);
     }
 
     pub(crate) fn take_pending_duplicate_revert(&mut self, owner: u32) -> Option<u64> {
@@ -440,9 +591,13 @@ impl RoomSimulation {
         &mut self,
     ) -> Vec<(u32, Vec<RoomScriptRequest>)> {
         let mut out = Vec::new();
-        let pet_entities: Vec<Entity> =
-            self.actors_index().pet_entities.values().copied().collect();
-        for entity in pet_entities {
+        let pet_entries: Vec<(u32, Entity)> = self
+            .actors_index()
+            .pet_entities
+            .iter()
+            .map(|(&w, &e)| (w, e))
+            .collect();
+        for (wire, entity) in pet_entries {
             let Some(owner) = self.world.get::<RoomPet>(entity).map(|p| p.owner) else {
                 continue;
             };
@@ -452,19 +607,23 @@ impl RoomSimulation {
                         entity,
                     )
             {
-                let reqs = outbox.script_requests.take();
+                let mut reqs = outbox.script_requests.take();
                 if !reqs.is_empty() {
+                    let sender = super::super::SampledBody { wire, entity };
+                    for req in &mut reqs {
+                        req.retain_authored_sender(sender);
+                    }
                     out.push((owner, reqs));
                 }
             }
         }
-        let dep_entities: Vec<Entity> = self
+        let dep_entries: Vec<(u32, Entity)> = self
             .actors_index()
             .deployable_entities
-            .values()
-            .copied()
+            .iter()
+            .map(|(&w, &e)| (w, e))
             .collect();
-        for entity in dep_entities {
+        for (wire, entity) in dep_entries {
             let Some(owner) = self.world.get::<RoomDeployable>(entity).map(|d| d.owner) else {
                 continue;
             };
@@ -474,8 +633,12 @@ impl RoomSimulation {
                         entity,
                     )
             {
-                let reqs = outbox.script_requests.take();
+                let mut reqs = outbox.script_requests.take();
                 if !reqs.is_empty() {
+                    let sender = super::super::SampledBody { wire, entity };
+                    for req in &mut reqs {
+                        req.retain_authored_sender(sender);
+                    }
                     out.push((owner, reqs));
                 }
             }

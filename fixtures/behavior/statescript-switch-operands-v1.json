@@ -1,0 +1,72 @@
+{
+  "contract": "statescript-switch-operands",
+  "version": 1,
+  "tables": [
+    {
+      "name": "explicit identifiers",
+      "cases": [
+        {
+          "linked": true,
+          "operand": "0x0D80000000000321"
+        },
+        {
+          "linked": true,
+          "operand": "0x0D80000000000789"
+        },
+        {
+          "linked": false,
+          "operand": null
+        }
+      ],
+      "steps": [
+        {
+          "input": "0x0D80000000000789",
+          "case": 1
+        },
+        {
+          "input": "0x0D80000000000321",
+          "case": 0
+        },
+        {
+          "input": null,
+          "case": null
+        },
+        {
+          "input": "0x0D80000000000001",
+          "case": null
+        },
+        {
+          "input": 1,
+          "case": null
+        }
+      ]
+    },
+    {
+      "name": "positional cases",
+      "cases": [
+        {
+          "linked": true,
+          "operand": null
+        },
+        {
+          "linked": true,
+          "operand": null
+        }
+      ],
+      "steps": [
+        {
+          "input": 1,
+          "case": 1
+        },
+        {
+          "input": 0,
+          "case": 0
+        },
+        {
+          "input": 9,
+          "case": null
+        }
+      ]
+    }
+  ]
+}

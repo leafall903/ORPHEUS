@@ -7,6 +7,16 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         key: StateKey,
         depth: usize,
     ) -> Result<(), InitFault> {
+        self.begin_with_subgraph(key, depth, true)
+    }
+
+    #[inline(never)]
+    pub(in crate::script_init) fn begin_with_subgraph(
+        &mut self,
+        key: StateKey,
+        depth: usize,
+        start_subgraph: bool,
+    ) -> Result<(), InitFault> {
         let id = key.instance;
         let Some(node) = self.graph(id).state(usize::from(key.raw)) else {
             self.report(
@@ -97,6 +107,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             node,
             kind,
             depth,
+            start_subgraph,
             wave_bonus,
             button_lock,
             movement_scale,
@@ -190,6 +201,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 next_frame: self.machine.frame.checked_add(period_frames.get()),
             });
         }
+        if node.class == "STU_582E0D5F" {
+            return Some(StateKind::CameraOrbit(
+                crate::script_init::CameraOrbitSettings::default(),
+            ));
+        }
         if let Some(kind) = self.classify_state_stage_d(key, node, generic_player) {
             return Some(kind);
         }
@@ -222,12 +238,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Option<Option<StateKind>> {
         let kind = match node.class.as_str() {
             "STUStatescriptStateCreateEntity" => {
-                // Echo Duplicate (`m_AA26E7DD` -> `STU_0AC15F78` referencing target entity).
+                // authored creation source is a body selector (resolves controller-to-body relation)
                 let copy_spec = field(&node.fields, "m_AA26E7DD");
                 if copy_spec.get("$").and_then(Json::as_str) == Some("STU_0AC15F78") {
-                    if let Some(Value::Entity(target)) =
-                        self.evaluate(id, node, field(copy_spec, "m_entity"), None)
-                    {
+                    if let Some(Value::Entity(target)) = self.evaluate(id, node, copy_spec, None) {
                         if crate::script_expr::valid_entity(target) {
                             let site = self.site(id, node);
                             let _ = self.world.duplicate_target_entity(site, target);
@@ -235,6 +249,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     }
                 }
                 StateKind::Plain
+            }
+            "STU_49FE0019" if self.world.admits_rail_speed(self.site(id, node)) => {
+                StateKind::RailDrive
             }
             // These client presentation states use the base state lifecycle on the server.
             "STUStatescriptState"
@@ -313,7 +330,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             "STU_33A46033" => {
                 let site = self.site(id, node);
-                if let Some(entry) = registered_state(self.graph(id), node) {
+                if let Some(entry) = crate::script_init::shapes::registered_state_for_subject(
+                    self.graph(id),
+                    node,
+                    self.world.is_live_rigid_subject(site),
+                ) {
                     if entry.suppresses_model
                         && (self.machine.snapshot.instances[&id].is_server_only()
                             || !self.world.supports_static_model_protection(site))
@@ -449,11 +470,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 StateKind::Plain
             }
             "STU_441B50E4"
-                if registration.shape(is_self_stat_timer(node))
-                    && (self.world.player_stats_available(self.site(id, node)) == Some(false)
-                        || (self.world.player_stats_available(self.site(id, node))
-                            == Some(true)
-                            && self.world.player_stats_sink_ready(self.site(id, node)))) =>
+                if registration.shape(is_self_stat_timer(node)) && {
+                    let site = self.site(id, node);
+                    let stats_available = if is_self_target(node, "m_targets") {
+                        self.world.player_stats_available(site)
+                    } else {
+                        self.world.player_stats_service_available(site)
+                    };
+                    stats_available == Some(false)
+                        || (stats_available == Some(true)
+                            && self.world.player_stats_sink_ready(site))
+                } =>
             {
                 StateKind::Plain
             }
@@ -487,13 +514,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             "STU_B7D2C9C0" => StateKind::DisplayName { binding: None },
             "STU_E56BA8D8" if registration.shape(node.is_networked() && node.remote == -1) => {
-                StateKind::TargetTag { effect: None }
+                StateKind::TargetTag {
+                    effect: None,
+                    target_generation: None,
+                }
             }
             "STU_160F2578"
                 if registration.shape(
                     static_target_operand(node).is_some()
                         || participant_filter(node).is_some()
-                        || excluded_target_tags(node).is_some(),
+                        || excluded_target_tags(node).is_some()
+                        || required_target_operands(node).is_some(),
                 ) =>
             {
                 StateKind::Plain
@@ -513,11 +544,23 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             {
                 StateKind::BossPauseReceiver { receiving: false }
             }
+            "STUStatescriptStateGameMessageEntry"
+                if self
+                    .world
+                    .persistent_message_policy(self.site(id, node))
+                    .is_some()
+                    && crate::script_init::vm::message_state::receiver_shape(node) =>
+            {
+                StateKind::PersistentReceive { sender: 0 }
+            }
             "STUStatescriptStateGameMessageEntry" => StateKind::MessageIdle,
             "STUStatescriptStateWait" if registration.shape(is_elapsed_wait(node)) => {
                 StateKind::Wait
             }
-            "STUStatescriptStateShockwave" => StateKind::Shockwave { managed: false },
+            "STUStatescriptStateShockwave" => StateKind::Shockwave {
+                managed: false,
+                traveled: 0.0,
+            },
             "STU_861D9015" => StateKind::SprayPlacement(None),
             "STU_4C96470A" => StateKind::PlacementSelector {
                 confirmed: false,
@@ -572,11 +615,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 StateKind::Plain
             }
             "STUStatescriptStatePhysicsExplosion" => {
-                if generic_player && node.is_state() {
+                let site = self.site(id, node);
+                if node.is_state()
+                    && (generic_player || self.world.admits_dynamic_physics_explosion(site))
+                {
                     StateKind::PhysicsExplosion
                 } else if registration.shape(is_static_map_explosion(self.graph(id), node, key.raw))
                 {
-                    let site = self.site(id, node);
                     if self.world.has_dynamic_map_rigid_bodies(site) != Some(false) {
                         self.report(site, Issue::UnsupportedState(node.class.clone()));
                         return Some(None);
@@ -658,6 +703,22 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         next_sample: self.machine.frame,
                     }
                 } else if registration.shape(
+                    node.tagged_placement_radius().is_some()
+                        || (node.radius_sight_profile().is_some()
+                            && self
+                                .world
+                                .admits_profiled_radius_targets(self.site(key.instance, node)))
+                        || (node.tracks_placed_actor_radius()
+                            && self
+                                .world
+                                .placed_radius_sample(
+                                    self.site(key.instance, node),
+                                    self.machine.now_ms,
+                                )
+                                .is_some()),
+                ) {
+                    StateKind::GenericTrackedTargets
+                } else if registration.shape(
                     node.contact_volume_bindings().is_some()
                         || (!generic_player
                             && !field(&node.fields, "m_1B89EA79").is_null()
@@ -733,6 +794,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     return None;
                 }
             }
+            "STU_431F3FCC"
+                if registration.shape(
+                    node.field("m_A76A8CF6.m_A76A8CF6")
+                        .and_then(asset_guid)
+                        .is_some_and(|effect| {
+                            self.world.admits_target_status(self.site(id, node), effect)
+                        }),
+                ) =>
+            {
+                StateKind::TargetAura { effect: 0 }
+            }
             "STU_431F3FCC" => {
                 if node.server_only {
                     StateKind::Plain
@@ -768,9 +840,12 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_E3CEF6B9" if registration.shape(is_literal_frame_wait(node)) => {
                 StateKind::WaitFrames { target: 0 }
             }
-            "STU_38EE1100" if persistent_message(node).is_some() => {
-                let topic = persistent_message(node).expect("checked persistent message");
-                StateKind::PersistentSend(topic)
+            "STU_38EE1100"
+                if self.world.samples_room_publications() && persistent_message(node).is_some() =>
+            {
+                StateKind::PersistentSend(
+                    persistent_message(node).expect("checked persistent message"),
+                )
             }
             "STU_38EE1100"
                 if node.game_message_id().is_some_and(|topic| {
@@ -798,7 +873,26 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 }
                 StateKind::ProjectedSelfSend
             }
-            "STU_38EE1100" => StateKind::SendMessage,
+            "STU_38EE1100"
+                if self
+                    .world
+                    .persistent_message_policy(self.site(id, node))
+                    .is_some()
+                    && crate::script_init::vm::message_state::sender_shape(node) =>
+            {
+                StateKind::PersistentMessageSend
+            }
+            "STU_38EE1100" => {
+                match sampled_room_publication(node, |topic| {
+                    self.world.samples_synchronized_room_publication(topic)
+                })
+                .filter(|_| self.world.samples_room_publications())
+                {
+                    Some(topic) => StateKind::PersistentSend(topic),
+                    None => persistent_message(node)
+                        .map_or(StateKind::SendMessage, StateKind::PersistentSend),
+                }
+            }
             // The hook line's presentation attachment state (remote mirror;
             // the effect/hardpoint operands ride the ring): same no-server-
             // presentation behaviour as a plain cosmetic entity state, and
@@ -844,6 +938,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_BA2FCDEB" if node.is_state() => StateKind::SpawnSearch,
             "STU_5E805B5A" if node.is_state() => StateKind::RecentInput,
             "STU_0A6BE10E" if living_body_array_shape(node) => StateKind::LivingBodyArray,
+            "STU_0A6BE10E" if node.is_state() && self.world.samples_room_publications() => {
+                StateKind::FilterArray
+            }
             "STU_0A6BE10E" if node.is_state() => StateKind::Plain,
             "STUStatescriptStateWeaponVolley" => StateKind::WeaponVolley {
                 volleys: 1,
@@ -871,7 +968,8 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                             && !field(field(&node.fields, "m_modifyHealth"), "m_loadout")
                                 .is_null())) =>
             {
-                let continuous = field(&node.fields, "m_7B2B3F5C").as_u64() == Some(1);
+                let continuous = field(&node.fields, "m_7B2B3F5C").as_u64() == Some(1)
+                    || crate::script_init::vm::effects::timed_health_spread(node);
                 let on_enter = !continuous
                     && matches!(field(&node.fields, "m_DD792FF0").as_u64(), Some(1 | 3));
                 StateKind::GenericModifyHealth {
@@ -893,6 +991,8 @@ fn classify_generic_player_state(node: &Node) -> Option<StateKind> {
         "STUStatescriptStateDeflectProjectiles" => StateKind::DeflectProjectiles {
             reflect: false,
             half_angle_deg: 90.0,
+            range: 0.0,
+            width: 0.0,
         },
         "STU_23A00A53"
             if node.contact_volume_bindings().is_none()
@@ -921,12 +1021,16 @@ fn classify_generic_player_state(node: &Node) -> Option<StateKind> {
             }
         }
         "STU_C1BA7545" => StateKind::KinematicsControl { mode: 1 },
-        "STU_582E0D5F" => StateKind::KinematicsControl { mode: 2 },
         "STU_FBFF5DE7" => StateKind::KinematicsControl { mode: 3 },
         "STU_4773DA56" => StateKind::KinematicsControl { mode: 4 },
         "STU_C168636D" => StateKind::KinematicsControl { mode: 5 },
-        "STU_54A1A6B6" => StateKind::KinematicsControl { mode: 6 },
+        // native 104319 910050/803BD0 updates a model pose record without a physical impulse.
+        "STU_54A1A6B6" => StateKind::Plain,
         "STU_EF4C12FB" => StateKind::KinematicsControl { mode: 7 },
+        "STU_1E356736" if crate::script_init::shapes::is_zero_motion_curve(node) => {
+            // its impulse comes from the preceding authored velocity action.
+            StateKind::Plain
+        }
         "STU_6154B909" | "STU_1E356736" => StateKind::KinematicsControl { mode: 8 },
         "STU_D09BD154" => StateKind::Plain,
         "STU_43DB06B1" | "STU_41484EE1" | "STU_6C7C71D8" | "STU_C3CA88AA" => {

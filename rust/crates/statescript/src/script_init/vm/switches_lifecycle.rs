@@ -334,21 +334,19 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             Some(key),
         )?;
         let cases = array_field(&node.fields, "m_05706D1C");
-        // Retail `m_F0F0720B == 1` marks a 0-based indexed switch (e.g. Brigitte
-        // LMB alternating swings `1248:81`, Sigma LMB `187F:62`) where every case
-        // row has `m_value: null` and the integer value selects `cases[index]`.
-        if field(&node.fields, "m_F0F0720B").as_u64() == Some(1) {
-            let idx = script_expr::to_int(&value, -1);
-            if idx >= 0 {
-                let idx = idx as usize;
-                if cases.get(idx).is_some_and(Json::is_object) {
-                    return Some(Some(idx));
-                }
-            }
-            return Some(None);
+        // Retail state switches can carry the indexed flag alongside
+        // explicit case operands. Only empty-operand tables use positions.
+        if field(&node.fields, "m_F0F0720B").as_u64() == Some(1)
+            && cases.iter().all(|case| field(case, "m_value").is_null())
+        {
+            let index = usize::try_from(script_expr::to_int(&value, -1)).ok();
+            return Some(index.filter(|&index| cases.get(index).is_some_and(Json::is_object)));
         }
         for (index, case) in cases.iter().enumerate() {
-            if case.is_object() {
+            if case.is_object()
+                && (!field(case, "m_value").is_null()
+                    || node.links(&case_path(Some(index))).next().is_some())
+            {
                 let candidate = self.evaluate(key.instance, node, field(case, "m_value"), None)?;
                 if equal(&value, &candidate) {
                     return Some(Some(index));
@@ -574,6 +572,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         self.exit_subgraph(id, node, "m_subgraphPlug", depth + 1)?;
         match kind {
+            StateKind::RailDrive => self.publish_rail_speed(key, node, None),
             StateKind::VoiceStimulus => {
                 self.world.voice_context(self.site(id, node));
             }
@@ -643,7 +642,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             StateKind::Shockwave { .. } => {
                 if let Some(state) = self.state_mut(key) {
                     state.ground_wave = None;
-                    state.kind = StateKind::Shockwave { managed: false };
+                    state.kind = StateKind::Shockwave {
+                        managed: false,
+                        traveled: 0.0,
+                    };
                 }
             }
             StateKind::PlacementSelector { .. } => {
@@ -661,6 +663,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             StateKind::TargetTag {
                 effect: Some(effect),
+                ..
             } => {
                 self.world
                     .set_target_tag_effect(self.site(id, node), effect, false);
@@ -682,8 +685,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.world.set_deflect_state(self.site(id, node), None);
             }
             StateKind::TargetAura { effect } => {
-                self.world
-                    .set_target_aura(self.site(id, node), &[], effect, None, 0);
+                self.clear_target_aura(self.site(id, node), effect);
+            }
+            StateKind::WallClimb => {
+                if !(node.class == "STU_798B41F4"
+                    && configured(node, "m_BA4F8248")
+                    && configured(node, "m_24680BA9"))
+                {
+                    self.clear_wall_climb(key, node)?;
+                }
             }
             StateKind::Grapple => {
                 if let Some(state) = self.state_mut(key) {
@@ -707,6 +717,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .movement_modifiers
                     .retain(|entry, _| entry.instance != key.instance || entry.state != key.raw);
             }
+            StateKind::CameraOrbit(_) => {}
             StateKind::ModifierControl { blocks_input: true } => {
                 self.machine.control_blocked = false;
             }
@@ -735,9 +746,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.retain_target_children(key, &[])?;
             }
             StateKind::SubScript { child: Some(child) } => self.destroy(child)?,
-            StateKind::MessageIdle | StateKind::BossPauseReceiver { .. } => {
+            StateKind::PersistentMessageSend => self.clear_persistent_sender(key, node),
+            StateKind::MessageIdle
+            | StateKind::PersistentReceive { .. }
+            | StateKind::BossPauseReceiver { .. } => {
                 self.exit_subgraph(id, node, "m_33DA5163", depth + 1)?;
                 self.exit_subgraph(id, node, "m_452862E6", depth + 1)?;
+                self.restore_room_subscription(key)?;
             }
             StateKind::AiCandidate { selected: true } => {
                 self.exit_subgraph(id, node, "m_6F92F4BD", depth + 1)?;
@@ -774,6 +789,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         state.active = false;
         state.ending = false;
+        state.teleport_end_ms = None;
         state.pending_change = false;
         state.pending_timer = false;
         state.delayed_timers = [false; 2];
@@ -802,7 +818,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             state.kind = StateKind::DisplayName { binding: None };
         }
         if matches!(kind, StateKind::TargetTag { .. }) {
-            state.kind = StateKind::TargetTag { effect: None };
+            state.kind = StateKind::TargetTag {
+                effect: None,
+                target_generation: None,
+            };
         }
         if matches!(kind, StateKind::AiWeaponOverride { .. }) {
             state.kind = StateKind::AiWeaponOverride { record: None };
@@ -831,6 +850,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 under: false,
             };
         }
+        self.machine
+            .priority_watches
+            .retain(|(_, watcher)| *watcher != key);
         if let Some(watched_vars) = self.machine.state_watches.remove(&key) {
             for var_key in watched_vars {
                 if let Some(watchers) = self.machine.watchers.get_mut(&var_key) {
@@ -1000,7 +1022,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                                 | StateKind::ModifierControl { blocks_input: true }
                                 | StateKind::EntityStatus { mode: 1 }
                                 | StateKind::DisplayName { binding: Some(_) }
-                                | StateKind::TargetTag { effect: Some(_) }
+                                | StateKind::TargetTag {
+                                    effect: Some(_),
+                                    ..
+                                }
                                 | StateKind::AiWeaponOverride { record: Some(_) }
                                 | StateKind::AiControlOverride { record: Some(_) }
                                 | StateKind::AiFacing(Some(_))
@@ -1100,6 +1125,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         .set_display_name(self.site(id, node), entity, name, false);
                 } else if let StateKind::TargetTag {
                     effect: Some(effect),
+                    ..
                 } = kind
                 {
                     let node = self.graph(id).state(usize::from(raw)).expect("target tag");
@@ -1135,8 +1161,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         .graph(id)
                         .state(usize::from(raw))
                         .expect("target aura state");
-                    self.world
-                        .set_target_aura(self.site(id, node), &[], effect, None, 0);
+                    self.clear_target_aura(self.site(id, node), effect);
                 } else if matches!(kind, StateKind::BallRoll { .. }) {
                     let node = self
                         .graph(id)
@@ -1165,7 +1190,18 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             self.detach_actor_target_guard(id);
             self.machine.snapshot_dirty = true;
+            let subscriptions: Vec<_> = self
+                .machine
+                .room_subscriptions
+                .keys()
+                .filter(|key| key.instance == id)
+                .copied()
+                .collect();
+            for key in subscriptions {
+                self.restore_room_subscription(key)?;
+            }
             self.machine.snapshot.instances.shift_remove(&id);
+            self.machine.node_scopes.remove(&id);
             self.machine
                 .movement_modifiers
                 .retain(|key, _| key.instance != id);
@@ -1191,6 +1227,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.machine
                 .state_foreign_watches
                 .retain(|watcher, _| watcher.instance != id);
+            self.machine.priority_watches.retain(|(variable, watcher)| {
+                watcher.instance != id
+                    && !matches!(*variable, VarKey::Instance(instance, _) if instance == id)
+            });
             self.machine.watchers.retain(|key, watchers| {
                 if matches!(key, VarKey::Instance(instance, _) if *instance == id) {
                     return false;

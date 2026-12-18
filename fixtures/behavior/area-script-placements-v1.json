@@ -1,0 +1,46 @@
+{
+  "contract": "area-script-placements",
+  "version": 1,
+  "scope": "Rust asset generation from synthetic STU and map placements",
+  "input": {
+    "mode_graph": 701,
+    "broadcasts": [[21, false], [22, true]],
+    "area_uuid": [1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    "box": [0, 0, 0, 1, 7, 8, 9, 3, 4, 5],
+    "tracker": 101,
+    "client_tracker": 102,
+    "unrelated_area_condition": 103,
+    "receivers": [
+      {"graph": 201, "topic": 21, "remote": 0},
+      {"graph": 202, "topic": 22, "remote": 0},
+      {"graph": 203, "topic": 21, "remote": -1},
+      {"graph": 204, "topic": 21, "remote": 0, "client_entry": true},
+      {"graph": 205, "topic": 21, "remote": 0, "client_branch": true},
+      {"graph": 206, "topic": 21, "remote": 0, "detached": true},
+      {"graph": 207, "topic": 21, "remote": 0, "server_effect": true}
+    ],
+    "placements": [
+      {"graph": 101, "identifier": 8, "area": true, "definition_default": 5, "override": 13},
+      {"graph": 201},
+      {"graph": 202},
+      {"graph": 203},
+      {"graph": 204},
+      {"graph": 205},
+      {"graph": 206},
+      {"graph": 207},
+      {"graph": 101},
+      {"graph": 101, "area": true, "client": true},
+      {"graph": 102, "area": true},
+      {"graph": 103, "area": true},
+      {"graph": 201, "identifier": 9}
+    ]
+  },
+  "expected": {
+    "matching_topics": [21],
+    "placeables": [50, 51],
+    "graph_roots": [101, 201],
+    "tracker_override": 13,
+    "wrong_mode_placeables": 0,
+    "wrong_topic_placeables": [50]
+  }
+}

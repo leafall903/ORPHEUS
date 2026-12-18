@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "case_id": "room-spawn-placement-tags.synthetic.v1",
+  "target_build": 104319,
+  "source": {
+    "basis": "Synthetic placements matching the spawn tag rows from build_map_entry and the tag operands of the 104319 respawn selector"
+  },
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "map_catalog": {
+      "0x80": {
+        "name": "Fixture Arena",
+        "modes": ["21", "22"],
+        "placeables": [12, 14, 15, 16, 20],
+        "placeables_by_mode": {"21": [3, 10, 12, 15, 16, 20]},
+        "spawns": [
+          {"team": 0, "placeable": 12, "position": [1, 0, 0], "tags": ["0x0D6000000000D821"]},
+          {"team": 1, "placeable": 10, "position": [2, 0, 0], "tags": ["0x0D6000000000D821", "0x0D6000000000D821"]},
+          {"team": 1, "placeable": 14, "position": [3, 0, 0], "tags": ["0x0D6000000000D821"]},
+          {"team": 0, "placeable": 15, "position": [4, 0, 0], "tags": ["0x0D6000000000D821"], "ffa": true},
+          {"team": 1, "placeable": 16, "position": [5, 0, 0]},
+          {"team": 0, "position": [6, 0, 0], "tags": ["0x0D6000000000D821"]}
+        ]
+      }
+    },
+    "tag": 963770320257341473,
+    "areas": [
+      {"placeable": 20, "position": [0, 0, 0], "trigger_boxes": [], "target_tags": [963770320257341473], "script_bindings": []}
+    ]
+  },
+  "expected": {
+    "area_targets": [20],
+    "mode_collections": {"21": [10, 12, 20], "22": [12, 14, 20]}
+  }
+}

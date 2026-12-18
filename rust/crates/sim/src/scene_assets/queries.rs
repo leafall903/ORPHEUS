@@ -61,6 +61,10 @@ impl<'a> BotQueries<'a> {
         self
     }
 
+    pub(crate) fn ground_triangles(&self) -> &TriangleIndex {
+        self.ground.triangles()
+    }
+
     pub fn free_for_all(&self) -> bool {
         self.free_for_all
     }
@@ -69,10 +73,37 @@ impl<'a> BotQueries<'a> {
         self.attach_bot_mover(bot, MOVER_CATEGORY)
     }
 
-    pub fn step_ai_walk(&self, bot: &mut Bot, tick: u32, destination: Vec3, speed: f64) {
+    #[allow(dead_code)]
+    pub(crate) fn summoned_mover(
+        &self,
+        settings: crate::mover_settings::MoverSettings,
+        team: u8,
+        position: Vec3,
+        yaw: i32,
+    ) -> Option<crate::mover::Mover> {
+        let mut mover = crate::mover::Mover::new(
+            settings,
+            Arc::clone(self.contacts?),
+            position,
+            yaw,
+            mover_category_for_team(self.free_for_all, team),
+        )
+        .ok()?;
+        if let Some(breakables) = self.breakables {
+            mover.set_breakables(Arc::clone(breakables));
+        }
+        Some(mover)
+    }
+
+    pub fn ensure_bot_mover(&self, bot: &mut Bot) -> bool {
         let category = mover_category_for_team(self.free_for_all, bot.spawn.team);
-        if bot.has_collision() || self.attach_bot_mover(bot, category) {
+        bot.has_collision() || self.attach_bot_mover(bot, category)
+    }
+
+    pub fn step_ai_walk(&self, bot: &mut Bot, tick: u32, destination: Vec3, speed: f64) {
+        if self.ensure_bot_mover(bot) {
             let body = bot.spawn.body;
+            let category = mover_category_for_team(self.free_for_all, bot.spawn.team);
             bot.follow_walk_request(tick, destination, speed, |start| {
                 self.plan_walk(body, category, start, destination)
             });

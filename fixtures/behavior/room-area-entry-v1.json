@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "case_id": "room-area-entry-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": "Prepared arena rules and a scoped ordinary mode entry through anchor collection. The linked states beyond that path remain inactive.",
+  "input": {
+    "mode": "0x0230000000000020",
+    "arenas": [
+      {"map": "0x08000000000006B3", "preplaced": null, "anchors": 15, "first": 150},
+      {"map": "0x0800000000000CEB", "preplaced": 93, "anchors": 12, "first": 124}
+    ],
+    "rules": [
+      {"map": [], "mode": [], "seconds": 240, "lead": 5},
+      {"map": [[11024, 180]], "mode": [[11024, 120], [29232, 3]], "seconds": 180, "lead": 3}
+    ]
+  },
+  "expected": {
+    "entry_rid": 65,
+    "live_tag": "0x0D600000000002F7",
+    "anchor_tag": "0x0D600000000002F8",
+    "definition": "0x04000000000015DE",
+    "outside_states": 5,
+    "duration_variable": 9265,
+    "lead_variable": 11301,
+    "definition_variable": 7877
+  }
+}

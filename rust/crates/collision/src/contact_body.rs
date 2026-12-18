@@ -84,6 +84,10 @@ impl CharacterBody {
         self.breakables = Some(breakables);
     }
 
+    pub fn breakables(&self) -> Option<&BreakableState> {
+        self.breakables.as_deref()
+    }
+
     pub fn set_contact_layer(&mut self, world: Arc<ContactWorld>) {
         if Arc::ptr_eq(&self.world, &world) {
             return;
@@ -104,12 +108,29 @@ impl CharacterBody {
         self.pose
     }
 
+    /// Planes that constrained the last capsule move.
+    pub fn last_move_planes(&self) -> &[ContactPlane] {
+        &self.planes
+    }
+
     pub fn radius(&self) -> f32 {
         self.pose.radius
     }
 
     pub fn world(&self) -> &ContactWorld {
         &self.world
+    }
+
+    /// The static collision category shared by this body and its query probes.
+    pub fn collision_category(&self) -> u16 {
+        self.category
+    }
+
+    /// Create an independent query shape without changing this body's capsule.
+    pub fn fresh_capsule(&self, pose: CapsulePose) -> Self {
+        let mut body = Self::new(Arc::clone(&self.world), pose, self.category);
+        body.breakables = self.breakables.clone();
+        body
     }
 
     /// Create the same capsule at a new origin with fresh contact state.

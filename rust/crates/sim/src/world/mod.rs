@@ -27,6 +27,7 @@ pub const SKIN_THEME: u8 = 0x40;
 pub const POOLS: usize = 16;
 
 pub use orpheus_core::{Movement, NO_INPUT};
+pub const KEEP_MOVEMENT_ROTATION: u32 = 0x0100_0000;
 pub const CREATE_BASE: u32 = u32::MAX;
 pub const ANGLE_UNITS: f64 = 65536.0 / std::f64::consts::TAU;
 pub(crate) const GMP_STATS_FIELDS: usize = 45;
@@ -518,10 +519,13 @@ pub fn write_movement(
         }
     }
     out.bits(0, 9)?;
+    // Legacy Create attachments use the entity root. An authored relative
+    // model control additionally preserves the named bone for animated lookup.
+    let parent = state.parent.or_else(|| parent.map(|entity| (entity, 0)));
     out.bit(parent.is_some());
-    if let Some(parent) = parent {
-        out.bits(u64::from(parent), 32)?;
-        out.bits(0, 32)?; // Scene-node matrix index.
+    if let Some((entity, bone)) = parent {
+        out.bits(u64::from(entity), 32)?;
+        out.bits(u64::from(bone), 32)?;
     }
     delta(out, i64::from(state.spring[0]), &[8, 12, 17])?;
     delta(out, speed, &[8, 10, 24])?;
@@ -573,6 +577,7 @@ pub struct Create {
     pub frame_lead: Option<u32>,
     pub skin: SkinTheme,
     pub movement_parent: Option<u32>,
+    pub scale: Option<[f32; 3]>,
 }
 
 impl Create {
@@ -588,6 +593,7 @@ impl Create {
             frame_lead: None,
             skin: SkinTheme::default(),
             movement_parent: None,
+            scale: None,
         }
     }
 }
@@ -619,8 +625,9 @@ fn create_at(origin: usize, entity: &Create, tick: Option<u32>) -> Result<BitWri
         }
     }
     if flags & (WITH_TRANSFORM | WITH_SCALE) != 0 {
-        for _ in 0..3 {
-            out.f32(1.0);
+        let scale = entity.scale.unwrap_or([1.0; 3]);
+        for axis in scale {
+            out.f32(axis);
         }
     }
     if let Some(movement) = &entity.movement {
@@ -735,6 +742,17 @@ pub fn frame(
     unreliable: &[EncodedMessage],
     entities: &[&EntityUpdate],
 ) -> Result<Vec<u8>, WorldError> {
+    frame_with_fractures(tick, ack, reliable, unreliable, entities, &[])
+}
+
+fn frame_with_fractures(
+    tick: u32,
+    ack: u32,
+    reliable: &[(u32, EncodedMessage)],
+    unreliable: &[EncodedMessage],
+    entities: &[&EntityUpdate],
+    fractures: &[(u8, u8)],
+) -> Result<Vec<u8>, WorldError> {
     if entities.len() > MAX_ENTITY_RECORDS {
         return Err(WorldError::TooManyEntities);
     }
@@ -745,7 +763,13 @@ pub fn frame(
     out.bits(0, 4)?;
     out.bit(false); // No ping time.
     out.bit(true); // Keep channel 4.
-    out.bit(false); // Empty channel 5.
+    // Channel 5 sends absolute masks, with one bit per intact fracture zone.
+    for &(index, intact) in fractures {
+        out.bit(true);
+        out.bits(u64::from(index), 8)?;
+        out.bits(u64::from(intact), 8)?;
+    }
+    out.bit(false);
     out.bits(entities.len() as u64, 7)?;
     for entity in entities {
         write_entity(&mut out, entity, tick)?;
@@ -761,6 +785,9 @@ pub struct FrameCandidates<'a, Queued = EntityUpdate> {
     pub movements: &'a [EntityUpdate],
     /// The final movement, if present, corrects the owner.
     pub owner_correction: bool,
+    /// Number of trailing `movements` entries (ending with `own` when present)
+    /// to rescue under `MAX_PAYLOAD` / `MAX_ENTITY_RECORDS` congestion.
+    pub priority_movements: usize,
     pub reliable_only: bool,
 }
 
@@ -770,6 +797,7 @@ pub struct SelectedFrame<'a> {
     pub reliable_count: usize,
     pub unreliable_count: usize,
     pub entities: Vec<&'a EntityUpdate>,
+    pub(crate) fracture_count: usize,
 }
 
 /// Fit candidates in channel priority order. This only selects a payload.
@@ -779,6 +807,14 @@ pub fn select_frame<'a, Queued: Borrow<EntityUpdate>>(
     candidates: FrameCandidates<'a, Queued>,
     ack_for_records: impl Fn(&[&EntityUpdate]) -> u32,
 ) -> Result<SelectedFrame<'a>, WorldError> {
+    select_frame_with_fractures(candidates, ack_for_records, &[])
+}
+
+pub(crate) fn select_frame_with_fractures<'a, Queued: Borrow<EntityUpdate>>(
+    candidates: FrameCandidates<'a, Queued>,
+    ack_for_records: impl Fn(&[&EntityUpdate]) -> u32,
+    fractures: &[(u8, u8)],
+) -> Result<SelectedFrame<'a>, WorldError> {
     let FrameCandidates {
         tick,
         reliable,
@@ -786,6 +822,7 @@ pub fn select_frame<'a, Queued: Borrow<EntityUpdate>>(
         queued,
         movements,
         owner_correction,
+        priority_movements,
         reliable_only,
     } = candidates;
     let mut reliable = &reliable[..reliable.len().min(MAX_PER_KIND)];
@@ -845,30 +882,72 @@ pub fn select_frame<'a, Queued: Borrow<EntityUpdate>>(
             entities.truncate(entities.len() / 2);
         }
     }
-    let own = if owner_correction && !reliable_only {
-        movements.last()
+    let rescue_count = if reliable_only {
+        0
     } else {
-        None
+        priority_movements
+            .max(usize::from(owner_correction))
+            .min(movements.len())
     };
-    if let Some(own) = own {
+    if rescue_count > 0 {
         let prefix = queued.len();
-        if prefix <= entities.len() && !entities.iter().any(|record| std::ptr::eq(*record, own)) {
-            let mut keep = entities.len().min(MAX_ENTITY_RECORDS - 1);
-            while keep >= prefix {
-                let mut records = entities[..keep].to_vec();
-                records.push(own);
-                let Ok(attempt) = encode(reliable, unreliable, &records) else {
-                    break; // Preserve the already validated packet.
-                };
-                if attempt.len() <= MAX_PAYLOAD {
-                    entities = records;
-                    payload = attempt;
-                    break;
+        let mut rescued_count = 0usize;
+        for priority in movements[movements.len() - rescue_count..].iter().rev() {
+            if entities
+                .iter()
+                .any(|record| std::ptr::eq(*record, priority))
+            {
+                continue;
+            }
+            let base_len = entities.len().saturating_sub(rescued_count);
+            if MAX_ENTITY_RECORDS <= rescued_count + 1 {
+                break;
+            }
+            let max_keep = base_len.min(MAX_ENTITY_RECORDS - 1 - rescued_count);
+            if prefix <= base_len {
+                let mut keep = max_keep;
+                while keep >= prefix {
+                    let mut records = entities[..keep].to_vec();
+                    records.push(priority);
+                    records.extend_from_slice(&entities[base_len..]);
+                    let Ok(attempt) = encode(reliable, unreliable, &records) else {
+                        break; // Preserve the already validated packet.
+                    };
+                    if attempt.len() <= MAX_PAYLOAD {
+                        entities = records;
+                        payload = attempt;
+                        rescued_count += 1;
+                        break;
+                    }
+                    if keep == prefix {
+                        break;
+                    }
+                    keep = prefix + (keep - prefix) / 2;
                 }
-                if keep == prefix {
-                    break;
+            } else {
+                // Queued updates already overflowed MAX_PAYLOAD and were trimmed
+                // below `prefix`. Keep the trimmed FIFO prefix in order and use
+                // remaining datagram headroom so the local player's pose and any
+                // detached player-owned movers are not starved during bursts.
+                let min_keep = usize::from(base_len > 1);
+                let mut keep = max_keep;
+                loop {
+                    let mut records = entities[..keep].to_vec();
+                    records.push(priority);
+                    records.extend_from_slice(&entities[base_len..]);
+                    if let Ok(attempt) = encode(reliable, unreliable, &records) {
+                        if attempt.len() <= MAX_PAYLOAD {
+                            entities = records;
+                            payload = attempt;
+                            rescued_count += 1;
+                            break;
+                        }
+                    }
+                    if keep <= min_keep {
+                        break;
+                    }
+                    keep -= 1;
                 }
-                keep = prefix + (keep - prefix) / 2;
             }
         }
     }
@@ -880,11 +959,35 @@ pub fn select_frame<'a, Queued: Borrow<EntityUpdate>>(
     {
         return Err(WorldError::QueuedDataDoesNotFit);
     }
+    let mut fracture_count = if reliable_only || fractures.is_empty() {
+        0
+    } else {
+        // The size in bytes has up to seven unused bits in the last byte.
+        fractures
+            .len()
+            .min(((MAX_PAYLOAD - payload.len()) * 8 + 7) / 17)
+    };
+    while fracture_count != 0 {
+        let attempt = frame_with_fractures(
+            tick,
+            ack_for_records(&entities),
+            reliable,
+            unreliable,
+            &entities,
+            &fractures[..fracture_count],
+        )?;
+        if attempt.len() <= MAX_PAYLOAD {
+            payload = attempt;
+            break;
+        }
+        fracture_count -= 1;
+    }
     Ok(SelectedFrame {
         payload,
         reliable_count: reliable.len(),
         unreliable_count: unreliable.len(),
         entities,
+        fracture_count,
     })
 }
 

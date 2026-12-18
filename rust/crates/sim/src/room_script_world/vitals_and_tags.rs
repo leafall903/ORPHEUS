@@ -8,7 +8,7 @@ use serde_json::Value as Json;
 use super::RoomScriptWorld;
 use crate::{
     entity_script_host::EntityScriptHost,
-    game_combat::RoomSpatialFrame,
+    game_combat::{RoomSpatialFrame, dynamic_definitions},
     script_expr::{HealthQuery, SceneFilterPolicy},
     script_init::*,
     vitals::{Death, PoolKind},
@@ -94,6 +94,22 @@ impl RoomScriptWorld<'_> {
         loadout: Option<u64>,
         tags: HitTags,
     ) -> bool {
+        if self
+            .publication_subject()
+            .is_some_and(|subject| subject.wire == site.entity)
+        {
+            if delta <= 0.0 || !delta.is_finite() || impulse.is_some() {
+                return false;
+            }
+            let frame = self
+                .world
+                .get::<super::components::RoomPublicationSample>(self.subject)
+                .map(|sample| Arc::clone(&sample.spatial));
+            return frame.as_deref().is_some_and(|frame| {
+                self.requests_mut()
+                    .is_some_and(|outbox| outbox.script_requests.queue_health(frame, target, delta))
+            });
+        }
         let Some(sub) = self.subject_comp() else {
             return false;
         };
@@ -108,7 +124,7 @@ impl RoomScriptWorld<'_> {
         let Some(outbox) = self.requests_mut() else {
             return false;
         };
-        if delta < 0.0 || (delta == 0.0 && impulse.is_some()) {
+        let queued = if delta < 0.0 || (delta == 0.0 && impulse.is_some()) {
             outbox.script_requests.queue_contact_damage_with_meta(
                 frame,
                 tick,
@@ -121,7 +137,15 @@ impl RoomScriptWorld<'_> {
             outbox.script_requests.queue_health(frame, target, delta)
         } else {
             false
+        };
+        if queued {
+            let context = outbox.projectile_amplification.clone();
+            let combat_owner = outbox.projectile_combat_owner;
+            outbox
+                .script_requests
+                .capture_last_projectile_context_for_owner(frame, context, combat_owner);
         }
+        queued
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -139,6 +163,10 @@ impl RoomScriptWorld<'_> {
             return self.owner_queue_modify_health_with_instigator(
                 site, instigator, target, delta, impulse, loadout, tags,
             );
+        }
+        if self.publication_subject().is_some() {
+            return self
+                .ecs_queue_modify_health_with_meta(site, target, delta, impulse, loadout, tags);
         }
         let Some(sub) = self.subject_comp() else {
             return false;
@@ -392,6 +420,62 @@ impl RoomScriptWorld<'_> {
         )
     }
 
+    pub(super) fn ecs_add_timed_health_pool(
+        &mut self,
+        site: Site,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity || !sub.pool_types_known {
+            return None;
+        }
+        self.vitals_comp_mut()?
+            .vitals
+            .add_timed_pool(kind, maximum, current)
+    }
+
+    pub(super) fn ecs_add_temporary_armour(
+        &mut self,
+        site: Site,
+        identifier: u64,
+        amount: f64,
+    ) -> Option<u32> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity {
+            return None;
+        }
+        self.vitals_comp_mut()?
+            .vitals
+            .add_temporary_armour(identifier, amount)
+    }
+
+    pub(super) fn ecs_temporary_armour_current(&self, site: Site, identifier: u64) -> Option<f64> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity {
+            return None;
+        }
+        Some(
+            self.vitals_comp()?
+                .vitals
+                .named_pool_current(PoolKind::Armour, identifier),
+        )
+    }
+
+    pub(super) fn ecs_drain_health_pool(
+        &mut self,
+        site: Site,
+        pool: u32,
+        amount: f64,
+    ) -> Option<f64> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity {
+            return None;
+        }
+        self.vitals_comp_mut()?.vitals.drain_pool(pool, amount)
+    }
+
     pub(super) fn ecs_health_pool_current(&self, site: Site, pool: u32) -> Option<f64> {
         let sub = self.subject_comp()?;
         if site.entity != sub.entity {
@@ -420,6 +504,14 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_has_target_tag(&self, site: Site, entity: u32, tag: u64) -> Option<bool> {
+        if self
+            .publication_subject()
+            .is_some_and(|subject| subject.wire == site.entity)
+        {
+            return self
+                .ecs_tagged_placements(site, tag)
+                .map(|entities| entities.contains(&entity));
+        }
         if self.npc_pair().is_some() {
             return self.npc_has_target_tag(site, entity, tag);
         }
@@ -465,10 +557,12 @@ impl RoomScriptWorld<'_> {
                         return Some(present);
                     }
                 }
-                if let Some(entities) = self.spatial_frame().and_then(|f| f.entity_facts()) {
-                    if let Some(facts) = entities.get(&entity) {
-                        return facts.tags.presence(tag);
-                    }
+                if let Some(facts) = self
+                    .spatial_frame()
+                    .and_then(|f| f.entity_facts())
+                    .and_then(|entities| entities.get(&entity))
+                {
+                    return facts.tags.presence(tag);
                 }
                 if self.tags_mods().is_some_and(|t| {
                     t.spawned_possessables.contains_key(&entity)
@@ -478,7 +572,12 @@ impl RoomScriptWorld<'_> {
                     return Some(false);
                 }
             }
-            return None;
+            return self
+                .spatial_frame()?
+                .entity_facts()?
+                .get(&entity)?
+                .tags
+                .presence(tag);
         }
         if let Some(tags) = self.tags_mods() {
             if let Some(effect) = tags.target_tag_effects.presence(tag) {
@@ -566,10 +665,12 @@ impl RoomScriptWorld<'_> {
         targets: &[u32],
         effect: u64,
         param: Option<f64>,
+        parameters: &crate::script_wire::Variables,
         elapsed_ms: u64,
     ) -> bool {
         if self.owner_input().is_some() {
-            return self.owner_set_target_aura(site, targets, effect, param, elapsed_ms);
+            return self
+                .owner_set_target_aura(site, targets, effect, param, parameters, elapsed_ms);
         }
         let Some(sub) = self.subject_comp() else {
             return false;
@@ -628,6 +729,19 @@ impl RoomScriptWorld<'_> {
         site: Site,
         filter: &Json,
     ) -> Option<SceneFilterPolicy> {
+        // Placed and dynamic listeners use the same controlled-body predicate.
+        // Leave relationship and tag queries to their existing policies.
+        if (self.placement_sample(site).is_some()
+            || dynamic_definitions::subject_matches(self.world, site.entity, self.subject))
+            && filter["$"] == "STUConfigVarFilter"
+            && filter["m_84065FD1"].as_u64() == Some(CONTROLLED_BODY_MASK)
+            && ["m_27CF71D5", "m_66747E7D", "m_89831602"]
+                .iter()
+                .all(|&key| filter[key].is_null() || filter[key].as_u64() == Some(0))
+            && !filter["m_condition"].is_null()
+        {
+            return EntityScriptHost::decode_scene_filter_policy(filter, true);
+        }
         if self.npc_pair().is_some() {
             return self.npc_scene_filter_policy(site, filter);
         }
@@ -670,6 +784,29 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_entity_filter_flags(&self, site: Site, entity: u32) -> Option<u64> {
+        let dynamic = dynamic_definitions::subject_matches(self.world, site.entity, self.subject);
+        if dynamic {
+            if let Some(live) = dynamic_definitions::exists(self.world, entity) {
+                return live.then_some(0);
+            }
+        }
+        if dynamic
+            || self
+                .publication_subject()
+                .is_some_and(|s| s.wire == site.entity)
+        {
+            let frame = self.spatial_frame()?;
+            let flags = frame.actor_filter_flags(entity)?;
+            let controlled = (dynamic || self.placement_sample(site).is_some())
+                && frame
+                    .actor_controller(entity)
+                    .is_some_and(|owner| owner != 0);
+            return Some(if controlled {
+                flags | CONTROLLED_BODY_MASK
+            } else {
+                flags
+            });
+        }
         if self.npc_pair().is_some() {
             return self.npc_entity_filter_flags(entity);
         }
@@ -748,16 +885,99 @@ impl RoomScriptWorld<'_> {
             }
             return self.spatial_frame().is_some().then_some(false);
         }
-        if self.env().free_for_all {
-            return Some(source != target);
+        let own = if let Some(sub) = self.subject_comp() {
+            if site.entity != sub.entity {
+                return None;
+            }
+            sub.entity
+        } else if let Some((wire, _)) =
+            crate::game_combat::deployable_pet_wire_and_team(self.world, self.subject)
+        {
+            if site.entity != wire {
+                return None;
+            }
+            wire
+        } else {
+            let pub_sub = self.publication_subject()?;
+            if site.entity != pub_sub.wire {
+                return None;
+            }
+            pub_sub.wire
+        };
+        if source == 0 || target == 0 || source == target {
+            return Some(false);
         }
-        let source_team = self.resolve_entity_team(source)?;
-        let target_team = self.resolve_entity_team(target)?;
+        if self.env().free_for_all {
+            let known = |entity: u32| {
+                entity == own
+                    || self.spatial_frame().is_some_and(|frame| {
+                        frame.actor_alive(entity)
+                            || frame.candidates().iter().any(|c| c.entity == entity)
+                    })
+            };
+            return (known(source) && known(target)).then_some(source != target);
+        }
+        let source_team = self.resolve_entity_team(source).or_else(|| {
+            (source == own)
+                .then(|| {
+                    crate::game_combat::deployable_pet_wire_and_team(self.world, self.subject)
+                        .map(|(_, team)| team)
+                })
+                .flatten()
+        })?;
+        let target_team = self.resolve_entity_team(target).or_else(|| {
+            (target == own)
+                .then(|| {
+                    crate::game_combat::deployable_pet_wire_and_team(self.world, self.subject)
+                        .map(|(_, team)| team)
+                })
+                .flatten()
+        })?;
         Some(if option {
             source_team != target_team
         } else {
             source_team != target_team && source != target
         })
+    }
+
+    pub(super) fn ecs_entities_friendly(
+        &self,
+        site: Site,
+        source: u32,
+        target: u32,
+        option: bool,
+    ) -> Option<bool> {
+        if (self.owner_input().is_some() && !self.is_owner_site(site))
+            || self
+                .vitals_comp()
+                .is_some_and(|v| v.vitals.death().is_some())
+            || option
+        {
+            return None;
+        }
+        let own = if let Some(sub) = self.subject_comp() {
+            sub.entity
+        } else {
+            self.publication_subject()?.wire
+        };
+        if site.entity != own {
+            return None;
+        }
+        let known_actor = |entity: u32| {
+            entity == own
+                || self.spatial_frame().is_some_and(|frame| {
+                    frame.actor_alive(entity)
+                        && frame
+                            .candidates()
+                            .iter()
+                            .any(|actor| actor.entity == entity)
+                })
+        };
+        if !known_actor(source) || !known_actor(target) {
+            return None;
+        }
+        self.ecs_entities_hostile(site, source, target, false)
+            .map(|hostile| !hostile)
     }
 
     pub(super) fn ecs_settled_entities_hostile(
@@ -830,3 +1050,5 @@ impl RoomScriptWorld<'_> {
         self.env().spatial_frame.clone()
     }
 }
+
+const CONTROLLED_BODY_MASK: u64 = 1 << 18;

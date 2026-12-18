@@ -93,7 +93,7 @@ pub struct EncounterComponent {
     pub(crate) ready_message: u64,
     pub(crate) ready_parameter: u32,
     pub(crate) first_tick: Option<u32>,
-    pub(crate) ready_hero: Option<u64>,
+    pub(crate) ready_heroes: Vec<u64>,
     pub(crate) result_action: Option<Site>,
     pub(crate) screens_complete: bool,
     pub(crate) phase: EncounterPhase,
@@ -246,7 +246,7 @@ impl RoomSimulation {
             ready_message: registration.ready_message,
             ready_parameter: registration.ready_parameter,
             first_tick: None,
-            ready_hero: None,
+            ready_heroes: Vec::new(),
             result_action: registration.result_action,
             screens_complete: registration.screens_complete,
             phase,
@@ -463,6 +463,10 @@ impl RoomSimulation {
     #[cfg(test)]
     pub fn encounter_phase(&self) -> Option<EncounterPhase> {
         self.encounter_component().map(|encounter| encounter.phase)
+    }
+
+    pub fn encounter_defender_team(&self) -> Option<u8> {
+        self.encounter_component().map(|encounter| encounter.team)
     }
 
     pub fn encounter_boss_pause(&self) -> bool {
@@ -925,7 +929,7 @@ impl RoomSimulation {
         collision: &CollisionScene,
         spawn_mover: &MoverSettings,
         tick: u32,
-        hero: Option<u64>,
+        heroes: impl IntoIterator<Item = u64>,
     ) -> Result<(), CombatError> {
         self.validate_gate_and_encounter_handles()?;
         let (gate_handle, encounter_entity) = {
@@ -974,7 +978,7 @@ impl RoomSimulation {
             collision,
             spawn_mover,
             tick,
-            hero,
+            heroes,
         ) {
             Ok(()) => {
                 if let Ok(mut gate_entity) = self.world.get_entity_mut(gate_handle.entity) {
@@ -1008,7 +1012,7 @@ impl RoomSimulation {
         collision: &CollisionScene,
         spawn_mover: &MoverSettings,
         tick: u32,
-        hero: Option<u64>,
+        heroes: impl IntoIterator<Item = u64>,
     ) -> Result<(), InitFault> {
         // E1: advance room-relative encounter clock.
         let first = *encounter.first_tick.get_or_insert(tick);
@@ -1093,12 +1097,12 @@ impl RoomSimulation {
                 message.parameters,
             )?;
         }
-        // E8: notify encounter instance when a player hero becomes ready.
-        if let Some(hero) = hero.filter(|&hero| encounter.ready_hero != Some(hero)) {
-            // The persistent 0C8C receiver aggregates its 0C90 sender as an array.
+        // E8: deliver the current ready roster to the persistent receiver.
+        let heroes: Vec<_> = heroes.into_iter().collect();
+        if encounter.ready_heroes != heroes {
             let parameters = Variables::from([(
                 encounter.ready_parameter,
-                Value::Array(vec![Value::Asset(hero)]),
+                Value::Array(heroes.iter().copied().map(Value::Asset).collect()),
             )]);
             if encounter.script.queue_frame_message(
                 frame,
@@ -1107,7 +1111,7 @@ impl RoomSimulation {
                 parameters,
             )? != 0
             {
-                encounter.ready_hero = Some(hero);
+                encounter.ready_heroes = heroes;
             }
         }
         // E9: advance encounter mode script.

@@ -7,7 +7,7 @@ use std::{
     process::Command,
 };
 
-use orpheus::server::{Server, ServerConfig, bind_host};
+use orpheus::server::{Server, ServerConfig, bind_host, bind_host_or_wildcard};
 
 fn bin_output(args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_orpheus"))
@@ -104,4 +104,25 @@ fn start_bind_matrix(runtime: &Path, override_host: Option<Ipv4Addr>) {
     assert_eq!(server.game_addr().ip(), host);
     assert_eq!(server.stall_addr().ip(), host);
     assert_eq!(server.rpc_addr().ip(), host);
+}
+
+#[test]
+fn host_subcommand_accepts_wildcard_bind_and_game_host() {
+    assert_eq!(
+        bind_host_or_wildcard("0.0.0.0").unwrap(),
+        Ipv4Addr::UNSPECIFIED
+    );
+    let output = Command::new(env!("CARGO_BIN_EXE_orpheus"))
+        .env_remove("ORPHEUS_RUNTIME_DIR")
+        .args(["host", "--game-host", "play.example.com", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let stdout = String::from_utf8(output.stdout).unwrap();
+    assert!(stdout.contains("bind=0.0.0.0"));
+    assert!(stdout.contains("game_host=play.example.com"));
 }

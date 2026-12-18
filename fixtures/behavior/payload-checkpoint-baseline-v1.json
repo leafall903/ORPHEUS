@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-checkpoint-baseline",
+  "target_build": 104319,
+  "source": "Synthetic expectations for shared fields initialized by placed objective scripts",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "expected": {
+    "objective_kind": "0x0D80000000002933",
+    "escort": [[0, 240.0], [1, 150.0], [2, 90.0]],
+    "hybrid": [[1, 150.0], [2, 90.0]],
+    "hybrid_round_seconds": [180.0, 120.0]
+  }
+}

@@ -22,7 +22,15 @@ use crate::{
 };
 
 mod charge_receiver;
+mod launch_origin;
+mod projectile_expiry_profile;
 mod shield_presentation;
+
+impl PlayerBodyRuntime {
+    fn script_world(&mut self) -> crate::room_script_world::RoomScriptWorld<'_> {
+        crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject)
+    }
+}
 
 #[test]
 #[ignore = "requires separately prepared 104319 Junkenstein runtime"]
@@ -1277,9 +1285,40 @@ fn player_natives_follow_the_verified_owner_and_override_shapes() {
     );
 
     let ai = json!({"$":"STU_DB742151","m_entity":owner,"m_EE729DCB":0});
-    assert_eq!(evaluate(&mut runtime, &ai), Ok(Value::Entity(0)));
+    assert_eq!(
+        evaluate(&mut runtime, &ai),
+        Ok(Value::Entity(spawn.controller))
+    );
     let path = json!({"$":"STU_D3EB8D87","m_00903303":ai,"m_EE729DCB":0});
     assert_eq!(evaluate(&mut runtime, &path), Ok(Value::Bool(false)));
+    assert!(runtime.env().spatial_frame.is_none());
+    let site = Site {
+        entity: spawn.entity,
+        instance: 1,
+        graph: 42,
+        node: Some(0),
+    };
+    let mut host = runtime.script_world();
+    assert_eq!(
+        host.entity_variable(spawn.controller, 32581),
+        Some(Value::Null)
+    );
+    assert_eq!(host.entity_variable(spawn.controller + 0x100, 32581), None);
+    assert_eq!(
+        host.entity_component92(site, spawn.controller + 0x100),
+        None
+    );
+    let mut weapon = crate::script_init::AiWeaponOverride {
+        target: spawn.entity,
+        slot: 0,
+        identifier: 0x0d80_0000_0000_023a,
+        enabled: false,
+        priority: 2.0,
+        prefer_later: false,
+    };
+    assert_eq!(host.ai_weapon_override(site, weapon, true), Some(false));
+    weapon.target = spawn.controller + 0x100;
+    assert_eq!(host.ai_weapon_override(site, weapon, true), None);
     let other_path =
         json!({"$":"STU_D3EB8D87","m_00903303":{"$":"STU_DB742151","m_entity":dynamic}});
     assert_eq!(
@@ -1816,6 +1855,7 @@ fn entity_relations_resolve_only_the_active_player_pair() {
     let target = json!({"$":"STUConfigVarDynamic","m_identifier":400,"m_60DB8F99":true});
     let owner = json!({"$":"STU_F76C486C","m_D63CBEC2":target,"m_EE729DCB":0});
     let possessor = json!({"$":"STU_F7262B36","m_801B298F":target});
+    let primary_possessor = json!({"$":"STU_DB742151","m_entity":target});
     let body = json!({"$":"STU_0AC15F78","m_entity":target});
     let invalid_owner = json!({"$":"STU_F76C486C","m_D63CBEC2":target,"m_EE729DCB":1});
     let evaluate = |runtime: &mut PlayerBodyRuntime, config: &Json, target: Value| {
@@ -1863,6 +1903,19 @@ fn entity_relations_resolve_only_the_active_player_pair() {
         evaluate(&mut second, &possessor, Value::Entity(replacement.entity)),
         Ok(Value::Entity(spawn.controller))
     );
+    for (runtime, entity) in [
+        (&mut first, spawn.entity),
+        (&mut second, replacement.entity),
+    ] {
+        assert_eq!(
+            evaluate(runtime, &primary_possessor, Value::Entity(entity)),
+            Ok(Value::Entity(spawn.controller))
+        );
+        assert_eq!(
+            evaluate(runtime, &primary_possessor, Value::Entity(spawn.controller)),
+            Ok(Value::Entity(spawn.controller))
+        );
+    }
     for entity in [spawn.entity, spawn.controller, 0] {
         assert_eq!(
             evaluate(&mut second, &owner, Value::Entity(entity)),
@@ -2141,8 +2194,7 @@ fn owner_startup_evaluates_owned_entity_count_without_an_ai_controller() {
         "{:?}",
         snapshot.diagnostics
     );
-    // SetVar supplies integer zero as its initial accumulator. The unbound
-    // count leaves that value intact without looking up an ownership registry.
+    // The owner has no registered deployments before its first room sample.
     assert_eq!(snapshot.variables[&DESTINATION], Value::Integer(0));
 }
 
@@ -2708,6 +2760,113 @@ fn verified_body_starts_fresh_instances_and_advances_only_its_own_retail_clock()
         .unwrap();
     assert_eq!(first.pose().throttles, [0, 0]);
     assert_eq!(first.component.now_ms(), 202 * FRAME_MS - 1);
+}
+
+#[test]
+fn placement_area_reads_the_subject_attachment_without_eye_fallback() {
+    use crate::{
+        game_content::AreaScriptPlacement,
+        room_primitives::MAP_ENTITY_BIT,
+        room_script_world::components::{PlacementAreas, ScriptEnvResource},
+        script_init::{Component, MAX_INIT_WORK, Root},
+        script_wire::Variables,
+    };
+    use serde_json::json;
+    use std::sync::Arc;
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/owner-model-hardpoints-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["input"];
+    let body: crate::script_graph::Body = serde_json::from_value(serde_json::json!({
+        "name": "Synthetic model", "graphs": [], "weapons": [],
+        "model_hardpoints": input["model_hardpoints"],
+    }))
+    .unwrap();
+    let (factory, spawn) = fixture_body_factory();
+    let mut runtime = factory.start(spawn).unwrap();
+
+    let cases: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/statescript-placement-area-v1.json"
+    ))
+    .unwrap();
+    let probe = &cases["input"]["body_probe"];
+    let placement: AreaScriptPlacement = serde_json::from_value(probe["area"].clone()).unwrap();
+    let area = MAP_ENTITY_BIT | placement.placeable;
+    runtime.pose_mut().position = [3.0, 4.0, 5.0];
+    runtime.pose_mut().eye_position = Some([3.25, 4.75, 4.5]);
+    runtime
+        .ecs
+        .insert_resource(PlacementAreas::new(&[placement]));
+    let bundle = json!({
+        "version": 1, "bodies": {}, "missing": [],
+        "graphs": [{
+            "index": 1, "items": 2, "states": [], "entries": [0], "remote": [],
+            "sync_vars": [], "containers": {}, "unknown_nodes": [], "fields": {},
+            "header": {
+                "m_nodesBitCount": 4, "m_statesBitCount": 4,
+                "m_remoteSyncNodesBitCount": 4, "m_syncVarsBitCount": 4
+            },
+            "nodes": [
+                {"pos": 0, "rid": 0, "uid": 0, "remote": -1, "class": "STUStatescriptEntry",
+                 "client_only": false, "server_only": false,
+                 "fields": {"m_outPlug": {"$": "Plug", "links": [[1, "m_inPlug"]]}}},
+                {"pos": 1, "rid": 1, "uid": 1, "remote": -1,
+                 "client_only": false, "server_only": false,
+                 "class": "STUStatescriptActionSetVar", "fields": {
+                     "m_ADEB6E05": true,
+                     "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 60, "m_60DB8F99": true},
+                     "m_value": {
+                         "$": "STU_73E1C5F0",
+                         "m_entity": {"$": "STU_B5A0CAF0"},
+                         "m_A8D12F28": {
+                             "$": "STU_FC99C77E",
+                             "m_entity": {"$": "STUConfigVarDynamic", "m_identifier": 61, "m_60DB8F99": true},
+                             "m_hardPoint": {"$": "STUConfigVarHardPoint", "m_hardPoint": input["hardpoint"]}
+                         }
+                     }
+                 }}
+            ]
+        }]
+    });
+    let graphs = Arc::new(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap());
+
+    runtime
+        .ecs
+        .insert_resource(ScriptEnvResource::new(Arc::clone(&graphs), 0));
+    for case in probe["samples"].as_array().unwrap() {
+        runtime.pose_mut().movement.yaw = serde_json::from_value(case["yaw"].clone()).unwrap();
+        runtime.pose_mut().model_hardpoints = if case["model"].as_bool().unwrap() {
+            body.model_geometry(0)
+        } else {
+            assert_eq!(
+                runtime.script_world().body_eye_position(spawn.entity),
+                Some([3.25, 4.75, 4.5])
+            );
+            None
+        };
+        let component = Component::start(
+            Arc::clone(&graphs),
+            area,
+            Variables::from([(61, Value::Entity(spawn.entity))]),
+            vec![Root::new(1, 1)],
+            0,
+            &mut runtime.script_world(),
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        let snapshot = component.snapshot().unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            snapshot.variables.get(&60),
+            Some(&Value::Bool(case["inside"].as_bool().unwrap())),
+            "{case}"
+        );
+    }
 }
 
 #[test]
@@ -3279,6 +3438,14 @@ fn body_world_queries_only_expose_its_body_and_available_mode_variable_table() {
             .entity_variable(GAME_MODE_ENTITY, 2),
         Some(Value::Null)
     );
+    // A bound controller has a known, empty table even before the first sample.
+    assert_eq!(
+        runtime_tmp
+            .script_world()
+            .entity_variable(spawn.controller, 1),
+        Some(Value::Null)
+    );
+    runtime_tmp.subject_comp_mut().controller = spawn.controller + 1;
     for foreign in [0, spawn.controller, spawn.entity, spawn.entity + 1] {
         assert_eq!(runtime_tmp.script_world().entity_variable(foreign, 1), None);
     }
@@ -3590,6 +3757,26 @@ fn secondary_volley_uses_authored_projectile_and_owner_lease() {
     );
     assert_eq!(rocket.ballistics.direct.unwrap().amount, 40.0);
     assert_eq!(rocket.ballistics.blast.as_ref().unwrap().hit.amount, 80.0);
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/predicted-projectile-observer-v1.json"
+    ))
+    .unwrap();
+    assert!(
+        rocket.predicted,
+        "the owner keeps its native leased projectile"
+    );
+    let remote = rocket
+        .presentation
+        .as_ref()
+        .expect("predicted shots still need a remote launch");
+    assert_eq!(remote.skip_owner, contract["skip_owner"].as_bool().unwrap());
+    assert_eq!(remote.definition, FIXTURE_PROJECTILE_DEFINITION);
+    assert_eq!(
+        remote.volley.event, rocket.shot,
+        "remote launch must refer to the exact predicted volley"
+    );
+    assert_eq!(remote.origin, rocket.origin.map(|v| v as f32));
+    assert_eq!(remote.direction, rocket.direction);
     assert!(runtime.take_shots(Some(fire), &mover).is_empty());
 
     let encoder = runtime.encoder();
@@ -4432,6 +4619,7 @@ fn prepared_wheel_packet_bindings_reach_both_authored_handlers() {
         }
         let mut runtime = PlayerBodyRuntime {
             component,
+            room_membership: None,
             ecs,
             subject,
             codecs: Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap()),
@@ -4441,7 +4629,10 @@ fn prepared_wheel_packet_bindings_reach_both_authored_handlers() {
             wheel_delivery_frame: FIRST_TICK,
             charge_binding: None,
             continuous_corrections: false,
+            movement_blockers: Arc::new(std::collections::BTreeSet::new()),
+            drive_jump_cancelled: None,
             ult_charge_scale: 1.0,
+            ult_charge_inhibited: false,
         };
         assert_eq!(
             runtime.wheel_actions_available(),
@@ -5271,7 +5462,8 @@ fn prepared_soldier_starts_the_tagged_body_and_weapon_tree() {
     assert_eq!(
         target_tag.kind,
         StateKind::TargetTag {
-            effect: Some(effect)
+            effect: Some(effect),
+            target_generation: None,
         }
     );
     let site = Site {
@@ -6797,4 +6989,245 @@ fn corpse_retirement_on_alternate_body_queues_swap_to_primary() {
             .request_corpse_retirement(site, spawn.entity, false)
     );
     assert_eq!(runtime.tags_mods().pending_body_swap, Some(primary));
+}
+
+#[test]
+fn body_world_hardpoint_provider_preserves_selected_frame_and_body_yaw() {
+    let frame_case: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/hardpoint-frame-v1.json"
+    ))
+    .unwrap();
+    let mut fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/pet-model-attachment-v1.json"
+    ))
+    .unwrap();
+    let body_key = fixture["parent_definition"].as_str().unwrap().to_string();
+    let hp = frame_case["hardpoint"].as_str().unwrap();
+    fixture["bundle"]["bodies"][&body_key]["model_hardpoints"] = serde_json::json!([{
+        "skin": "0x0000000000000000",
+        "hardpoints": [hp],
+        "reference_positions": {(hp): [11, 12, 13]},
+        "reference_frames": {(hp): frame_case["frame"]}
+    }]);
+    let graphs =
+        crate::script_graph::GraphStore::from_json(fixture["bundle"].to_string().as_bytes())
+            .unwrap();
+    let definition = orpheus_core::parse_guid(&body_key).unwrap();
+    let model = graphs.bodies()[&definition].model_geometry(0).unwrap();
+    let point = orpheus_core::parse_guid(hp).unwrap();
+    for case in frame_case["body_transforms"].as_array().unwrap() {
+        let (factory, spawn) = fixture_body_factory();
+        let mut body = factory.start(spawn).unwrap();
+        body.pose_mut().position = serde_json::from_value(case["position"].clone()).unwrap();
+        body.pose_mut().movement.yaw = case["yaw"].as_i64().unwrap() as i32;
+        body.pose_mut().model_hardpoints = Some(Arc::clone(&model));
+        let expected: [f64; 16] = serde_json::from_value(case["expected"].clone()).unwrap();
+        let actual = body
+            .script_world()
+            .body_hardpoint_frame(spawn.entity, point)
+            .unwrap();
+        assert!(
+            actual
+                .into_iter()
+                .zip(expected)
+                .all(|(a, b)| (a - b).abs() < 1e-10)
+        );
+        let site = Site {
+            entity: spawn.entity,
+            instance: 1,
+            graph: 42,
+            node: None,
+        };
+        for class in ["STU_FC99C77E", "STU_EE66D6C3", "STU_24087C9E"] {
+            let configured = serde_json::json!({
+                "$": class,
+                "m_entity": {"$": "STU_B5A0CAF0"},
+                "m_hardPoint": {"$": "STUConfigVarHardPoint", "m_hardPoint": hp}
+            });
+            assert!(
+                body.script_world().native(site, &configured).is_none(),
+                "configured hardpoints must reach the shared evaluator"
+            );
+        }
+    }
+}
+
+#[test]
+fn mounted_blockers_pin_only_active_capable_state_sites() {
+    let node = |pos: u16, rid: u16, state: Option<u16>, class: &str, fields: serde_json::Value| {
+        serde_json::json!({
+            "pos": pos, "uid": pos, "rid": rid, "remote": -1, "state": state,
+            "class": class, "client_only": false, "server_only": false,
+            "fields": fields
+        })
+    };
+    let bundle = serde_json::json!({
+        "version": 1,
+        "graphs": [
+            {
+                "index": 621, "items": 4,
+                "header": {"m_nodesBitCount": 3, "m_statesBitCount": 2,
+                           "m_remoteSyncNodesBitCount": 2, "m_syncVarsBitCount": 2},
+                "fields": {}, "containers": {}, "unknown_nodes": [],
+                "states": [], "entries": [0], "remote": [], "sync_vars": [],
+                "nodes": [
+                    node(0, 0, None, "STUStatescriptEntryGameMessage", serde_json::json!({})),
+                    node(1, 1, Some(1), "STUStatescriptStateMoveTo", serde_json::json!({})),
+                    node(2, 2, None, "STU_316CFEF2",
+                         serde_json::json!({"m_9B7A63EA": {"$": "STU_ED2B22BD"}})),
+                    node(3, 3, Some(3), "STU_6154B909", serde_json::json!({}))
+                ]
+            },
+            {
+                "index": 630, "items": 1,
+                "header": {"m_nodesBitCount": 1, "m_statesBitCount": 1,
+                           "m_remoteSyncNodesBitCount": 1, "m_syncVarsBitCount": 1},
+                "fields": {}, "containers": {}, "unknown_nodes": [],
+                "states": [], "entries": [0], "remote": [], "sync_vars": [],
+                "nodes": [
+                    node(0, 0, None, "STUStatescriptEntryGameMessage", serde_json::json!({}))
+                ]
+            }
+        ],
+        "bodies": {},
+        "missing": []
+    });
+    let graphs = GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let roots = [Root::new(0, 621), Root::new(1, 630)];
+    // Only real states of blocker classes mount; plain action variants of the
+    // camera-aim class and unrelated graphs do not veto anything.
+    assert_eq!(
+        mount_movement_blockers(&graphs, &roots),
+        BTreeSet::from([(621u32, 1u16), (621, 3)])
+    );
+}
+
+fn movement_blocker_spawn_bundle(state_rid: u16) -> serde_json::Value {
+    serde_json::json!({
+        "version": 1,
+        "graphs": [
+            {
+                "index": 621, "items": 2,
+                "header": {"m_nodesBitCount": 2, "m_statesBitCount": 2,
+                           "m_remoteSyncNodesBitCount": 2, "m_syncVarsBitCount": 2},
+                "fields": {}, "containers": {}, "unknown_nodes": [],
+                "states": [], "entries": [0], "remote": [], "sync_vars": [],
+                "nodes": [
+                    {"pos": 0, "uid": 0, "rid": 0, "remote": -1, "state": null,
+                     "class": "STUStatescriptEntryGameMessage", "client_only": false,
+                     "server_only": false, "fields": {}},
+                    {"pos": 1, "uid": 1, "rid": state_rid, "remote": -1, "state": 1,
+                     "class": "STUStatescriptStateMoveTo", "client_only": false,
+                     "server_only": false, "fields": {}}
+                ]
+            }
+        ],
+        "bodies": {
+            "0x040000000000AF12": {
+                "hero": "0x02E000000000AF12",
+                "name": "Movement blocker fixture",
+                "graphs": [{"graph": 621, "m_75408640": 0}],
+                "manager": null, "weapons": []
+            }
+        },
+        "missing": []
+    })
+}
+
+fn movement_blocker_spawn_factory(roots: Vec<Root>) -> PlayerBodyFactory {
+    use crate::game_content::PRACTICE_RANGE_MODE;
+    let bundle = movement_blocker_spawn_bundle(1);
+    let graphs = Arc::new(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap());
+    let codecs = Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap());
+    let hero = Hero {
+        guid: 0x02e0_0000_0000_af12,
+        name: "Fixture".into(),
+        role: "Damage".into(),
+        body: 0x0400_0000_0000_af12,
+    };
+    let (mut factory, _) = fixture_body_factory();
+    factory.graphs = Arc::clone(&graphs);
+    factory.codecs = Arc::clone(&codecs);
+    factory.mode = PRACTICE_RANGE_MODE;
+    factory.hero = hero.guid;
+    factory.body = hero.body;
+    factory.roots = roots;
+    let body = graphs.bodies().values().next().unwrap();
+    factory.variables = crate::script_init::player_entity_variables(body, 400.0, 400.0);
+    factory.movement_blockers = Arc::new(mount_movement_blockers(&graphs, &factory.roots));
+    factory.charge_route =
+        charge::ChargeRoute::prepare(&graphs, body, factory.mode, &factory.roots).unwrap();
+    factory
+}
+
+#[test]
+fn spawn_verdict_blanks_only_for_an_initially_active_mobility_state() {
+    let (_, spawn) = fixture_body_factory();
+    let setup = OwnerBodySetup::default();
+    // Dormant mount: the MoveTo site is mounted but not begun at spawn.
+    let dormant = movement_blocker_spawn_factory(vec![Root::new(1, 621)]);
+    let runtime = dormant.start_runtime(spawn, setup.clone()).unwrap();
+    assert!(
+        runtime.continuous_corrections(),
+        "a dormant mobility state keeps the spawned owner eligible"
+    );
+    // Initially active mount: the same site begun at mount (the production
+    // route for run-start mobility roots) blanks the spawn verdict.
+    let active = movement_blocker_spawn_factory(vec![Root::listener(1, 621, Some(1))]);
+    let runtime = active.start_runtime(spawn, setup).unwrap();
+    assert!(
+        !runtime.continuous_corrections(),
+        "an initially active mobility state must blank eligibility at spawn"
+    );
+}
+#[test]
+fn jump_cancellation_requires_a_surviving_drive_and_a_fresh_press() {
+    // Positive: the VM alone retired a live drive on a fresh press.
+    assert!(super::lifecycle::is_jump_cancellation(
+        true, true, false, false, true
+    ));
+    // Negative controls: replacement leaves the drive live after the VM...
+    assert!(!super::lifecycle::is_jump_cancellation(
+        true, true, true, false, true
+    ));
+    // ...a coincident natural completion is gone before the VM step...
+    assert!(!super::lifecycle::is_jump_cancellation(
+        true, false, false, false, true
+    ));
+    // ...an absent drive never classifies...
+    assert!(!super::lifecycle::is_jump_cancellation(
+        false, false, false, false, true
+    ));
+    // ...a held jump button never fires...
+    assert!(!super::lifecycle::is_jump_cancellation(
+        true, true, false, true, true
+    ));
+    // ...and no press, no cancellation.
+    assert!(!super::lifecycle::is_jump_cancellation(
+        true, true, false, false, false
+    ));
+}
+
+#[test]
+fn owner_motion_release_requires_its_own_present_frame_once() {
+    use crate::game_replication::OwnerBodyRuntime as _;
+    let (_, spawn) = fixture_body_factory();
+    let factory = movement_blocker_spawn_factory(vec![Root::new(1, 621)]);
+    let mut runtime = factory
+        .start_runtime(spawn, OwnerBodySetup::default())
+        .unwrap();
+    // Absent stamp: nothing to consume, with or without a frame.
+    assert!(!runtime.take_owner_motion_release(Some(10)));
+    assert!(!runtime.take_owner_motion_release(None));
+    // A stale frame consumes the stamp but does not release.
+    runtime.drive_jump_cancelled = Some(10);
+    assert!(!runtime.take_owner_motion_release(Some(11)));
+    runtime.drive_jump_cancelled = Some(10);
+    // A missing current frame never matches a present stamp (None/None rule).
+    assert!(!runtime.take_owner_motion_release(None));
+    runtime.drive_jump_cancelled = Some(10);
+    // The matching frame releases exactly once...
+    assert!(runtime.take_owner_motion_release(Some(10)));
+    // ...and a repeated consumption on the same frame does not release again.
+    assert!(!runtime.take_owner_motion_release(Some(10)));
 }

@@ -55,6 +55,8 @@ use crate::{
     game_timing::WorkerTiming,
 };
 
+mod host_control;
+mod notices;
 mod peer;
 mod room;
 mod room_thread;
@@ -62,6 +64,10 @@ mod router;
 #[cfg(test)]
 mod state;
 mod worker;
+
+pub use host_control::{
+    HostControlOutcome, SeatLifecycleEvent, SeatLifecycleKind, SeatLifecycleSink,
+};
 
 #[cfg(not(feature = "lua-debug"))]
 pub(crate) fn lua_debug_required() -> io::Error {
@@ -192,6 +198,22 @@ enum Request {
     SetWorkshopProgram {
         program: Arc<orpheus_workshop::WorkshopProgram>,
         reply: mpsc::SyncSender<()>,
+    },
+    SetSeatLifecycleSink {
+        sink: SeatLifecycleSink,
+        reply: mpsc::SyncSender<()>,
+    },
+    HostKickEntity {
+        entity: u32,
+        reply: mpsc::SyncSender<HostControlOutcome>,
+    },
+    HostClearBots {
+        reply: mpsc::SyncSender<HostControlOutcome>,
+    },
+    HostMatchControl {
+        time_scale: Option<f64>,
+        phase: Option<String>,
+        reply: mpsc::SyncSender<HostControlOutcome>,
     },
     #[cfg(feature = "lua-mods")]
     SetModHost {
@@ -525,6 +547,30 @@ impl GameService {
         program: Arc<orpheus_workshop::WorkshopProgram>,
     ) -> io::Result<()> {
         self.request(|reply| Request::SetWorkshopProgram { program, reply })
+    }
+
+    pub fn set_seat_lifecycle_sink(&self, sink: SeatLifecycleSink) -> io::Result<()> {
+        self.request(|reply| Request::SetSeatLifecycleSink { sink, reply })
+    }
+
+    pub fn host_kick_entity(&self, entity: u32) -> io::Result<HostControlOutcome> {
+        self.request(|reply| Request::HostKickEntity { entity, reply })
+    }
+
+    pub fn host_clear_bots(&self) -> io::Result<HostControlOutcome> {
+        self.request(|reply| Request::HostClearBots { reply })
+    }
+
+    pub fn host_match_control(
+        &self,
+        time_scale: Option<f64>,
+        phase: Option<&str>,
+    ) -> io::Result<HostControlOutcome> {
+        self.request(|reply| Request::HostMatchControl {
+            time_scale,
+            phase: phase.map(str::to_owned),
+            reply,
+        })
     }
 
     #[cfg(feature = "lua-mods")]

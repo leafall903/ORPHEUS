@@ -34,26 +34,41 @@ pub struct PartyMember<'a> {
     pub menu_hero: u64,
     pub ratings: &'a [Value],
     pub membership: Membership,
+    pub lfg_slots: Option<Vec<u8>>,
+    pub role_choice: Option<Fields>,
 }
 
-/// Build 20700 with members in caller-supplied order, usually leader first
-/// and pending invitees last. Ratings are prepared by the competitive service.
-pub fn state(
+#[derive(Clone, Debug, Default)]
+pub struct PartyExtras {
+    pub queue_entry: Option<Fields>,
+    pub listing: Option<Fields>,
+    pub searching: bool,
+}
+
+/// Build the inner `20700` party-state `Fields` (reused by `20700` and LFG `52300`/`52301`).
+pub fn party_state_fields(
     collection: &Collection,
     party_id: [u64; 2],
     entity: [u64; 2],
     members: &[PartyMember<'_>],
     members_may_invite: bool,
+    extras: &PartyExtras,
     now: u64,
-) -> io::Result<LobbyMessage> {
+) -> io::Result<Fields> {
     let members = members
         .iter()
         .map(|member| member.fields(collection, now).map(Struct))
         .collect::<io::Result<_>>()?;
-    let state = Fields::from([
+    let mut state = Fields::from([
         (0x00, Array(members)),
-        (0x18, Array(Vec::new())),
-        (0x30, Array(Vec::new())),
+        (
+            0x18,
+            Array(extras.queue_entry.clone().into_iter().map(Struct).collect()),
+        ),
+        (
+            0x30,
+            Array(extras.listing.clone().into_iter().map(Struct).collect()),
+        ),
         (0x48, Array(Vec::new())),
         (0x60, Struct(id16(party_id[0], party_id[1]))),
         (0x70, Struct(id16(entity[0], entity[1]))),
@@ -67,7 +82,52 @@ pub fn state(
         (0x96, Bool(true)),
         (0x98, Bool(true)),
     ]);
-    Ok((PARTY, STATE, Fields::from([(0x78, Struct(state))])))
+    if extras.searching {
+        state.insert(0x9a, Bool(true));
+    }
+    Ok(state)
+}
+
+/// Build 20700 with members in caller-supplied order, usually leader first
+/// and pending invitees last. Ratings are prepared by the competitive service.
+pub fn state(
+    collection: &Collection,
+    party_id: [u64; 2],
+    entity: [u64; 2],
+    members: &[PartyMember<'_>],
+    members_may_invite: bool,
+    now: u64,
+) -> io::Result<LobbyMessage> {
+    state_with_extras(
+        collection,
+        party_id,
+        entity,
+        members,
+        members_may_invite,
+        &PartyExtras::default(),
+        now,
+    )
+}
+
+pub fn state_with_extras(
+    collection: &Collection,
+    party_id: [u64; 2],
+    entity: [u64; 2],
+    members: &[PartyMember<'_>],
+    members_may_invite: bool,
+    extras: &PartyExtras,
+    now: u64,
+) -> io::Result<LobbyMessage> {
+    let inner = party_state_fields(
+        collection,
+        party_id,
+        entity,
+        members,
+        members_may_invite,
+        extras,
+        now,
+    )?;
+    Ok((PARTY, STATE, Fields::from([(0x78, Struct(inner))])))
 }
 
 impl PartyMember<'_> {
@@ -90,15 +150,36 @@ impl PartyMember<'_> {
                 .remove(&0x38)
                 .unwrap_or(Unsigned(0))
         };
+        let lfg_slots = self
+            .lfg_slots
+            .as_ref()
+            .filter(|s| !s.is_empty())
+            .map(|slots| {
+                vec![Struct(Fields::from([
+                    (0x00, Unsigned(0)),
+                    (0x08, Unsigned(u64::from(slots[0]))),
+                    (0x09, Unsigned(0)),
+                    (
+                        0x10,
+                        Array(slots.iter().map(|&s| Unsigned(u64::from(s))).collect()),
+                    ),
+                ]))]
+            })
+            .unwrap_or_default();
+        let role_choice = self
+            .role_choice
+            .clone()
+            .map(|c| vec![Struct(c)])
+            .unwrap_or_default();
         Ok(Fields::from([
             (0x00, Struct(card)),
             (0x68, Array(self.ratings.to_vec())),
             (0x80, Struct(endorsement(self.profile.endorsement_level))),
-            (0xa0, Array(Vec::new())),
+            (0xa0, Array(lfg_slots)),
             // Invite tiles reuse the hero field for the number of milliseconds left.
             (0xb8, Unsigned(hero_or_timer)),
             (0xc0, skin),
-            (0xc8, Array(Vec::new())),
+            (0xc8, Array(role_choice)),
             (0xe0, Unsigned(membership)),
             (0xe1, Unsigned(0)),
             (0xe2, Bool(self.membership == Membership::Leader)),
@@ -134,6 +215,8 @@ mod tests {
                 menu_hero: 13,
                 ratings: &[],
                 membership: Membership::Leader,
+                lfg_slots: None,
+                role_choice: None,
             },
             PartyMember {
                 profile: &profile,
@@ -143,6 +226,8 @@ mod tests {
                 membership: Membership::Invitee {
                     remaining_ms: 9_500,
                 },
+                lfg_slots: None,
+                role_choice: None,
             },
         ];
         let (group, id, fields) = state(&collection, [1, 2], [3, 4], &members, false, 10).unwrap();
@@ -224,6 +309,8 @@ mod tests {
                 menu_hero: reaper,
                 ratings: &rating,
                 membership: Membership::Leader,
+                lfg_slots: None,
+                role_choice: None,
             },
             PartyMember {
                 profile: &second,
@@ -231,6 +318,8 @@ mod tests {
                 menu_hero: 0,
                 ratings: &rating,
                 membership: Membership::Member,
+                lfg_slots: None,
+                role_choice: None,
             },
             PartyMember {
                 profile: &pending,
@@ -240,6 +329,8 @@ mod tests {
                 membership: Membership::Invitee {
                     remaining_ms: 21_234,
                 },
+                lfg_slots: None,
+                role_choice: None,
             },
         ];
         for (members, may_invite, expected) in [

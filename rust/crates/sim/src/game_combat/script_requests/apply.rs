@@ -1,14 +1,47 @@
 use super::*;
 
 impl RoomSimulation {
+    /// authenticate deferred intents against live room ECS entities
+    fn persistent_message_identities(&self) -> std::collections::HashMap<u32, u64> {
+        let idx = self.actors_index();
+        idx.by_wire
+            .iter()
+            .chain(idx.players_by_wire.iter())
+            .chain(idx.pet_entities.iter())
+            .chain(idx.deployable_entities.iter())
+            .filter(|(wire, entity)| {
+                !idx.retired_entity_ids.contains(wire) && self.world.entities().contains(**entity)
+            })
+            .map(|(&wire, &entity)| (wire, entity.to_bits()))
+            .collect()
+    }
+
+    fn prune_persistent_messages(&mut self) {
+        let identities = self.persistent_message_identities();
+        self.world
+            .resource_mut::<super::super::message_state::PersistentMessageRegistry>()
+            .retain_live(|wire| identities.get(&wire).copied());
+    }
+
     /// Collect every actor's outgoing work before routing to any recipient.
     pub(in super::super::super) fn settle_authored_requests(
         &mut self,
         tick: u32,
         now: Duration,
     ) -> Result<(), CombatError> {
+        self.prune_persistent_messages();
         if self.spatial().spatial_frame.is_none() {
             return Ok(());
+        }
+        // Deployed actors wait for a tick that carries a spatial frame to
+        // arm their presentation: the deploy itself can land inside the
+        // projectile relaunch stage, mid-tick, where the frame is momentarily
+        // absent. Arming here precedes the outbox drain below, so the authored
+        // producer message rides the very same settle pass it was born on.
+        let pending_mines = crate::game_combat::mine_room::pending_presentation_mines(&self.world);
+        for wire in pending_mines {
+            self.arm_mine_actor_presentation(wire, tick);
+            self.settle_mine_startup_relay(wire);
         }
         let mut batches = Vec::new();
         let players: Vec<(u32, Entity)> = self
@@ -57,12 +90,127 @@ impl RoomSimulation {
                 batches.push((source, requests));
             }
         }
+        crate::game_combat::mine_room::drain_mine_outboxes(&mut self.world);
         for (source, requests) in batches {
             for request in requests {
                 self.settle_script_request(request, source, tick, now)?;
             }
         }
+        self.retire_requested_deployables();
         Ok(())
+    }
+
+    fn settle_mine_startup_relay(&mut self, wire: u32) {
+        let Some(entity) = crate::game_combat::mine_room::mine_ecs_entity(&self.world, wire) else {
+            return;
+        };
+        let Some((script, controller, body_id)) = self
+            .world
+            .get_mut::<crate::game_combat::mine_room::DeployedMineComponent>(entity)
+            .and_then(|mut mine| {
+                mine.startup_owner
+                    .take()
+                    .map(|(controller, body)| (mine.script, controller, body))
+            })
+        else {
+            return;
+        };
+        let Some(body) = self
+            .player_body_by_owner(controller)
+            .filter(|body| body.id == body_id && body.owner == controller && body.alive())
+        else {
+            return;
+        };
+        let Some((graphs, _)) = self.deployable_graphs() else {
+            return;
+        };
+        let Some(actor) = graphs.graph(script) else {
+            return;
+        };
+        let Some(snapshot) = body.runtime.as_ref().and_then(|runtime| runtime.snapshot()) else {
+            return;
+        };
+        let Some(topic) = crate::game_combat::impact_mine::unique_startup_message(
+            actor,
+            snapshot
+                .instances
+                .values()
+                .filter_map(|instance| graphs.graph(instance.graph)),
+        ) else {
+            return;
+        };
+        if !crate::game_combat::mine_room::mine_generation_current(&self.world, wire, entity) {
+            return;
+        }
+        if let Some(runtime) = self
+            .player_body_by_owner_mut(controller)
+            .filter(|body| body.id == body_id && body.owner == controller && body.alive())
+            .and_then(|body| body.runtime.as_mut())
+        {
+            // The pending identity was consumed above, so a refused relay is
+            // reported exactly once for this deploy instead of vanishing.
+            if let Err(error) = runtime.receive_deployment_message(
+                wire,
+                RoomMessage {
+                    id: topic,
+                    parameters: Default::default(),
+                },
+            ) {
+                orpheus_core::log_warn!(
+                    "mine",
+                    "startup relay for actor {wire:08X} refused by the mounted body VM: {error}"
+                );
+            }
+        }
+    }
+
+    /// Settle effects from a room script, using the sampled target generation.
+    pub(crate) fn settle_placement_requests(
+        &mut self,
+        source: u32,
+        requests: Vec<RoomScriptRequest>,
+        tick: u32,
+        now: Duration,
+    ) -> Result<bool, CombatError> {
+        let mut healed = false;
+        for request in requests {
+            if !self.room_body_generation_current(request.wire, request.entity) {
+                continue;
+            }
+            match request.effect {
+                ScriptEffect::Health(effect @ HealthEffect::Heal(_), ..) => {
+                    let death = Death {
+                        time: now.as_secs_f64(),
+                        frame: tick,
+                        killer: 0,
+                    };
+                    healed |= self
+                        .apply_health(request.wire, effect, death, now, None)?
+                        .is_some_and(|outcome| outcome.delta > 0.0);
+                }
+                ScriptEffect::Message(message) => {
+                    if let Some(mut player) = self.world.get_mut::<PlayerBodyState>(request.entity)
+                    {
+                        if player.alive() {
+                            if let Some(runtime) = &mut player.runtime {
+                                let _ =
+                                    runtime.receive_authored_room_message(source, message, None);
+                            }
+                        }
+                    } else {
+                        self.route_room_message(
+                            request.wire,
+                            request.entity,
+                            source,
+                            message,
+                            false,
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(healed)
     }
 
     #[cfg(test)]
@@ -83,27 +231,76 @@ impl RoomSimulation {
 
     pub(in super::super) fn settle_script_request(
         &mut self,
-        request: RoomScriptRequest,
+        mut request: RoomScriptRequest,
         source: SampledBody,
         tick: u32,
         now: Duration,
     ) -> Result<(), CombatError> {
+        let message_sender = request.message_sender.unwrap_or(source).wire;
+        let instigator = request.instigator.unwrap_or(source);
+        let boost_sources = request.apply_projectile_amplification();
         if !self.room_body_generation_current(request.wire, request.entity)
             || !self.room_body_generation_current(source.wire, source.entity)
+            || request.message_sender.is_some_and(|sender| {
+                !self.room_body_generation_current(sender.wire, sender.entity)
+            })
         {
             return Ok(());
         }
         let death = Death {
             time: now.as_secs_f64(),
             frame: tick,
-            killer: source.wire,
+            killer: instigator.wire,
         };
+        let authored_message = matches!(&request.effect, ScriptEffect::AuthoredMessage(_));
         match request.effect {
-            ScriptEffect::Health(effect) => {
+            ScriptEffect::PublishPersistentMessage(sender) => {
+                if sender.token.site.entity == request.wire
+                    && sender.token.generation == request.entity.to_bits()
+                {
+                    let identities = self.persistent_message_identities();
+                    self.world
+                        .resource_mut::<super::super::message_state::PersistentMessageRegistry>()
+                        .publish(sender, |wire| identities.get(&wire).copied());
+                }
+            }
+            ScriptEffect::ClearPersistentMessage(token) => {
+                if token.site.entity == request.wire && token.generation == request.entity.to_bits()
+                {
+                    self.world
+                        .resource_mut::<super::super::message_state::PersistentMessageRegistry>()
+                        .clear(token);
+                }
+            }
+            ScriptEffect::Health(effect, tags, scene_source) => {
+                let death = Death {
+                    killer: scene_source.unwrap_or(source.wire),
+                    ..death
+                };
                 let is_heal = matches!(effect, HealthEffect::Heal(_));
-                if let Some(outcome) = self.apply_health(request.wire, effect, death, now, None)? {
+                let impact = match effect {
+                    HealthEffect::Damage(damage) | HealthEffect::Heal(damage)
+                        if !tags.as_slice().is_empty() || !boost_sources.as_slice().is_empty() =>
+                    {
+                        Some(crate::game_hitscan::Impact {
+                            boost_sources,
+                            tags,
+                            entity: request.wire,
+                            distance: 0.0,
+                            damage,
+                            critical: false,
+                            loadout: None,
+                            impulse: None,
+                            geometry: None,
+                        })
+                    }
+                    _ => None,
+                };
+                if let Some(outcome) =
+                    self.apply_health(request.wire, effect, death, now, impact.as_ref())?
+                {
                     if is_heal && outcome.delta > 0.0 {
-                        self.deliver_applied_heal(source.wire, request.wire, outcome.delta);
+                        self.deliver_applied_heal(death.killer, request.wire, outcome.delta);
                     }
                 }
             }
@@ -144,6 +341,7 @@ impl RoomSimulation {
                         .sample_health_body(request.wire)
                         .and_then(|body| body.health_target_facts(&self.world));
                     let contact_impact = crate::game_hitscan::Impact {
+                        boost_sources,
                         tags,
                         entity: request.wire,
                         distance: 0.0,
@@ -226,9 +424,12 @@ impl RoomSimulation {
                     );
                 }
             }
-            ScriptEffect::Message(message) => {
+            ScriptEffect::Message(message) | ScriptEffect::AuthoredMessage(message) => {
                 // Route authored StateScript messages directly to the target entity VM.
                 let topic = message.id;
+                if matches!(topic, 0x0240_0000_0000_0c72 | 0x0240_0000_0000_150f) {
+                    self.cleanse_actor_statuses(request.wire, tick);
+                }
                 if request.wire == source.wire
                     && matches!(
                         topic,
@@ -251,7 +452,13 @@ impl RoomSimulation {
                         }
                     }
                 }
-                self.route_room_message(request.wire, request.entity, source.wire, message);
+                self.route_room_message(
+                    request.wire,
+                    request.entity,
+                    message_sender,
+                    message,
+                    authored_message,
+                );
             }
             ScriptEffect::StartDuplicate {
                 target_wire,
@@ -261,15 +468,19 @@ impl RoomSimulation {
             }
             ScriptEffect::SpawnPet {
                 pet_id,
+                pet_owner,
+                pending_plays,
                 definition,
                 attach,
                 position,
                 yaw,
                 max_health,
                 local_offset,
+                native_pose,
             } => {
                 let team = self.actor_team(source.wire).unwrap_or(0);
-                self.spawn_room_pet(
+                let already_exists = self.actors_index().pet_entities.contains_key(&pet_id);
+                self.spawn_room_pet_with_native_pose(
                     source.wire,
                     team,
                     pet_id,
@@ -280,7 +491,38 @@ impl RoomSimulation {
                     max_health,
                     local_offset,
                     tick,
+                    pet_owner,
+                    native_pose,
                 );
+                #[cfg(feature = "inspector")]
+                if crate::owner_trace::playtest_enabled() {
+                    crate::owner_trace::playtest(format_args!(
+                        "entity-spawn tick={tick} owner={:08x} entity={pet_id:08x} definition={definition:016x} prior={already_exists} exists={} pending_plays={}",
+                        source.wire,
+                        self.actors_index().pet_entities.contains_key(&pet_id),
+                        pending_plays.len()
+                    ));
+                }
+                if !already_exists && self.actors_index().pet_entities.contains_key(&pet_id) {
+                    for (caller, played, instigator) in pending_plays {
+                        if caller.entity == source.wire
+                            && self.room_body_generation_current(played.source, instigator)
+                        {
+                            #[cfg(feature = "inspector")]
+                            crate::owner_trace::playtest(format_args!(
+                                "entity-play event=settle tick={tick} owner={:08x} entity={pet_id:08x} graph={:04x}",
+                                source.wire, played.graph
+                            ));
+                            self.run_status_script(
+                                pet_id,
+                                super::super::status_scripts::StatusScriptOp::Play {
+                                    caller,
+                                    request: &played,
+                                },
+                            );
+                        }
+                    }
+                }
             }
             ScriptEffect::DespawnPet { pet_id } => {
                 self.despawn_room_pet(pet_id);
@@ -321,12 +563,22 @@ impl RoomSimulation {
             }
             ScriptEffect::HackHealthPack { position } => {
                 if let Some(team) = self.actor_team(source.wire) {
-                    let _ = self.hack_health_pack(position, team, tick);
+                    let _ = self.hack_health_pack(position, source.wire, team, tick);
                 }
             }
-            ScriptEffect::AttachAuraStatus { site, effect } => {
-                let immediate =
-                    self.attach_aura_status_script(source.wire, site, request.wire, effect);
+            ScriptEffect::AttachAuraStatus {
+                site,
+                effect,
+                parameters,
+            } => {
+                let immediate = self.attach_aura_status_with_parameters(
+                    source.wire,
+                    site,
+                    request.wire,
+                    effect,
+                    source.wire,
+                    &parameters,
+                );
                 for follow_up in immediate {
                     self.settle_script_request(follow_up, source, tick, now)?;
                 }
@@ -578,13 +830,15 @@ impl RoomSimulation {
     }
 
     pub(super) fn room_body_generation_current(&self, wire: u32, entity: Entity) -> bool {
-        self.actors_index()
-            .by_wire
-            .get(&wire)
-            .or_else(|| self.actors_index().players_by_wire.get(&wire))
-            .or_else(|| self.actors_index().pet_entities.get(&wire))
-            .or_else(|| self.actors_index().deployable_entities.get(&wire))
-            == Some(&entity)
+        crate::game_combat::mine_room::mine_generation_current(&self.world, wire, entity)
+            || self
+                .actors_index()
+                .by_wire
+                .get(&wire)
+                .or_else(|| self.actors_index().players_by_wire.get(&wire))
+                .or_else(|| self.actors_index().pet_entities.get(&wire))
+                .or_else(|| self.actors_index().deployable_entities.get(&wire))
+                == Some(&entity)
     }
 
     pub fn room_cue_listener_current(&self, owner: u32, listener: BodyId) -> bool {
@@ -669,6 +923,79 @@ impl RoomSimulation {
                     variant: pick.wrapping_add(1),
                 });
         }
+        let listeners: Vec<(u32, Entity)> = self
+            .actors_index()
+            .players_by_wire
+            .iter()
+            .map(|(&w, &e)| (w, e))
+            .collect();
+        for (listener_wire, player_entity) in listeners {
+            let Some((owner, listener)) = self
+                .world
+                .get::<PlayerBodyState>(player_entity)
+                .filter(|player| player.id.entity == listener_wire && player.alive())
+                .map(|player| (player.owner, player.id))
+            else {
+                continue;
+            };
+            self.events_mut().player_cues.push(PlayerRoomCue {
+                owner,
+                listener,
+                source: RoomBodyIdentity {
+                    wire: listener_wire,
+                    generation: player_entity.to_bits(),
+                },
+                notice: CombatNotice::Voice {
+                    anchor: speaker_wire,
+                    speaker: speaker_wire,
+                    listener: listener_wire,
+                    stimulus,
+                    line,
+                },
+            });
+        }
+    }
+
+    pub(in super::super::super) fn record_boundary_fall_scream(
+        &mut self,
+        speaker_wire: u32,
+        frame: u32,
+    ) {
+        let Some(catalog) = self
+            .spatial()
+            .spatial_queries
+            .as_ref()
+            .and_then(|q| q.actor_voice.as_ref())
+        else {
+            return;
+        };
+        let Some(player_ent) = self
+            .actors_index()
+            .players_by_wire
+            .get(&speaker_wire)
+            .copied()
+        else {
+            return;
+        };
+        let Some((hero, skin)) = self
+            .world
+            .get::<PlayerBodyState>(player_ent)
+            .map(|p| (p.hero, p.selected_model.map_or(0, |(_, s)| s)))
+        else {
+            return;
+        };
+        let mut seed = frame as usize;
+        let Some((stimulus, line)) = catalog
+            .stimulus_options(hero, skin, crate::actor_voice::STIMULUS_FALL_SCREAM)
+            .and_then(|opts| {
+                opts.choose(&mut |count| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+                    (seed >> 16) % count
+                })
+            })
+        else {
+            return;
+        };
         let listeners: Vec<(u32, Entity)> = self
             .actors_index()
             .players_by_wire
@@ -889,13 +1216,18 @@ impl RoomSimulation {
         entity: Entity,
         source: u32,
         message: RoomMessage,
+        authored: bool,
     ) {
         // A full or halted recipient can drop the message. Scheduling does
         // not execute that VM or turn its local queue rejection into a room fault.
         if let Some(mut state) = self.world.get_mut::<PlayerBodyState>(entity) {
             if state.alive() {
                 if let Some(runtime) = &mut state.runtime {
-                    let _ = runtime.receive_room_message(source, message);
+                    let _ = if authored {
+                        runtime.receive_authored_entity_message(source, message)
+                    } else {
+                        runtime.receive_room_message(source, message)
+                    };
                 }
             }
         } else if let Some(mut state) = self.world.get_mut::<BotState>(entity) {
@@ -905,9 +1237,19 @@ impl RoomSimulation {
                     .as_mut()
                     .filter(|enemy| enemy.fault.is_none() && !enemy.scripts.retirement_requested)
                 {
-                    let _ = enemy.scripts.receive_room_message(source, message);
+                    let _ = if authored {
+                        enemy
+                            .scripts
+                            .receive_authored_entity_message(source, message)
+                    } else {
+                        enemy.scripts.receive_room_message(source, message)
+                    };
                 } else if let Some(script) = &mut state.stock_script {
-                    script.receive_room_message(source, message);
+                    if authored {
+                        script.receive_authored_entity_message(source, message);
+                    } else {
+                        script.receive_room_message(source, message);
+                    }
                 }
             }
         } else if let Some(mut pet) = self
@@ -915,14 +1257,29 @@ impl RoomSimulation {
             .get_mut::<super::super::deployables::RoomPet>(entity)
         {
             if let Some(component) = pet.component.as_mut() {
-                let _ = component.queue_room_message_from(source, message);
+                let _ = if authored {
+                    component.queue_authored_entity_message_from(source, message)
+                } else {
+                    component.queue_room_message_from(source, message)
+                };
             }
         } else if let Some(mut dep) = self
             .world
             .get_mut::<super::super::deployables::RoomDeployable>(entity)
         {
+            if source == dep.owner {
+                if let Some(pull) = dep.pull.as_mut() {
+                    if pull.activate == message.id {
+                        pull.requested = true;
+                    }
+                }
+            }
             if let Some(component) = dep.component.as_mut() {
-                let _ = component.queue_room_message_from(source, message);
+                let _ = if authored {
+                    component.queue_authored_entity_message_from(source, message)
+                } else {
+                    component.queue_room_message_from(source, message)
+                };
             }
         }
     }
@@ -952,27 +1309,33 @@ impl RoomSimulation {
                     let _ = script.set_entity_variable(variable, value);
                 }
             }
-        } else if let Some(mut pet) = self
+        } else if let Some(mut component) = self
             .world
             .get_mut::<super::super::deployables::RoomPet>(entity)
+            .and_then(|mut pet| pet.component.take())
         {
-            if let Some(component) = pet.component.as_mut() {
-                let _ = component.set_entity_variable(
-                    variable,
-                    value,
-                    &mut crate::script_init::EmptyWorld,
-                );
+            let mut host = crate::room_script_world::RoomScriptWorld::new(&mut self.world, entity);
+            let _ = component.set_entity_variable(variable, value, &mut host);
+            let _ = component.run_now(&mut host);
+            if let Some(mut pet) = self
+                .world
+                .get_mut::<super::super::deployables::RoomPet>(entity)
+            {
+                pet.component = Some(component);
             }
-        } else if let Some(mut dep) = self
+        } else if let Some(mut component) = self
             .world
             .get_mut::<super::super::deployables::RoomDeployable>(entity)
+            .and_then(|mut dep| dep.component.take())
         {
-            if let Some(component) = dep.component.as_mut() {
-                let _ = component.set_entity_variable(
-                    variable,
-                    value,
-                    &mut crate::script_init::EmptyWorld,
-                );
+            let mut host = crate::room_script_world::RoomScriptWorld::new(&mut self.world, entity);
+            let _ = component.set_entity_variable(variable, value, &mut host);
+            let _ = component.run_now(&mut host);
+            if let Some(mut dep) = self
+                .world
+                .get_mut::<super::super::deployables::RoomDeployable>(entity)
+            {
+                dep.component = Some(component);
             }
         }
     }

@@ -59,6 +59,20 @@ pub(in crate::script_init) fn persistent_message(node: &Node) -> Option<u64> {
         return None;
     }
     let notify = field(fields, "m_67FD6A60").as_u64()?;
+    // A synchronized broadcast can enable a client subscription without
+    // notifying the server. Keep its state alive with its authored parent.
+    if notify == 0
+        && field(target, "m_1199BFE0").as_u64() == Some(1)
+        && node.is_networked()
+        && node.remote >= 0
+        && node.is_state()
+        && !node.is_action()
+        && field(fields, "m_targets").is_null()
+        && field(fields, "m_params").is_null()
+        && !configured(node, "m_AED90719")
+    {
+        return Some(message);
+    }
     if field(target, "m_1199BFE0").as_u64() != Some(notify) {
         return None;
     }
@@ -79,6 +93,45 @@ pub(in crate::script_init) fn persistent_message(node: &Node) -> Option<u64> {
         return Some(message);
     }
     None
+}
+
+pub(in crate::script_init) fn sampled_room_publication(
+    node: &Node,
+    samples_synchronized: impl FnOnce(u64) -> bool,
+) -> Option<u64> {
+    let topic = node
+        .literal_game_message_id()
+        .filter(|id| id >> 48 == 0x0240)?;
+    let target = field(&node.fields, "m_target");
+    let notify = field(&node.fields, "m_67FD6A60").as_u64()?;
+    let targets = field(target, "m_targets");
+    let directed = script_expr::native_shape(target, "STU_9B213168", Some("m_targets"))
+        && !targets.is_null()
+        && (notify == 0
+            || (notify == 1 && script_expr::dynamic(targets).is_ok_and(|var| var.is_some())));
+    let broadcast = script_expr::native_fields(target, &["m_111E4A0E", "m_1199BFE0", "m_6A8DB059"])
+        && field(target, "$").as_str() == Some("STU_1D719351")
+        && field(target, "m_111E4A0E").as_u64() == Some(0)
+        && field(target, "m_6A8DB059").as_u64() == Some(1);
+    let channel = field(target, "m_1199BFE0").as_u64();
+    let eligible_channel = channel == Some(notify)
+        || (notify == 0
+            && channel == Some(1)
+            && node.is_networked()
+            && node.remote >= 0
+            && samples_synchronized(topic));
+    if node.class != "STU_38EE1100"
+        || !node.is_state()
+        || node.is_action()
+        || !field(&node.fields, "m_targets").is_null()
+        || !field(&node.fields, "m_priority").is_null()
+        || configured(node, "m_AED90719")
+        || !(directed || (broadcast && eligible_channel && matches!(notify, 0 | 1)))
+        || !node.valid_room_publication_parameters()
+    {
+        return None;
+    }
+    Some(topic)
 }
 
 pub(in crate::script_init) fn living_body_array_shape(node: &Node) -> bool {

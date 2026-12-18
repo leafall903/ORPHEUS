@@ -2,7 +2,7 @@
 
 use std::{
     borrow::Borrow,
-    collections::{BTreeMap, HashMap, HashSet, VecDeque},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque},
     io,
     ops::Range,
     sync::Arc,
@@ -11,7 +11,7 @@ use std::{
 
 use crate::{
     commands::{Command, CommandQueue},
-    game_body::{BodyCreate, BodyView, body_create, owner_pose},
+    game_body::{BodyCreate, BodyView, owner_pose},
     game_bots::BOT_RECORD_DELAY,
     game_clock::{MAX_LEASE_FRAME, SEND_EVERY, TICK_PERIOD},
     game_combat::{
@@ -101,11 +101,31 @@ struct BotControllerState {
 /// A running owner VM and the authored data used to encode its snapshots.
 /// A supported modifier projection is required before the mover can correct
 /// the owner's prediction, even if the current set of modifiers is empty.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct TemporaryControl {
+    pub key: crate::script_init::MoveToKey,
+    pub target: u32,
+}
+
 pub trait OwnerBodyRuntime: Send + Sync {
     /// Detach the live StateScript `Component` when transferring an alternate
     /// possessable entity out of player control into an unpossessed room entity.
     fn into_component(self: Box<Self>) -> Option<crate::script_init::Component> {
         None
+    }
+    fn projectile_output(
+        &self,
+        _shot: &crate::script_init::ShotEvent,
+    ) -> Option<crate::script_expr::Variable> {
+        None
+    }
+    fn bind_projectile_output(
+        &mut self,
+        _instance: u16,
+        _var: crate::script_expr::Variable,
+        _entity: u32,
+    ) -> bool {
+        false
     }
     fn status_script(
         &mut self,
@@ -156,6 +176,46 @@ pub trait OwnerBodyRuntime: Send + Sync {
         sender: u32,
         message: RoomMessage,
     ) -> Result<usize, InitFault>;
+    fn receive_authored_entity_message(
+        &mut self,
+        _sender: u32,
+        _message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        Ok(0)
+    }
+    fn receive_deployment_message(
+        &mut self,
+        _sender: u32,
+        _message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        Ok(0)
+    }
+
+    fn receive_authored_room_message(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+        _emitted_ms: Option<u64>,
+    ) -> Result<usize, InitFault> {
+        self.receive_room_message(sender, message)
+    }
+    fn reconcile_room_membership(
+        &mut self,
+        _publications: &[crate::script_init::RoomPublication],
+        _frame: u32,
+        _healing_allowed: bool,
+    ) -> Result<(), InitFault> {
+        Ok(())
+    }
+    fn reconcile_mode_publications(
+        &mut self,
+        _publications: &[crate::script_init::RoomPublication],
+    ) -> Result<(), InitFault> {
+        Ok(())
+    }
+    fn has_room_membership(&self) -> bool {
+        false
+    }
     fn set_entity_variable(
         &mut self,
         _variable: u32,
@@ -234,6 +294,17 @@ pub trait OwnerBodyRuntime: Send + Sync {
         None
     }
 
+    /// The just-processed step retired an active owner drive through a fresh
+    /// raw command jump (player cancellation, not completion), stamped with the
+    /// processing command frame: the mover keeps the pose's measured velocity
+    /// exactly once for that same frame instead of subtracting the drive
+    /// contribution, without any added impulse. The stamp is always consumed,
+    /// so a missed frame cannot leak a late release.
+    fn take_owner_motion_release(&mut self, at_frame: Option<u32>) -> bool {
+        let _ = at_frame;
+        false
+    }
+
     fn active_tether(&self) -> Option<crate::script_init::TetherConstraint> {
         None
     }
@@ -257,6 +328,15 @@ pub trait OwnerBodyRuntime: Send + Sync {
     fn take_body_swap(&mut self) -> Option<u64> {
         None
     }
+    fn take_started_abilities(&mut self) -> u64 {
+        0
+    }
+    fn temporary_control(&mut self) -> Option<TemporaryControl> {
+        None
+    }
+    fn pet_owner(&self) -> Option<u32> {
+        None
+    }
 
     fn deflect_state(&self) -> Option<crate::script_init::DeflectState> {
         None
@@ -269,6 +349,12 @@ pub trait OwnerBodyRuntime: Send + Sync {
 
     #[cfg_attr(not(feature = "lua-mods"), allow(dead_code))]
     fn set_ult_charge_scale(&mut self, _scale: f64) {}
+
+    fn set_ult_charge_inhibited(&mut self, _inhibited: bool) {}
+
+    fn is_ult_active(&self) -> bool {
+        false
+    }
 
     #[cfg_attr(not(feature = "lua-mods"), allow(dead_code))]
     fn set_cooldown_scale(&mut self, _scale: f64) {}
@@ -288,6 +374,10 @@ pub trait OwnerBodyRuntime: Send + Sync {
         Ok(())
     }
 
+    fn refill_ultimate(&mut self) -> io::Result<bool> {
+        Ok(false)
+    }
+
     #[cfg_attr(not(feature = "lua-mods"), allow(dead_code))]
     fn reset_all_cooldowns(&mut self) -> io::Result<usize> {
         Ok(0)
@@ -299,6 +389,10 @@ pub trait OwnerBodyRuntime: Send + Sync {
     }
 
     fn set_on_fire(&mut self, _active: bool) {}
+
+    fn sync_death_hud(&mut self, _remaining_secs: f64, _total_secs: f64) -> bool {
+        false
+    }
 
     fn has_deadeye(&self) -> bool {
         false
@@ -348,6 +442,20 @@ pub trait OwnerBodyRuntime: Send + Sync {
         _tags: &crate::script_init::HitTags,
     ) -> Damage {
         Damage::default()
+    }
+
+    fn receive_damage_with_options(
+        &mut self,
+        amount: f64,
+        source: Death,
+        tags: &crate::script_init::HitTags,
+        _options: crate::vitals::DamageOptions,
+    ) -> Damage {
+        self.receive_damage(amount, source, tags)
+    }
+
+    fn active_critical_profile(&self) -> Option<u64> {
+        None
     }
 
     fn publish_death(
@@ -443,11 +551,20 @@ struct PendingOwnerCorrection {
     retry: bool,
 }
 
+struct TemporaryControlDelivery {
+    source: BodyId,
+    lease: TemporaryControl,
+    active: bool,
+    possession_acked: bool,
+    stream: BodyStream<ProjectedSnapshot>,
+}
+
 pub struct WorldDelivery {
     owner: u32,
     queued: Vec<Arc<Record>>,
     #[cfg_attr(any(test, feature = "test-support"), doc(hidden))]
     pub created: HashSet<u32>,
+    initial_baseline_entities: HashSet<u32>,
     bots: HashMap<u32, BotLifetime>,
     pending_respawn_presentation: HashSet<u32>,
     bot_controllers: HashMap<u32, BotControllerState>,
@@ -458,6 +575,7 @@ pub struct WorldDelivery {
     started: Option<u32>,
     pub presentation_due: bool,
     controller: Stream,
+    mode_phase_frame: u32,
     controller_pending: Option<ControllerFrame<'static>>,
     controller_skins: bool,
     controller_allow_select: bool,
@@ -467,12 +585,10 @@ pub struct WorldDelivery {
     payload_mode_view: Option<ProjectedSnapshot>,
     objective_views: BTreeMap<u32, ObjectiveView>,
     objective_placements: BTreeMap<u32, bool>,
-    health_pack_ready: BTreeMap<u32, bool>,
     practice_target_picker_open: bool,
     practice_console_pos: Option<[f64; 3]>,
     payload_pose: Option<crate::world::Movement>,
     payload_cart_phase: Option<MatchPhase>,
-    payload_cart_finish_music: bool,
     payload_progress_bound: bool,
     payload_viewer_team: Option<u8>,
     payload_refresh_rows: bool,
@@ -490,10 +606,14 @@ pub struct WorldDelivery {
     gate_team_sent: Option<i8>,
     select_open: bool,
     viewer_team: u8,
+    assembly_selection_reset: bool,
     assembly_choice: Option<u64>,
     assembly_confirmed: bool,
     refresh_selection: bool,
-    team_updates: HashMap<u32, (u64, bool)>,
+    deferred_hero_pick: Option<(Duration, Message)>,
+    picker: Option<crate::scene_assets::AssemblyPicker>,
+    team_controller_refresh: Option<delivery::TeamControllerRefresh>,
+    team_updates: HashMap<u32, delivery::TeamUpdate>,
     pub body: Option<Body>,
     bound: Option<BodyId>,
     generation: u64,
@@ -501,23 +621,48 @@ pub struct WorldDelivery {
     remote_players: HashMap<u32, (BodyId, BotLifetime)>,
     input: InputQueue,
     pub body_script: Option<BodyScript>,
+    temporary_control: Option<TemporaryControlDelivery>,
+    death_view_target: Option<u32>,
+    death_started_at: Option<Duration>,
+    pending_swap_notices: std::collections::VecDeque<delivery::notices::HeroSwapNotice>,
+    swap_notice_active: bool,
+    last_swap_notice_at: Option<Duration>,
     detached_motion: Option<(BodyId, CorrectionHistory)>,
     pending_owner_correction: Option<PendingOwnerCorrection>,
     #[cfg(any(test, feature = "test-support"))]
     pub owner_script_fault: Option<OwnerScriptFault>,
     projectile_destroys: HashMap<u32, (BodyId, ProjectileToken)>,
     biotic_views: BTreeMap<u32, BioticView>,
-    scene_views: BTreeMap<u32, BodyStream<ProjectedSnapshot>>,
+    pub(crate) scene_views: BTreeMap<u32, BodyStream<ProjectedSnapshot>>,
     retiring_nameplate_chunks: HashSet<(u32, u32)>,
     observed_projectiles: observed_projectiles::ObservedProjectiles,
+    projectile_references: scripted_projectiles::ProjectileReferences,
+    projectile_position_frames: HashMap<u32, u32>,
     bot_chunk_waited: bool,
     last_sent_remote_movement: Option<u32>,
+    last_command_ack: Option<u32>,
     gate: Option<u32>,
     next_biotic_view: u32,
     /// Deployed Venom Mine actors this connection has been shown.
-    mine_seen: HashMap<u32, u32>,
+    mine_seen: HashMap<u32, MineView>,
+    mine_retiring: HashMap<u32, MineView>,
     mine_owner_handoffs: HashMap<u32, (ProjectileToken, u32)>,
     mine_observer_handoffs: HashMap<u32, (u64, u32)>,
+    /// The acknowledged actor-identity table each observer stream last
+    /// produced a clean snapshot under. Actor references resolve through
+    /// that table, which can change without the snapshot revision moving
+    /// (create acknowledgements, retirements), so a clean fast return also
+    /// requires the table to be unchanged since the snapshot was marked.
+    observer_clean_identities: HashMap<u32, BTreeSet<(u32, u32)>>,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MineView {
+    actor: u32,
+    generation: bevy_ecs::entity::Entity,
+    wire: u32,
+    create_sent: bool,
+    records_in_flight: u32,
 }
 
 struct ObjectiveView {
@@ -530,6 +675,7 @@ struct ObjectiveView {
 mod body;
 mod delivery;
 mod observed_projectiles;
+mod scripted_projectiles;
 
 pub use body::validate_body_baselines;
 use body::{BioticView, BodyScript, InputQueue};

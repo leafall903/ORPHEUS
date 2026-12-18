@@ -89,6 +89,79 @@ impl std::fmt::Display for MineContractError {
 
 impl std::error::Error for MineContractError {}
 
+/// Pair an ordinary startup sender with one ordinary receiver in a mounted graph.
+/// This identifies a topic only; it does not bind any dynamic target variable.
+pub(super) fn startup_message_pair(actor: &Graph, receiver: &Graph) -> Option<u64> {
+    let mut matches = Vec::new();
+    let mut ambiguous = false;
+    for entry in actor
+        .nodes
+        .iter()
+        .filter(|node| node.class == "STUStatescriptEntry" && !node.client_only && node.rid == 0)
+    {
+        for (target, plug) in entry.links("m_outPlug") {
+            let Some(action) = target.and_then(|pos| actor.node(pos)) else {
+                continue;
+            };
+            if plug != "m_inPlug"
+                || action.client_only
+                || action.class != "STUStatescriptActionSendGameMessage"
+                || !action.fields["m_params"].is_null()
+            {
+                continue;
+            }
+            let message = &action.fields["m_gameMessage"];
+            if message["$"].as_str() != Some("STUConfigVarGameMessage")
+                || !message["m_resourceKey"].is_null()
+            {
+                continue;
+            }
+            let Some(id) =
+                crate::runtime::format::asset_guid(&message["m_gameMessage"]).filter(|id| *id != 0)
+            else {
+                continue;
+            };
+            let receivers = receiver
+                .nodes
+                .iter()
+                .filter(|node| {
+                    node.class == "STUStatescriptEntryGameMessage"
+                        && !node.client_only
+                        && node.fields["m_params"].is_null()
+                        && node.fields["m_gameMessage"]["$"].as_str()
+                            == Some("STUConfigVarGameMessage")
+                        && node.fields["m_gameMessage"]["m_resourceKey"].is_null()
+                        && crate::runtime::format::asset_guid(
+                            &node.fields["m_gameMessage"]["m_gameMessage"],
+                        ) == Some(id)
+                })
+                .count();
+            if receivers > 1 {
+                ambiguous = true;
+            } else if receivers == 1 {
+                matches.push(id);
+            }
+        }
+    }
+    (!ambiguous && matches.len() == 1).then(|| matches[0])
+}
+
+pub(super) fn unique_startup_message<'a>(
+    actor: &Graph,
+    receivers: impl Iterator<Item = &'a Graph>,
+) -> Option<u64> {
+    let mut selected = None;
+    for receiver in receivers {
+        let Some(topic) = startup_message_pair(actor, receiver) else {
+            continue;
+        };
+        if selected.replace(topic).is_some() {
+            return None;
+        }
+    }
+    selected
+}
+
 /// Author stack values the shared evaluator would otherwise report unbound.
 /// Mirrors the accepted reference context exactly: the instance-scope SetVar
 /// duration literal and an entity-scope amplification of one.
@@ -647,6 +720,81 @@ pub(crate) mod tests {
 
     fn fixture_nodes() -> Vec<Json> {
         fixture()["actor_nodes"].as_array().unwrap().clone()
+    }
+
+    #[test]
+    fn startup_pair_requires_unique_connected_parameterless_server_endpoints() {
+        let topic = "0x024000000000007C";
+        let node = |pos, class: &str, fields| {
+            json!({
+                "pos":pos,"rid":pos,"uid":pos,"class":class,"state":null,"remote":-1,
+                "client_only":false,"server_only":false,"fields":fields
+            })
+        };
+        let graph = |index, nodes: Vec<Json>, entries| {
+            json!({
+                "index":index,"items":nodes.len(),"nodes":nodes,"states":[],"entries":entries,
+                "remote":[],"sync_vars":[],"containers":{},"unknown_nodes":[],"fields":{},
+                "header":{"m_nodesBitCount":4,"m_statesBitCount":4,"m_remoteSyncNodesBitCount":4,"m_syncVarsBitCount":4}
+            })
+        };
+        let message =
+            json!({"$":"STUConfigVarGameMessage","m_gameMessage":topic,"m_resourceKey":null});
+        let entry = node(
+            0,
+            "STUStatescriptEntry",
+            json!({"m_outPlug":{"$":"Plug","links":[[1,"m_inPlug"]]}}),
+        );
+        let sender = node(
+            1,
+            "STUStatescriptActionSendGameMessage",
+            json!({"m_gameMessage":message,"m_params":null}),
+        );
+        let receiver = node(
+            0,
+            "STUStatescriptEntryGameMessage",
+            json!({"m_gameMessage":message,"m_params":null}),
+        );
+        let base = json!({"version":1,"graphs":[graph(1,vec![entry,sender],json!([0])),graph(2,vec![receiver],json!([0]))],"bodies":{},"missing":[]});
+        let pair = |value: &Json| {
+            let store = GraphStore::from_json(&serde_json::to_vec(value).unwrap()).unwrap();
+            startup_message_pair(store.graph(1).unwrap(), store.graph(2).unwrap())
+        };
+        assert_eq!(pair(&base), Some(0x0240_0000_0000_007C));
+        let mut variants = Vec::new();
+        let mut disconnected = base.clone();
+        disconnected["graphs"][0]["nodes"][0]["fields"]["m_outPlug"]["links"] = json!([]);
+        variants.push(disconnected);
+        let mut parameterized = base.clone();
+        parameterized["graphs"][0]["nodes"][1]["fields"]["m_params"] = json!([{}]);
+        variants.push(parameterized);
+        let mut wrong_topic = base.clone();
+        wrong_topic["graphs"][1]["nodes"][0]["fields"]["m_gameMessage"]["m_gameMessage"] =
+            json!("0x024000000000007D");
+        variants.push(wrong_topic);
+        let mut client_only = base.clone();
+        client_only["graphs"][1]["nodes"][0]["client_only"] = json!(true);
+        variants.push(client_only);
+        let mut duplicate = base.clone();
+        let mut second = duplicate["graphs"][0]["nodes"][1].clone();
+        second["pos"] = json!(2);
+        second["rid"] = json!(2);
+        second["uid"] = json!(2);
+        duplicate["graphs"][0]["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .push(second);
+        duplicate["graphs"][0]["items"] = json!(3);
+        duplicate["graphs"][0]["nodes"][0]["fields"]["m_outPlug"]["links"] =
+            json!([[1, "m_inPlug"], [2, "m_inPlug"]]);
+        variants.push(duplicate);
+        for (index, variant) in variants.iter().enumerate() {
+            assert_eq!(
+                pair(variant),
+                None,
+                "variant {index} must not produce an ambiguous or unsupported pair"
+            );
+        }
     }
 
     #[test]

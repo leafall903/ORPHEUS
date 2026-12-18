@@ -16,6 +16,7 @@ use crate::{
     anim_timing::AnimationTiming,
     deadeye::DeadeyeScene,
     game_combat::{DeathSourceFacts, RoomScriptRequests, RoomSpatialFrame},
+    game_content::{AreaScriptPlacement, SpawnPlacement, TaggedPlacementPosition},
     game_heroes::HeroCatalog,
     game_instance::TeamMemberCounts,
     game_replication::OwnerRoomActivity,
@@ -27,19 +28,226 @@ use crate::{
         messages::{DefenderSighting, SightingSource},
         voice::VoiceRequest,
     },
+    room_primitives::{MAP_ENTITY_BIT, ObbTrigger, ObbZone},
     scene_assets::{JunkensteinGate, SpawnAnchors},
     script_codecs::CodecTable,
     script_enemy::SceneMessage,
     script_graph::{GraphStore, ModelHardpoints},
     script_init::{
         AiControlOverride, AiFacing, AiWeaponOverride, BeamContact, CombatModEntry, DeflectState,
-        MovementSample, PlayScript, ScriptedMotion, Site, SurfaceTargetMode, TargetTagEffects,
+        MovementSample, PlayScript, RoomMessage, ScriptedMotion, Site, SurfaceTargetMode,
+        TargetTagEffects,
     },
     script_wire::Variables,
     static_ray::Vec3,
     vitals::Vitals,
     world::Movement,
 };
+
+/// A room-owned StateScript subject that does not represent a combat actor.
+#[derive(Component)]
+pub(crate) struct RoomPublicationSubject {
+    pub(crate) wire: u32,
+    pub(crate) position: Option<[f64; 3]>,
+}
+
+/// Frozen room inputs for subjects whose clock uses elapsed match time.
+#[derive(Component)]
+pub(crate) struct RoomPublicationSample {
+    pub(crate) time_ms: u64,
+    pub(crate) spatial: Arc<crate::game_combat::RoomSpatialFrame>,
+}
+
+/// Mode facts visible to a mounted placement through the mode entity.
+#[derive(Component)]
+pub(crate) struct RoomPublicationModeInputs(pub(crate) Variables);
+
+/// Last authoritative loading sample. Lobby seats and live bodies can differ
+/// from the clients that have finished loading a playing slot.
+#[derive(Resource)]
+pub(crate) struct RoomLoadingSample {
+    pub(crate) loaded: [usize; 2],
+    pub(crate) capacities: [Option<u8>; 2],
+}
+
+/// Complete shared inputs of the room's authored area mode. Partial
+/// publication overrides cannot establish that a rule is absent.
+#[derive(Resource)]
+pub(crate) struct AreaModeRules(pub(crate) Variables);
+
+/// Effective ruleset values for a room-owned StateScript subject.
+#[derive(Component)]
+pub(crate) struct RoomPublicationRules(pub(crate) Variables);
+
+/// The authored command sources attached to the bound track mover.
+#[derive(Component)]
+pub(crate) struct RoomRailDrive {
+    pub(crate) player: RailDriveSource,
+    pub(crate) automatic: RailDriveSource,
+    pub(crate) hold: RailDriveSource,
+    pub(crate) retreat: RailDriveSource,
+}
+
+pub(crate) struct RailDriveSource {
+    pub(crate) source: Site,
+    pub(crate) command: Option<(u64, f64)>,
+}
+
+pub(crate) fn mount_scene_placements(
+    world: &mut bevy_ecs::world::World,
+    graphs: &Arc<GraphStore>,
+    map: &crate::game_content::GameMap,
+) -> Result<(), String> {
+    let wires = map
+        .placeables
+        .iter()
+        .map(|&id| MAP_ENTITY_BIT | id)
+        .collect();
+    world.insert_resource(RoomPlacementIdentities(wires));
+    world.insert_resource(PlacementAreas::new(&map.spawn_room_script_placements));
+    world.insert_resource(RoomSpawnTags::new(&map.spawn_placements));
+    super::dynamic_definitions::mount_placements(world, graphs, &map.tagged_placement_positions)
+}
+
+/// Static placement identities admitted by the prepared room.
+#[derive(Resource)]
+pub(crate) struct RoomPlacementIdentities(pub(crate) BTreeSet<u32>);
+
+/// Team assignments written by static placement StateScript components.
+#[derive(Resource, Default)]
+pub(crate) struct RoomPlacementTeams(pub(crate) BTreeMap<u32, i8>);
+
+pub(super) struct TaggedPose {
+    pub position: [f64; 3],
+    pub forward: Option<[f64; 3]>,
+}
+
+/// Positions and target tags of the room's authored static placements.
+#[derive(Resource)]
+pub(crate) struct RoomTaggedPlacements {
+    pub(super) by_tag: BTreeMap<u64, BTreeSet<u32>>,
+    pub(super) poses: BTreeMap<u32, TaggedPose>,
+}
+
+impl RoomTaggedPlacements {
+    pub(crate) fn new<'a>(
+        placements: impl IntoIterator<Item = &'a TaggedPlacementPosition>,
+    ) -> Self {
+        let mut by_tag = BTreeMap::<_, BTreeSet<_>>::new();
+        let mut poses = BTreeMap::new();
+        for placement in placements {
+            if placement.target_tags.is_empty() {
+                continue;
+            }
+            let forward = placement.rotation.and_then(|[x, y, z, w]| {
+                let norm = x * x + y * y + z * z + w * w;
+                ((norm - 1.0).abs() < 0.001).then(|| {
+                    [
+                        2.0 * (x * z + w * y),
+                        2.0 * (y * z - w * x),
+                        1.0 - 2.0 * (x * x + y * y),
+                    ]
+                    .map(|axis| f64::from(axis as f32))
+                })
+            });
+            poses.insert(
+                MAP_ENTITY_BIT | placement.placeable,
+                TaggedPose {
+                    position: placement.position,
+                    forward,
+                },
+            );
+            for &tag in &placement.target_tags {
+                by_tag
+                    .entry(tag)
+                    .or_default()
+                    .insert(MAP_ENTITY_BIT | placement.placeable);
+            }
+        }
+        Self { by_tag, poses }
+    }
+}
+
+/// Shared variables initialized by placed scripts and read by other room VMs.
+#[derive(Resource, Default)]
+pub(crate) struct RoomPlacementScriptVariables(pub(crate) BTreeMap<u32, Variables>);
+
+/// Messages exchanged while the placed startup graphs are mounted.
+#[derive(Resource, Default)]
+pub(crate) struct RoomStartupScripts {
+    pub(crate) mode_inbox: Vec<(u32, RoomMessage)>,
+}
+
+#[derive(Component)]
+pub(crate) struct PlacedVoiceEmitter {
+    pub(crate) catalog: Arc<crate::actor_voice::ActorVoiceCatalog>,
+    pub(crate) voice_set: u64,
+    pub(crate) selection: usize,
+    pub(crate) busy_until: f64,
+    pub(crate) duration: f64,
+    pub(crate) pending: Option<VoiceRequest>,
+}
+
+/// A placed component whose contact candidates are supplied by room geometry.
+#[derive(Component)]
+pub(crate) struct ExternalPlacementContact;
+
+#[derive(Resource)]
+pub(crate) struct PlacementAreas(
+    pub(super) BTreeMap<u32, ObbZone>,
+    pub(super) BTreeMap<u64, Vec<u32>>,
+);
+
+/// Tagged spawn markers admitted by the room's selected placement catalog.
+#[derive(Resource, Default)]
+pub(crate) struct RoomSpawnTags(pub(super) BTreeMap<u64, Vec<u32>>);
+
+impl RoomSpawnTags {
+    pub(crate) fn new(placements: &BTreeMap<u32, SpawnPlacement>) -> Self {
+        let mut tags = BTreeMap::<_, Vec<_>>::new();
+        for (&placement, marker) in placements {
+            for &label in &marker.tags {
+                let placements = tags.entry(label).or_default();
+                let wire = MAP_ENTITY_BIT | placement;
+                if placements.last() != Some(&wire) {
+                    placements.push(wire);
+                }
+            }
+        }
+        Self(tags)
+    }
+}
+
+impl PlacementAreas {
+    pub(crate) fn new(placements: &[AreaScriptPlacement]) -> Self {
+        let mut areas = Self(
+            placements
+                .iter()
+                .map(|row| {
+                    let boxes = row.trigger_boxes.iter().copied().map(ObbTrigger::from_raw);
+                    (
+                        MAP_ENTITY_BIT | row.placeable,
+                        ObbZone::new(boxes.collect()),
+                    )
+                })
+                .collect(),
+            BTreeMap::new(),
+        );
+        for row in placements {
+            areas.add_tags(MAP_ENTITY_BIT | row.placeable, &row.target_tags);
+        }
+        areas
+    }
+
+    pub(crate) fn add_tags(&mut self, entity: u32, tags: &[u64]) {
+        for &tag in tags {
+            let targets = self.1.entry(tag).or_default();
+            if !targets.contains(&entity) {
+                targets.push(entity);
+            }
+        }
+    }
+}
 
 /// Recent owner command view snapshot used for frame-aligned spray/ray queries.
 #[derive(Clone, Copy, Debug)]
@@ -90,7 +298,7 @@ impl ScriptEnvResource {
 /// Structural identity and capability flags for any scripted ECS entity.
 ///
 /// Contains pure structural facts and capability booleans — zero actor-kind enums.
-#[derive(Component, Clone)]
+#[derive(Component, Clone, Default)]
 pub(crate) struct ScriptSubjectComponent {
     pub(crate) entity: u32,
     pub(crate) controller: u32,
@@ -139,6 +347,14 @@ impl ScriptSubjectComponent {
 }
 
 /// Spatial pose, kinematics, mover settings, and view history for a scripted entity.
+#[derive(Clone, Debug)]
+pub(crate) struct RecallRewindState {
+    pub(crate) trail: Vec<[f64; 3]>,
+    pub(crate) target_hp: f64,
+    pub(crate) elapsed_ticks: u32,
+    pub(crate) total_ticks: u32,
+}
+
 #[derive(Component, Clone)]
 pub(crate) struct ScriptPoseComponent {
     pub(crate) position: [f64; 3],
@@ -153,7 +369,9 @@ pub(crate) struct ScriptPoseComponent {
     pub(crate) mover_settings: MoverSettings,
     pub(crate) model_hardpoints: Option<Arc<ModelHardpoints>>,
     pub(crate) recall_history: VecDeque<(u32, [f64; 3], f64)>,
+    pub(crate) recall_rewind: Option<RecallRewindState>,
     pub(crate) command_views: VecDeque<ScriptCommandView>,
+    pub(crate) wall_contacts: BTreeSet<Site>,
 }
 
 impl Default for ScriptPoseComponent {
@@ -171,7 +389,9 @@ impl Default for ScriptPoseComponent {
             mover_settings: MoverSettings::default(),
             model_hardpoints: None,
             recall_history: VecDeque::new(),
+            recall_rewind: None,
             command_views: VecDeque::new(),
+            wall_contacts: BTreeSet::new(),
         }
     }
 }
@@ -182,6 +402,9 @@ pub(crate) struct ScriptVitalsComponent {
     pub(crate) vitals: Vitals,
     pub(crate) death_source: Option<DeathSourceFacts>,
 }
+
+#[derive(Component, Clone, Copy)]
+pub(crate) struct AuthoredPetOwner(pub(crate) u32);
 
 /// Target tags, combat modifiers, deflect state, display names, auras, and pet/swap state.
 #[derive(Component, Clone, Default)]
@@ -238,6 +461,8 @@ pub(crate) struct ScriptAiControlComponent {
 #[derive(Component, Clone, Default)]
 pub(crate) struct ScriptRequestsOutboxComponent {
     pub(crate) script_requests: RoomScriptRequests,
+    pub(crate) projectile_amplification: Option<Arc<crate::game_hitscan::RayAmplification>>,
+    pub(crate) projectile_combat_owner: Option<u32>,
 }
 
 /// Services needed by an objective director (`Encounter`) to spawn authored enemies directly
@@ -292,4 +517,22 @@ pub(crate) struct ScriptNpcPairComponent {
     pub(crate) behavior_records: IndexMap<(u32, u16, u16), crate::script_init::AiBehaviorRequest>,
     pub(crate) messages: VecDeque<crate::script_enemy::PairDelivery>,
     pub(crate) retirement_requested: bool,
+}
+
+pub(crate) fn mount_area_rules(
+    world: &mut bevy_ecs::world::World,
+    graphs: &crate::script_graph::GraphStore,
+    mode: u64,
+    preset: u64,
+    overrides: Option<&crate::pvp_rules::CustomModeRules>,
+) {
+    let Some(mut seed) = graphs.area_mode_variables(mode, preset) else {
+        return;
+    };
+    if let Some(rules) = overrides {
+        rules.apply_mode_variables(&mut seed);
+    }
+    // The opening owns this setting once the first playing seat loads.
+    seed.shift_remove(&crate::pvp_mode::SETTING_START_MODE);
+    world.insert_resource(AreaModeRules(seed));
 }

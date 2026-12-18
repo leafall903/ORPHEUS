@@ -428,6 +428,8 @@ pub struct Bot {
     patrol_failed: bool,
     stunned_until: u32,
     velocity_changes: Vec<(u32, crate::mover::VelocityChange)>,
+    script_modifiers: crate::mover_modifiers::ModifierTimeline,
+    script_move_active: bool,
     combat_motion_tick: Option<u32>,
     anchor_return: Option<[f64; 3]>,
     rejoin_retry_tick: u32,
@@ -651,6 +653,8 @@ impl Bot {
             patrol_failed: false,
             stunned_until: 0,
             velocity_changes: Vec::new(),
+            script_modifiers: Default::default(),
+            script_move_active: false,
             combat_motion_tick: None,
             anchor_return: None,
             rejoin_retry_tick: 0,
@@ -874,63 +878,84 @@ impl Bot {
         script: &PatrolScript,
         mut ground: impl FnMut(f64, f64, f64, f64) -> Option<f64>,
     ) -> io::Result<()> {
+        if self.script_move_active && !self.dead {
+            self.last_tick = Some(tick);
+            return Ok(());
+        }
         // Apply passive gravity whenever a collision-backed bot is unsupported over empty air
         // (e.g. knocked off a cliff or ledge) instead of letting patrol/anchor logic walk mid-air.
+        // Catch up across skipped server ticks (`CATCH_UP` bounded) until the bot lands cleanly.
         if !self.dead && self.collision.is_some() {
             let [x, y, z] = self.position;
             if ground(x, z, y + ARRIVED, y - STEP_UP).is_none() {
+                let ticks = self
+                    .last_tick
+                    .map_or(1, |last| tick.saturating_sub(last))
+                    .clamp(1, CATCH_UP);
+                let start = tick.saturating_sub(ticks - 1);
                 let dt = TICK_PERIOD.as_secs_f64();
-                let mut velocity = self.velocity;
-                velocity[1] = (velocity[1]
-                    - crate::mover_kinematics::WORLD_GRAVITY * GRAVITY_SCALE * dt)
-                    .max(-30.0);
-                let from = self.position;
-                let intended = [
-                    from[0] + velocity[0] * dt,
-                    from[1] + velocity[1] * dt,
-                    from[2] + velocity[2] * dt,
-                ];
-                let blockers = self.movement_blocker_snapshot(tick);
-                let blocker_slice = blockers.as_deref().unwrap_or(&[]);
-                let mut after = if let Some(collision) = self.collision.as_mut() {
-                    match collision.try_advance(
-                        tick,
-                        from,
-                        intended,
-                        dt,
-                        blocker_slice,
-                        Some(&mut velocity),
+                let mut landed_early = false;
+                for at in start..=tick {
+                    let mut velocity = self.velocity;
+                    velocity[1] = (velocity[1]
+                        - crate::mover_kinematics::WORLD_GRAVITY * GRAVITY_SCALE * dt)
+                        .max(-30.0);
+                    let from = self.position;
+                    let intended = [
+                        from[0] + velocity[0] * dt,
+                        from[1] + velocity[1] * dt,
+                        from[2] + velocity[2] * dt,
+                    ];
+                    let blockers = self.movement_blocker_snapshot(at);
+                    let blocker_slice = blockers.as_deref().unwrap_or(&[]);
+                    let mut after = if let Some(collision) = self.collision.as_mut() {
+                        match collision.try_advance(
+                            at,
+                            from,
+                            intended,
+                            dt,
+                            blocker_slice,
+                            Some(&mut velocity),
+                        ) {
+                            Ok(next) => next,
+                            Err(_) => intended,
+                        }
+                    } else {
+                        intended
+                    };
+                    let mut landed = false;
+                    if let Some(floor_y) = ground(
+                        after[0],
+                        after[2],
+                        from[1] + STEP_UP,
+                        after[1].min(from[1]) - 0.15,
                     ) {
-                        Ok(next) => next,
-                        Err(_) => intended,
-                    }
-                } else {
-                    intended
-                };
-                if let Some(floor_y) = ground(
-                    after[0],
-                    after[2],
-                    from[1] + STEP_UP,
-                    after[1].min(from[1]) - 0.15,
-                ) {
-                    if after[1] <= floor_y + 0.02 && velocity[1] <= 0.0 {
-                        after[1] = floor_y;
-                        velocity[1] = 0.0;
-                        self.movement_flags &= !IN_AIR;
+                        if after[1] <= floor_y + 0.02 && velocity[1] <= 0.0 {
+                            after[1] = floor_y;
+                            velocity[1] = 0.0;
+                            self.movement_flags &= !IN_AIR;
+                            landed = true;
+                        } else {
+                            self.movement_flags |= IN_AIR;
+                        }
                     } else {
                         self.movement_flags |= IN_AIR;
                     }
-                } else {
-                    self.movement_flags |= IN_AIR;
+                    self.position = after;
+                    self.velocity = velocity;
+                    self.target = None;
+                    self.waypoints.clear();
+                    self.held = [0; 2];
+                    self.last_tick = Some(at);
+                    self.moved_tick = Some(at);
+                    if landed {
+                        landed_early = at < tick;
+                        break;
+                    }
                 }
-                self.position = after;
-                self.velocity = velocity;
-                self.target = None;
-                self.waypoints.clear();
-                self.held = [0; 2];
-                self.last_tick = Some(tick);
-                self.moved_tick = Some(tick);
-                return Ok(());
+                if !landed_early {
+                    return Ok(());
+                }
             }
         }
         let sep = std::mem::take(&mut self.ally_separation);
@@ -1238,6 +1263,31 @@ impl Bot {
         self.yaw = s16(self.yaw + left.clamp(-units, units));
     }
 
+    /// Keep authored AI input in the bot's facing frame, as the player mover
+    /// does. Identity modifiers preserve the original floating-point route.
+    pub(in crate::game_bots) fn controlled_walk_displacement(
+        &self,
+        tick: u32,
+        yaw: f64,
+        delta: [f64; 2],
+    ) -> ([f64; 2], bool) {
+        let length = delta[0].hypot(delta[1]);
+        if length <= EPSILON {
+            return (delta, false);
+        }
+        let [dx, dz] = delta.map(|axis| axis / length);
+        let (sin, cos) = (yaw * consts::TAU / YAW_UNITS).sin_cos();
+        let raw = (-dx * cos + dz * sin, dx * sin + dz * cos);
+        let adjusted = self.script_modifiers.at(tick).throttles(raw.0, raw.1);
+        if adjusted == raw {
+            return (delta, false);
+        }
+        let (right, forward) = adjusted;
+        let next = [-right * cos + forward * sin, right * sin + forward * cos];
+        let cap = next[0].hypot(next[1]).max(1.0);
+        (next.map(|axis| axis / cap * length), true)
+    }
+
     pub(in crate::game_bots) fn advance(
         &mut self,
         tick: u32,
@@ -1248,7 +1298,24 @@ impl Bot {
     ) -> f64 {
         let dt = TICK_PERIOD.as_secs_f64();
         let [x, y, z] = self.position;
-        let [dx, dz] = self.direction;
+        let (controlled, modified) =
+            self.controlled_walk_displacement(tick, self.yaw, self.direction);
+        let fraction = controlled[0].hypot(controlled[1]);
+        if fraction <= EPSILON {
+            if self.velocity != [0.0; 3] {
+                self.moved_tick = Some(tick);
+            }
+            self.velocity = [0.0; 3];
+            return 0.0;
+        }
+        let [dx, dz] = if modified {
+            controlled.map(|axis| axis / fraction)
+        } else {
+            self.direction
+        };
+        if modified {
+            stride *= fraction;
+        }
         let probe = stride.min(distance);
         let probe_y = self.floor(x + dx * probe, y, z + dz * probe, ground);
         let rise = (probe_y - y).abs();
@@ -1256,7 +1323,7 @@ impl Bot {
             stride *= probe / probe.hypot(rise);
         }
         let reuse_probe = stride == probe && stride < distance;
-        let [nx, nz] = if stride >= distance {
+        let [nx, nz] = if stride >= distance && !modified {
             stride = distance;
             let [tx, _, tz] = self.target.expect("a walking bot has a target");
             [tx, tz]
@@ -1320,6 +1387,7 @@ impl Bot {
         self.ally_separation = [0.0; 2];
         self.movement_blockers = None;
         self.clear_velocity_changes();
+        self.script_modifiers = Default::default();
         self.keys = false;
         self.held = [0; 2];
         self.stand();

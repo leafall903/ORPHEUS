@@ -1,0 +1,26 @@
+{
+  "name": "route-gate-effect-delivery",
+  "input": {
+    "map": "0x08000000000000D4",
+    "mode": "0x0230000000000016",
+    "terminal_waypoint": 1556,
+    "observer_teams": [0, 1],
+    "control_placement": 824
+  },
+  "expected": {
+    "short_effect": {
+      "placeable": 585,
+      "graph": 4668,
+      "remote": 3,
+      "variable": 264,
+      "effect": "0x0300000000000471"
+    },
+    "persistent_effect": {
+      "placeables": [492, 529, 774, 1077, 1504],
+      "graph": 4669,
+      "state": 6,
+      "variable": 261,
+      "effect": "0x0300000000000472"
+    }
+  }
+}

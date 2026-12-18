@@ -1,0 +1,24 @@
+{
+  "case_id": "statescript-live-tag-targets.synthetic.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "tag": "0x0D60000000000071",
+  "required": "0x0D60000000000072",
+  "cases": [
+    {"name":"first in host order","class":"STU_B3E67A36","live":[18,12],"expected":18},
+    {"name":"absence","class":"STU_B3E67A36","live":[],"static":84,"expected":0},
+    {"name":"all in host order","class":"STU_EB216A0B","live":[18,12],"expected":[18,12]},
+    {"name":"known empty","class":"STU_EB216A0B","live":[],"static":84,"expected":[]},
+    {"name":"asset variable","class":"STU_EB216A0B","dynamic":true,"live":[42],"expected":[42]},
+    {"name":"required slot only","class":"STU_B3E67A36","required_only":true,"live":[51],"expected":51},
+    {"name":"fallback scalar","class":"STU_B3E67A36","static":84,"expected":84},
+    {"name":"fallback legacy collection","class":"STU_EB216A0B","required_only":true,"static":84,"expected":84},
+    {"name":"inventory unknown","class":"STU_EB216A0B","unsupported":true},
+    {"name":"first with both tags","class":"STU_B3E67A36","dynamic":true,"both":true,"live":[18,12,16],"matching":[12,16],"expected":12},
+    {"name":"no intersection","class":"STU_B3E67A36","both":true,"live":[18,12],"matching":[],"expected":0},
+    {"name":"missing required facts","class":"STU_B3E67A36","both":true,"live":[18],"unsupported":true},
+    {"name":"collection intersection not established","class":"STU_EB216A0B","both":true,"live":[18],"skip_live":true,"unsupported":true},
+    {"name":"exclusion not established","class":"STU_B3E67A36","exclude":true,"live":[18],"skip_live":true,"unsupported":true},
+    {"name":"non-tag variable","class":"STU_B3E67A36","dynamic":true,"integer":true,"live":[18],"skip_live":true,"unsupported":true}
+  ]
+}

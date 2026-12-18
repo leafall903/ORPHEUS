@@ -26,6 +26,7 @@ const CSS: &str = include_str!("../assets/debug.css");
 const SCRIPT: &str = include_str!("../assets/debug.js");
 
 pub use control::{HostConsoleAction, HostConsoleHandler, HostConsoleReply};
+pub use event_publication::EventPublicationHandler;
 
 /// Geometry sampling and dual-collision comparison provider supplied by the
 /// host server so `orpheus-inspector` stays decoupled from simulation internals.
@@ -44,8 +45,15 @@ pub trait InspectorGeometry: Send + Sync + 'static {
 }
 
 type StateHandler = Box<dyn Fn() -> io::Result<Vec<u8>> + Send + Sync>;
-type ControlHandler =
+pub type ControlHandler =
     Box<dyn Fn([u64; 2], RoomControlCommand) -> io::Result<RoomControlStatus> + Send + Sync>;
+
+#[derive(Default)]
+pub struct InspectorOptions {
+    pub room_control: Option<ControlHandler>,
+    pub host_console: Option<HostConsoleHandler>,
+    pub event_publication: Option<EventPublicationHandler>,
+}
 
 pub struct DebugHttp {
     addr: SocketAddr,
@@ -63,16 +71,7 @@ impl DebugHttp {
         G: InspectorGeometry,
         S: Serialize + 'static,
     {
-        Self::bind_inner(
-            port,
-            Box::new(geometry),
-            Box::new(move || {
-                let snapshot = state()?;
-                serde_json::to_vec(&snapshot).map_err(io::Error::other)
-            }),
-            None,
-            None,
-        )
+        Self::bind_with_options(port, geometry, state, InspectorOptions::default())
     }
 
     pub fn bind_with_control<G, S>(
@@ -88,15 +87,14 @@ impl DebugHttp {
         G: InspectorGeometry,
         S: Serialize + 'static,
     {
-        Self::bind_inner(
+        Self::bind_with_options(
             port,
-            Box::new(geometry),
-            Box::new(move || {
-                let snapshot = state()?;
-                serde_json::to_vec(&snapshot).map_err(io::Error::other)
-            }),
-            Some(Box::new(control)),
-            None,
+            geometry,
+            state,
+            InspectorOptions {
+                room_control: Some(Box::new(control)),
+                ..InspectorOptions::default()
+            },
         )
     }
 
@@ -114,25 +112,28 @@ impl DebugHttp {
         G: InspectorGeometry,
         S: Serialize + 'static,
     {
-        Self::bind_inner(
+        Self::bind_with_options(
             port,
-            Box::new(geometry),
-            Box::new(move || {
-                let snapshot = state()?;
-                serde_json::to_vec(&snapshot).map_err(io::Error::other)
-            }),
-            Some(Box::new(control)),
-            Some(Box::new(host_console)),
+            geometry,
+            state,
+            InspectorOptions {
+                room_control: Some(Box::new(control)),
+                host_console: Some(Box::new(host_console)),
+                ..InspectorOptions::default()
+            },
         )
     }
 
-    fn bind_inner(
+    pub fn bind_with_options<G, S>(
         port: u16,
-        geometry: Box<dyn InspectorGeometry>,
-        state: StateHandler,
-        control: Option<ControlHandler>,
-        host_console: Option<HostConsoleHandler>,
-    ) -> io::Result<Self> {
+        geometry: G,
+        state: impl Fn() -> io::Result<S> + Send + Sync + 'static,
+        options: InspectorOptions,
+    ) -> io::Result<Self>
+    where
+        G: InspectorGeometry,
+        S: Serialize + 'static,
+    {
         let initial_geometry = geometry.initial_view_json()?;
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, port))?;
         listener.set_nonblocking(true)?;
@@ -141,11 +142,12 @@ impl DebugHttp {
         let endpoint = Arc::new(Endpoint {
             origin: format!("http://{host}"),
             host,
-            geometry,
+            geometry: Box::new(geometry),
             initial_geometry,
-            state,
-            control,
-            host_console,
+            state: Box::new(move || serde_json::to_vec(&state()?).map_err(io::Error::other)),
+            control: options.room_control,
+            host_console: options.host_console,
+            event_publication: options.event_publication,
         });
         let (stop, shutdown) = mpsc::channel();
         let worker = thread::Builder::new()
@@ -187,6 +189,7 @@ struct Endpoint {
     state: StateHandler,
     control: Option<ControlHandler>,
     host_console: Option<HostConsoleHandler>,
+    event_publication: Option<EventPublicationHandler>,
 }
 
 struct ParsedHeaders {
@@ -277,6 +280,24 @@ fn serve_peer(mut socket: PeerStream, endpoint: &Endpoint) -> io::Result<()> {
         .split_once('?')
         .map_or((path, None), |(route, query)| (route, Some(query)));
 
+    if event_publication::is_route(route) {
+        let Some(handler) = endpoint
+            .event_publication
+            .as_deref()
+            .filter(|_| query.is_none())
+        else {
+            return error_response(&mut socket, "404 Not Found");
+        };
+        return event_publication::serve(
+            &mut socket,
+            handler,
+            request.method,
+            route,
+            &headers,
+            &buffer[body_start..filled],
+        );
+    }
+
     match request.method {
         Some("GET") => {
             if headers.content_length.unwrap_or(0) != 0 || body_start != filled {
@@ -360,39 +381,14 @@ fn serve_peer(mut socket: PeerStream, endpoint: &Endpoint) -> io::Result<()> {
                 let Some(console) = &endpoint.host_console else {
                     return error_response(&mut socket, "403 Forbidden");
                 };
-                if headers.cross_site_fetch {
-                    return error_response(&mut socket, "403 Forbidden");
-                }
-                if !headers.origin_seen {
-                    return error_response(&mut socket, "400 Bad Request");
-                }
-                if !headers.content_type_seen || !headers.content_type_json {
-                    return error_response(&mut socket, "415 Unsupported Media Type");
-                }
-                let Some(content_length) = headers.content_length else {
-                    return error_response(&mut socket, "400 Bad Request");
+                let Some(body) = read_json_post::<{ control::MAX_HOST_CONSOLE_BODY_BYTES + 1 }>(
+                    &mut socket,
+                    &headers,
+                    &buffer[body_start..filled],
+                )?
+                else {
+                    return Ok(());
                 };
-                if content_length == 0 {
-                    return error_response(&mut socket, "400 Bad Request");
-                }
-                if content_length > control::MAX_HOST_CONSOLE_BODY_BYTES {
-                    return error_response(&mut socket, "413 Payload Too Large");
-                }
-                let initial_body = &buffer[body_start..filled];
-                if initial_body.len() > content_length {
-                    return error_response(&mut socket, "400 Bad Request");
-                }
-                let mut body = Vec::with_capacity(content_length);
-                body.extend_from_slice(initial_body);
-                let mut chunk = [0_u8; control::MAX_HOST_CONSOLE_BODY_BYTES + 1];
-                while body.len() < content_length {
-                    let remaining = content_length - body.len();
-                    let read = socket.read(&mut chunk[..remaining + 1])?;
-                    if read == 0 || read > remaining {
-                        return error_response(&mut socket, "400 Bad Request");
-                    }
-                    body.extend_from_slice(&chunk[..read]);
-                }
                 let Some(action) = control::parse_host_console_action(kind, &body) else {
                     return error_response(&mut socket, "400 Bad Request");
                 };
@@ -428,36 +424,14 @@ fn serve_peer(mut socket: PeerStream, endpoint: &Endpoint) -> io::Result<()> {
                 }
                 RoomControlRoute::Other => return error_response(&mut socket, "404 Not Found"),
             };
-            if !headers.origin_seen {
-                return error_response(&mut socket, "400 Bad Request");
-            }
-            if !headers.content_type_seen || !headers.content_type_json {
-                return error_response(&mut socket, "415 Unsupported Media Type");
-            }
-            let Some(content_length) = headers.content_length else {
-                return error_response(&mut socket, "400 Bad Request");
+            let Some(body) = read_json_post::<{ MAX_CONTROL_BODY_BYTES + 1 }>(
+                &mut socket,
+                &headers,
+                &buffer[body_start..filled],
+            )?
+            else {
+                return Ok(());
             };
-            if content_length == 0 {
-                return error_response(&mut socket, "400 Bad Request");
-            }
-            if content_length > MAX_CONTROL_BODY_BYTES {
-                return error_response(&mut socket, "413 Payload Too Large");
-            }
-            let initial_body = &buffer[body_start..filled];
-            if initial_body.len() > content_length {
-                return error_response(&mut socket, "400 Bad Request");
-            }
-            let mut body = Vec::with_capacity(content_length);
-            body.extend_from_slice(initial_body);
-            let mut chunk = [0_u8; MAX_CONTROL_BODY_BYTES + 1];
-            while body.len() < content_length {
-                let remaining = content_length - body.len();
-                let read = socket.read(&mut chunk[..remaining + 1])?;
-                if read == 0 || read > remaining {
-                    return error_response(&mut socket, "400 Bad Request");
-                }
-                body.extend_from_slice(&chunk[..read]);
-            }
             let Some(command) = parse_control_command(&body) else {
                 return error_response(&mut socket, "400 Bad Request");
             };
@@ -490,6 +464,46 @@ fn serve_peer(mut socket: PeerStream, endpoint: &Endpoint) -> io::Result<()> {
             }
         }
     }
+}
+
+/// Validate a same-origin JSON write and read its bounded body. When the
+/// request is invalid, send the HTTP error and leave the handler untouched.
+fn read_json_post<const N: usize>(
+    socket: &mut PeerStream,
+    headers: &ParsedHeaders,
+    initial_body: &[u8],
+) -> io::Result<Option<Vec<u8>>> {
+    let bad_request = "400 Bad Request";
+    let status = if headers.cross_site_fetch {
+        "403 Forbidden"
+    } else if !headers.origin_seen {
+        bad_request
+    } else if !headers.content_type_seen || !headers.content_type_json {
+        "415 Unsupported Media Type"
+    } else {
+        match headers.content_length {
+            None | Some(0) => bad_request,
+            Some(length) if length >= N => "413 Payload Too Large",
+            Some(length) if initial_body.len() > length => bad_request,
+            Some(length) => {
+                let mut body = Vec::with_capacity(length);
+                body.extend_from_slice(initial_body);
+                let mut chunk = [0_u8; N];
+                while body.len() < length {
+                    let remaining = length - body.len();
+                    let read = socket.read(&mut chunk[..remaining + 1])?;
+                    if read == 0 || read > remaining {
+                        error_response(socket, bad_request)?;
+                        return Ok(None);
+                    }
+                    body.extend_from_slice(&chunk[..read]);
+                }
+                return Ok(Some(body));
+            }
+        }
+    };
+    error_response(socket, status)?;
+    Ok(None)
 }
 
 fn is_read_only_get_route(route: &str) -> bool {
@@ -727,6 +741,7 @@ fn respond_with_allow(
     let allow = match allow {
         Some("POST") => "Allow: POST\r\n",
         Some("GET") => "Allow: GET\r\n",
+        Some("GET, POST") => "Allow: GET, POST\r\n",
         _ => "",
     };
     write!(
@@ -747,6 +762,7 @@ fn respond_with_allow(
 }
 
 mod control;
+mod event_publication;
 
 #[cfg(test)]
 mod tests {

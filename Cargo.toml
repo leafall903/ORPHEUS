@@ -146,6 +146,10 @@ path = "rust/tests/code_quality_gates.rs"
 name = "opcode_enum_macro"
 path = "rust/tests/derive_opcaode.rs"
 
+[[test]]
+name = "conformance"
+path = "rust/tests/conformance.rs"
+
 [[bench]]
 name = "script_actions"
 path = "rust/benches/script_actions.rs"

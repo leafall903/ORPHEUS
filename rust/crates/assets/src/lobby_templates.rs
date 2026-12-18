@@ -44,6 +44,7 @@ const PC_PLATFORM: u64 = 15_959_616;
 const PC_POOL: u64 = 16_025_156;
 const CURRENT_SEASON: u64 = 32;
 const SUPPORTED_BUILDS_KEY: u64 = 0x0422_7E56;
+const SHOW_CLOSED_CAPTION_OPTION_KEY: u64 = 0x45D4_C9FB;
 const CLIENT_BUILD: u64 = 104_319;
 
 const RETAIL_ACCOUNT: u64 = 0x425A_E13F;
@@ -351,6 +352,10 @@ pub fn derive(install: &Install, out: &Path) -> Result<Vec<Output>> {
         build_hero_catalog(&schemas, &game_heroes, &extracted_heroes, &extracted_items)?;
     let custom_23301 = build_custom_games_maps(&extracted_maps)?;
     let ranked_36300 = build_ranked_state(&schemas)?;
+    let config_36600 = json!({"+0x78": [
+        {"+0x0": SUPPORTED_BUILDS_KEY, "+0x8": format!("[{CLIENT_BUILD}]")},
+        {"+0x0": SHOW_CLOSED_CAPTION_OPTION_KEY, "+0x8": "true"},
+    ]});
 
     let mut server: Vec<JsonValue> = vec![
         json!([IN_CONNECT, 20504, {"+0x78": [], "+0x90": []}]),
@@ -369,15 +374,31 @@ pub fn derive(install: &Install, out: &Path) -> Result<Vec<Output>> {
     server.extend([
         json!([MODE_RULES, 27202, {"+0x78": [], "+0x90": [], "+0xA8": [], "+0xC0": []}]),
         json!([LOBBY, 20814, JsonValue::Object(lobby_20814)]),
-        json!([LOBBY, 20806, JsonValue::Object(schema_msg(&schemas, LOBBY, 20806))]),
+        json!([
+            LOBBY,
+            20806,
+            JsonValue::Object(schema_msg(&schemas, LOBBY, 20806))
+        ]),
         json!([LOBBY, 20813, JsonValue::Object(lobby_20813)]),
-        json!([LOBBY, 20821, JsonValue::Object(schema_msg(&schemas, LOBBY, 20821))]),
+        json!([
+            LOBBY,
+            20821,
+            JsonValue::Object(schema_msg(&schemas, LOBBY, 20821))
+        ]),
         json!([ARCADE, 39802, JsonValue::Object(arcade_39802)]),
         json!([ARCADE, 39804, {"+0x78": arcade_busy(&arcade_cards_doc)}]),
-        json!([CONFIG, 36600, {"+0x78": [{"+0x0": SUPPORTED_BUILDS_KEY, "+0x8": format!("[{CLIENT_BUILD}]")}]}]),
-        json!([CONFIG, 36603, JsonValue::Object(schema_msg(&schemas, CONFIG, 36603))]),
+        json!([CONFIG, 36600, config_36600]),
+        json!([
+            CONFIG,
+            36603,
+            JsonValue::Object(schema_msg(&schemas, CONFIG, 36603))
+        ]),
         json!([CONFIG, 36602, {"+0x78": 1_700_000_000u64}]),
-        json!([LOBBY, 20805, JsonValue::Object(schema_msg(&schemas, LOBBY, 20805))]),
+        json!([
+            LOBBY,
+            20805,
+            JsonValue::Object(schema_msg(&schemas, LOBBY, 20805))
+        ]),
         json!([RANKED, 36300, ranked_36300]),
     ]);
     server.extend(build_presence_messages());

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-directed-spawn-selection",
+  "target_build": 104319,
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "teams": [
+      {
+        "controller": 2147483904,
+        "tag": "0x0D60000000000001",
+        "placements": [3221225473, 3221225474]
+      },
+      {
+        "controller": 2147484160,
+        "tag": "0x0D60000000000002",
+        "placements": [3221225475, 3221225476]
+      }
+    ],
+    "requests": [
+      {"team": 0, "transition_seconds": 0.0},
+      {"team": 1, "transition_seconds": 1.5},
+      {"team": 0, "transition_seconds": 0.0},
+      {"team": 1, "transition_seconds": 0.0}
+    ]
+  },
+  "expected": {
+    "replies_per_request": 1,
+    "uses_only_recipient_team_placements": true,
+    "distinct_placements_per_team_in_same_window": true,
+    "preserves_transition_seconds": true
+  }
+}

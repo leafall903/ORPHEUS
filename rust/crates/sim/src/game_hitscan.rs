@@ -16,7 +16,11 @@ use crate::{
     static_ray::{Vec3, along},
 };
 
+mod amplification;
 mod hurt_volumes;
+
+#[allow(unused_imports)]
+pub(crate) use amplification::{BoostSources, RayAmplification, RayModifier, SurfaceCrossing};
 
 pub use crate::script_init::HitTags as DamageTags;
 pub use hurt_volumes::{HurtPose, HurtPosture, HurtVolumeCatalog, SkeletalStance};
@@ -158,11 +162,16 @@ impl HitDefinition {
             }
             _ => None,
         };
+        let extra_crit = number(field(config, "m_BC54C84B")?)
+            .filter(|v| *v > 0.0)
+            .unwrap_or(1.0);
+        let critical =
+            number(field(config, "m_A872C70E")?).unwrap_or(default_critical * extra_crit);
         Ok(Some(Self {
             tags,
             amount,
             loadout,
-            critical: number(field(config, "m_A872C70E")?).unwrap_or(default_critical),
+            critical,
             falloff,
         }))
     }
@@ -311,6 +320,7 @@ pub struct HitscanShot {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Impact {
+    pub boost_sources: BoostSources,
     pub tags: DamageTags,
     pub entity: u32,
     pub distance: f64,
@@ -329,9 +339,14 @@ pub(crate) fn queue_script_death(
     frame: Option<u32>,
 ) -> Result<usize, crate::script_init::InitFault> {
     match impact {
-        Some(hit) => {
-            component.queue_body_death_with_tags(killer, hit.critical, hit.loadout, hit.tags, frame)
-        }
+        Some(hit) => component.queue_body_death_with_sources(
+            killer,
+            hit.critical,
+            hit.loadout,
+            hit.tags,
+            hit.boost_sources.as_slice(),
+            frame,
+        ),
         None => component.queue_body_death(killer, false, None, frame),
     }
 }
@@ -433,6 +448,7 @@ impl HitscanShot {
             return Ok(None);
         }
         Ok(Some(Impact {
+            boost_sources: Default::default(),
             tags: self.hit.tags,
             entity,
             distance,
@@ -622,6 +638,7 @@ mod tests {
         assert_eq!(
             hit,
             Impact {
+                boost_sources: Default::default(),
                 tags: crate::game_hitscan::DamageTags::EMPTY,
                 entity: 2,
                 distance: 9.5,

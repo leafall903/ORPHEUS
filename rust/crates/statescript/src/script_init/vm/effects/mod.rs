@@ -30,13 +30,33 @@ use crate::script_init::{
     },
 };
 
+mod kinematics_motion;
 mod kinematics_status;
 mod motion_waves;
 mod placement_cast;
+mod target_effects;
 mod tracking_ai;
+mod volley_presentation;
 mod weapons_stacks;
 
+/// A ModifyHealth that finishes (`m_8B707686`) without the continuous flag
+/// but with a period (`m_95F1FB0B`) applies its amount over that period.
+pub(in crate::script_init) fn timed_health_spread(node: &Node) -> bool {
+    node.class == "STUStatescriptStateModifyHealth"
+        && field(&node.fields, "m_7B2B3F5C").as_u64() != Some(1)
+        && field(&node.fields, "m_8B707686").as_u64() == Some(1)
+        && !field(&node.fields, "m_95F1FB0B").is_null()
+}
+
 impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
+    /// The authored spread period of a continuous ModifyHealth, in seconds.
+    pub(in crate::script_init) fn modify_health_period(&mut self, id: u16, node: &Node) -> f64 {
+        self.evaluate(id, node, field(&node.fields, "m_95F1FB0B"), None)
+            .and_then(pool_number)
+            .filter(|period| period.is_finite() && *period > 0.0)
+            .unwrap_or(1.0)
+    }
+
     pub(in crate::script_init) fn place_spray(
         &mut self,
         key: StateKey,
@@ -115,8 +135,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.report(site, Issue::UnsupportedField("target tag effect"));
             return Ok(());
         }
+        let target_generation = self.world.room_body_generation(entity);
         self.state_mut(key).expect("active target tag").kind = StateKind::TargetTag {
             effect: Some(effect),
+            target_generation,
         };
         Ok(())
     }
@@ -605,12 +627,28 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Result<(), InitFault> {
         let site = self.site(key.instance, node);
         let segment = field(&node.fields, "m_F5732403");
-        let origin = self
+        let offset = self
             .evaluate(key.instance, node, field(&node.fields, "m_3BC31C57"), None)
             .and_then(|v| match v {
                 Value::Vector(pos) if pos.iter().all(|a| a.is_finite()) => Some(pos),
                 _ => None,
             });
+        let reference = if field(&node.fields, "m_56B8547E").is_null() {
+            None
+        } else {
+            match self.evaluate(key.instance, node, field(&node.fields, "m_56B8547E"), None) {
+                Some(Value::Entity(entity)) if script_expr::valid_entity(entity) => Some(entity),
+                _ => None,
+            }
+        };
+        let origin = match (reference, offset) {
+            (Some(entity), Some(offset)) => self.world.body_bone_point(entity, 0, offset),
+            (Some(entity), None) => self
+                .world
+                .body_eye_position(entity)
+                .or_else(|| self.world.position(entity)),
+            (None, offset) => offset,
+        };
         let (direction, length) = if segment.get("$").and_then(Json::as_str) == Some("STU_E5D454BA")
         {
             let end_pos =
@@ -877,11 +915,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
             let mut amount = self
                 .evaluate(id, node, field(effect, "m_amount"), None)
+                .as_ref()
+                .and_then(script_expr::first_scalar)
+                .cloned()
                 .and_then(pool_number)
                 .filter(|amount| amount.is_finite() && *amount > 0.0)
                 .unwrap_or(0.0);
             if let Some(ms) = elapsed_ms {
-                amount = f64::from((amount * (ms as f64 / 1000.0)) as f32);
+                let period = self.modify_health_period(id, node);
+                amount = f64::from((amount / period * (ms as f64 / 1000.0)) as f32);
                 if !amount.is_finite() || amount <= 0.0 {
                     amount = 0.0;
                 }
@@ -945,6 +987,73 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         if self.machine.owner_dead {
             return self.publish_tracked_targets(key, node, Vec::new());
         }
+        if let Some((tag, limit)) = node.tagged_placement_radius() {
+            self.register_tick(key, self.machine.now_ms);
+            let radius = self
+                .evaluate(id, node, field(&node.fields, "m_radius"), None)
+                .and_then(pool_number)
+                .filter(|radius| radius.is_finite() && *radius >= 0.0);
+            let center = self
+                .world
+                .position(site.entity)
+                .filter(|center| center.iter().all(|coordinate| coordinate.is_finite()));
+            let Some((center, radius)) = center.zip(radius) else {
+                self.report(
+                    site,
+                    Issue::UnsupportedField("placed target search geometry"),
+                );
+                return Ok(());
+            };
+            let Some(mut targets) = self
+                .world
+                .tagged_placement_targets(site, tag, center, radius)
+            else {
+                self.report(site, Issue::UnsupportedField("tagged placement search"));
+                return Ok(());
+            };
+            targets.truncate(limit);
+            return self.publish_tracked_targets(key, node, targets);
+        }
+        if node.tracks_placed_actor_radius()
+            && self.world.placed_radius_sample(site, self.machine.now_ms) == Some(false)
+        {
+            // A timer may run between room frames. Keep the last measured list
+            // until the host has a sample for this simulation time.
+            self.register_tick(key, self.machine.now_ms);
+            return Ok(());
+        }
+        if let Some(profile) = node
+            .radius_sight_profile()
+            .filter(|_| self.world.admits_profiled_radius_targets(site))
+        {
+            self.register_tick(key, self.machine.now_ms);
+            let center = self.evaluate(id, node, field(&node.fields, "m_D59188D5"), None);
+            let radius = self
+                .evaluate(id, node, field(&node.fields, "m_radius"), None)
+                .and_then(pool_number)
+                .filter(|radius| radius.is_finite() && *radius >= 0.0);
+            let (Some(Value::Vector(center)), Some(radius)) = (center, radius) else {
+                return Ok(());
+            };
+            if center.iter().any(|coordinate| !coordinate.is_finite()) {
+                return Ok(());
+            }
+            let Some(candidates) = self.world.profiled_radius_targets(
+                site,
+                self.machine.now_ms,
+                center,
+                radius,
+                profile,
+            ) else {
+                return Ok(());
+            };
+            return self.filter_tracked_samples(
+                key,
+                node,
+                candidates,
+                field(&node.fields, "m_filter"),
+            );
+        }
         let origin_field = field(&node.fields, "m_8DCA77B6");
         let offset_field = field(&node.fields, "m_05BE62DD");
         // Without a reference entity, the supplied center is already in world
@@ -1007,6 +1116,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
         };
         let visible = field(&node.fields, "m_32AFE9AA").as_u64() == Some(1);
+        let sight_origin_field = field(&node.fields, "m_D59188D5");
+        let sight_origin = if !visible || sight_origin_field.is_null() {
+            None
+        } else {
+            match self.evaluate(id, node, sight_origin_field, None) {
+                Some(Value::Vector(v)) if v.iter().all(|a| a.is_finite()) => Some(v),
+                _ => return self.publish_tracked_targets(key, node, Vec::new()),
+            }
+        };
         let angle_field = field(&node.fields, "m_A30B383E");
         let candidates = if !angle_field.is_null() || cylinder_radius > 0.0 {
             let angle = if angle_field.is_null() {
@@ -1025,7 +1143,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 .evaluate(id, node, field(&node.fields, "m_E46A19A3"), None)
                 .and_then(pool_number)
                 .filter(|v| v.is_finite());
-            let Some(candidates) = self.world.cone_targets_directed(
+            let Some(candidates) = self.world.cone_targets_with_sight_origin(
                 site,
                 origin,
                 offset,
@@ -1034,6 +1152,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 cylinder_radius,
                 yaw_deg,
                 pitch_deg,
+                sight_origin,
                 visible,
                 filter,
             ) else {
@@ -1055,25 +1174,112 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             };
             candidates
         };
-        let mut targets = Vec::with_capacity(candidates.len());
+        self.filter_tracked_samples(key, node, candidates, filter)
+    }
+
+    fn filter_tracked_samples(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+        candidates: Vec<crate::script_init::TrackedTarget>,
+        filter: &Json,
+    ) -> Result<(), InitFault> {
+        let id = key.instance;
+        let site = self.site(id, node);
+        // The host supplies ranked spatial candidates. Apply the authored
+        // count only after masks, relationship, tags and the target predicate.
+        let limit_config = field(&node.fields, "m_C39691D9");
+        let limit = if limit_config.is_null() {
+            usize::MAX
+        } else {
+            let Some(limit) = self
+                .evaluate(id, node, limit_config, None)
+                .and_then(|value| match value {
+                    Value::Integer(n) => usize::try_from(n).ok(),
+                    _ => None,
+                })
+            else {
+                self.report(site, Issue::UnsupportedField("tracked target limit"));
+                return self.publish_tracked_targets(key, node, Vec::new());
+            };
+            limit
+        };
+        let mut targets = Vec::with_capacity(candidates.len().min(limit));
         let condition = field(filter, "m_condition");
         let masks = script_expr::entity_masks(filter);
-        for sample in candidates {
+        let team_mode = filter["m_27CF71D5"].as_u64().unwrap_or(0);
+        let source_team = (team_mode == 1)
+            .then(|| self.world.entity_team(site, site.entity))
+            .flatten()
+            .filter(|team| *team >= 0);
+        for sample in candidates
+            .into_iter()
+            .take(if limit == 0 { 0 } else { usize::MAX })
+        {
             let candidate = sample.entity;
             self.spend("generic tracked target condition")?;
             if !script_expr::valid_entity(candidate) {
                 continue;
             }
-            // The host has already filtered its spatial candidates; when it supplies
-            // native flags too, enforce the same mask contract as an entity filter operand.
-            if self
-                .world
-                .entity_filter_flags(site, candidate)
-                .is_some_and(|flags| {
+            // Reuse the native OR/AND/exclusion composition after spatial admission;
+            // a relationship-any clause can admit a class-any miss.
+            let relationships = ["m_27CF71D5", "m_66747E7D", "m_89831602"]
+                .map(|field| filter[field].as_u64().unwrap_or(0));
+            let flags = self.world.entity_filter_flags(site, candidate);
+            let hostile = (candidate == site.entity).then_some(false).or_else(|| {
+                self.world
+                    .entities_hostile(site, site.entity, candidate, false)
+            });
+            if let (true, Some(flags), Some(masks), Some(hostile)) = (
+                relationships.iter().any(|&mask| mask != 0),
+                flags,
+                masks,
+                hostile,
+            ) {
+                if relationships.iter().any(|&mask| mask & !7 != 0)
+                    || !script_expr::matches_native_filter_masks(
+                        flags,
+                        masks,
+                        relationships,
+                        hostile,
+                        candidate == site.entity,
+                    )
+                {
+                    continue;
+                }
+            } else {
+                if flags.is_some_and(|flags| {
                     !masks.is_some_and(|masks| script_expr::matches_entity_masks(masks, flags))
-                })
-            {
-                continue;
+                }) {
+                    continue;
+                }
+                let eligible = match team_mode {
+                    1 => source_team
+                        .is_some_and(|team| self.world.entity_team(site, candidate) == Some(team)),
+                    2 => {
+                        self.world
+                            .entities_hostile(site, site.entity, candidate, false)
+                            == Some(true)
+                    }
+                    _ => true,
+                };
+                if !eligible {
+                    continue;
+                }
+            }
+            match script_expr::excluded_tags_admit(field(filter, "m_8B2A4DF3"), |tag| {
+                self.world.has_target_tag(site, candidate, tag)
+            }) {
+                Ok(Some(true)) => (),
+                Ok(Some(false)) => continue,
+                Ok(None) => {
+                    self.report(site, Issue::ObservationUnavailable);
+                    continue;
+                }
+                Err(error) => {
+                    self.report(site, Issue::Expression(error));
+                    continue;
+                }
             }
             let accepted = if condition.is_null() {
                 true
@@ -1087,6 +1293,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             };
             if accepted {
                 targets.push(sample);
+                if targets.len() == limit {
+                    break;
+                }
             }
         }
         self.publish_tracked_samples(key, node, targets)

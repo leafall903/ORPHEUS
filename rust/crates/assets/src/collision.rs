@@ -269,6 +269,7 @@ pub fn build_single_map(
 struct PropsIndex {
     maps: BTreeSet<u64>,
     defs: HashMap<u64, u64>,
+    ray_defs: Option<HashMap<u64, u64>>,
 }
 
 impl PropsIndex {
@@ -282,16 +283,36 @@ impl PropsIndex {
             .and_then(Json::as_object)
             .ok_or_else(|| asset_error("collision_props_174.json: missing defs"))?;
         let maps = maps_obj.keys().filter_map(|k| parse_hex_guid(k)).collect();
-        let mut defs = HashMap::with_capacity(defs_obj.len());
-        for (def_k, model_v) in defs_obj {
-            if let (Some(def_guid), Some(model_guid)) = (
-                parse_hex_guid(def_k),
-                model_v.as_str().and_then(parse_hex_guid),
-            ) {
-                defs.insert(def_guid, model_guid);
-            }
+        let parse_defs = |rows: &Map<String, Json>| {
+            rows.iter()
+                .filter_map(|(definition, model)| {
+                    Some((
+                        parse_hex_guid(definition)?,
+                        parse_hex_guid(model.as_str()?)?,
+                    ))
+                })
+                .collect()
+        };
+        let ray_defs = props
+            .get("ray_defs")
+            .map(|rays| {
+                rays.as_object()
+                    .map(parse_defs)
+                    .ok_or_else(|| asset_error("collision_props_174.json: invalid ray_defs"))
+            })
+            .transpose()?;
+        Ok(Self {
+            maps,
+            defs: parse_defs(defs_obj),
+            ray_defs,
+        })
+    }
+
+    fn definitions(&self, ray_geometry: bool) -> &HashMap<u64, u64> {
+        if ray_geometry {
+            return self.ray_defs.as_ref().unwrap_or(&self.defs);
         }
-        Ok(Self { maps, defs })
+        &self.defs
     }
 }
 
@@ -309,14 +330,25 @@ fn prepare_map_payload(
 ) -> Result<(Vec<u8>, Vec<u8>)> {
     let category = if ray_geometry { ALL_CATEGORIES } else { MOVER };
     let (meshes, hulls) = parse_chunk(chunk_bytes, category)?;
+    let definitions = props_index.definitions(ray_geometry);
 
     let mut seen_models: HashMap<u64, u32> = HashMap::new();
     let mut models: Vec<Vec<ModelShape>> = Vec::new();
     let mut breakable_map: BTreeMap<String, Vec<usize>> = BTreeMap::new();
+    let mut breakable_placement_ids = BTreeMap::new();
+    let breakable_zone_ranges: BTreeMap<_, _> = placed
+        .iter()
+        .enumerate()
+        .filter_map(|(ordinal, p)| {
+            let (first, count) = p.fracture_zones;
+            (count != 0 && usize::from(first) + usize::from(count) <= 256 * 8)
+                .then_some((ordinal, (first, count)))
+        })
+        .collect();
     let mut kept_placed: Vec<KeptPlacement> = Vec::new();
 
-    for p in placed {
-        let Some(&model_guid) = props_index.defs.get(&p.definition) else {
+    for (ordinal, p) in placed.iter().enumerate() {
+        let Some(&model_guid) = definitions.get(&p.definition) else {
             continue;
         };
         let (shapes, breakable_slots) = match model_cache.get(&(model_guid, category)) {
@@ -346,6 +378,9 @@ fn prepare_map_payload(
                 idx
             }
         };
+        if !breakable_slots.is_empty() {
+            breakable_placement_ids.insert(kept_placed.len(), ordinal);
+        }
         kept_placed.push(KeptPlacement {
             model: midx,
             identifier: p.identifier,
@@ -387,6 +422,13 @@ fn prepare_map_payload(
     let mut header = Map::new();
     if !breakable_map.is_empty() {
         header.insert("breakable_model_shapes".into(), json!(breakable_map));
+        header.insert(
+            "breakable_placement_ids".into(),
+            json!(breakable_placement_ids),
+        );
+    }
+    if !breakable_zone_ranges.is_empty() {
+        header.insert("breakable_zone_ranges".into(), json!(breakable_zone_ranges));
     }
     if ray_geometry {
         header.insert("category_mask".into(), json!(category));
@@ -856,4 +898,27 @@ fn f32_le(data: &[u8], offset: usize) -> f32 {
         data[offset + 2],
         data[offset + 3],
     ])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn movement_and_expanded_rays_use_their_own_root_model_index() {
+        let fixture: Json = serde_json::from_str(include_str!(
+            "../../../../fixtures/behavior/map-combat-ray-geometry-v1.json"
+        ))
+        .unwrap();
+        let mut catalog = fixture["static_root_model_catalog"].clone();
+        let index = PropsIndex::parse(&catalog).unwrap();
+        assert_eq!(index.definitions(false), &HashMap::from([(1, 21)]));
+        assert_eq!(index.definitions(true), &HashMap::from([(1, 21), (2, 22)]));
+
+        catalog.as_object_mut().unwrap().remove("ray_defs");
+        let earlier = PropsIndex::parse(&catalog).unwrap();
+        assert_eq!(earlier.definitions(true), index.definitions(false));
+        catalog["ray_defs"] = Json::Null;
+        assert!(PropsIndex::parse(&catalog).is_err());
+    }
 }

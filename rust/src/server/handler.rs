@@ -19,7 +19,8 @@ fn handle_chat(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::E
     ReqSettingsBlock78,
     ReqSettingsBlock108,
     ReqSettingsBlock10D,
-    ReqSettingsBlock120
+    ReqSettingsBlock120,
+    ReqSettingsValues
 )]
 fn handle_settings(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::Error> {
     if let Some(settings) = SettingsRequest::read(m) {
@@ -70,6 +71,11 @@ fn handle_equip(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::
     Ok(())
 }
 
+#[recv(ReqItemSeen)]
+fn handle_item_seen(_ctx: &mut LobbyCtx<'_, '_>, _m: &LobbyMessage) -> Result<(), io::Error> {
+    Ok(())
+}
+
 #[recv(ReqOpenBox)]
 fn handle_open_lootbox(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::Error> {
     if let Some(open_box) = OpenBoxRequest::read(m) {
@@ -109,14 +115,22 @@ fn handle_career_profile(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result
             let profile = ctx.login.account.profile();
             ctx.lobby
                 .arcade
-                .state(&profile, ctx.lobby.ranked.season(&profile), now_secs)?
+                .state_for_events(ctx.events, ctx.lobby.ranked.season(&profile), now_secs)?
                 .competitive_cards
         };
-        for message in career.reply(
+        let me_profile = { ctx.login.account.profile().clone() };
+        let places = super::login_flow::compute_leaderboard_places(
+            &ctx.lobby.accounts,
+            &me_profile,
+            ctx.login.identity.account_lo,
+        )?;
+        for message in career.reply_with_places(
             ctx.login,
+            &ctx.lobby.accounts,
             &ctx.lobby.collection,
             &ctx.lobby.ranked,
             &cards,
+            &places,
             now_secs,
         )? {
             ctx.session.send(&message)?;
@@ -142,11 +156,8 @@ fn handle_owl_live(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), i
 }
 
 #[recv(ReqQueueCancel, ReqQueueCancelAlt)]
-fn handle_matchmake_cancel(
-    _ctx: &mut LobbyCtx<'_, '_>,
-    _m: &LobbyMessage,
-) -> Result<(), io::Error> {
-    Ok(())
+fn handle_matchmake_cancel(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::Error> {
+    super::queue_handlers::handle_cancel_request(ctx, m)
 }
 #[recv(
     ReqCustomGameBrowserAll,
@@ -165,6 +176,11 @@ fn handle_matchmake_cancel(
 )]
 #[recv(ReqCustomGameMovePlayer, ReqCustomGameRoomAction, ReqCustomGameRename)]
 fn handle_custom_game(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::Error> {
+    if m.1 == orpheus_lobby::lobby_leaving::REQ_LEAVE_MATCH_LOBBY
+        && super::social_handlers::handle_non_custom_leave_lobby(ctx, m)?
+    {
+        return Ok(());
+    }
     ctx.lobby
         .custom_rooms
         .lock()
@@ -213,6 +229,8 @@ fn handle_create_or_practice(
         ctx.lobby,
         ctx.login,
         MatchLaunchSpec::PracticeRange,
+        ctx.session.local_ipv4(),
+        ctx.session.peer_ipv4(),
         |message| ctx.session.send(message),
     )?;
     ctx.lease.set_seat(seat);
@@ -221,26 +239,5 @@ fn handle_create_or_practice(
 
 #[recv(ReqArcade, ReqRoleQueueJoin, ReqRoleQueueJoinPass)]
 fn handle_matchmake_queue(ctx: &mut LobbyCtx<'_, '_>, m: &LobbyMessage) -> Result<(), io::Error> {
-    let Some((card, key)) = lobby_practice::matchmake_queue(m) else {
-        return Ok(());
-    };
-    if ctx.lobby.seat_is_active(ctx.lease)? {
-        return Ok(());
-    }
-    ctx.lobby
-        .leave_custom_room_before_launch(ctx.lease, ctx.session)?;
-    let seat = launcher::launch_solo_match(
-        ctx.lobby,
-        ctx.login,
-        MatchLaunchSpec::Queue {
-            card,
-            key,
-            wall_time: ctx.wall_time,
-        },
-        |message| ctx.session.send(message),
-    )?;
-    if seat.is_some() {
-        ctx.lease.set_seat(seat);
-    }
-    Ok(())
+    super::queue_handlers::handle_queue_request(ctx, m)
 }

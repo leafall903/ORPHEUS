@@ -695,7 +695,7 @@ impl RoomSimulation {
         let mut entity_facts = (queries.needs >= RoomSpatialNeeds::EntityFacts).then(BTreeMap::new);
         let include_tags = queries.needs == RoomSpatialNeeds::EntityTags;
         let mut script_targets = HashMap::with_capacity(capacity);
-        let mut dead_positions = HashMap::new();
+        let mut dead_bodies = HashMap::new();
         let mut dead_voice = HashMap::new();
         let mut player_wires = HashMap::with_capacity(self.actors_index().players_by_wire.len());
         let actor_voice = queries.actor_voice.as_ref().map(Arc::clone);
@@ -705,7 +705,16 @@ impl RoomSimulation {
             let alive = !bot.dead && state.vitals.death().is_none();
             let team = (!queries.free_for_all).then_some(bot.spawn.team);
             if !alive {
-                dead_positions.insert(bot.entity, bot.position);
+                let script_state = state.script_state();
+                let filter_flags = state.native_filter_flags();
+                dead_bodies.insert(
+                    bot.entity,
+                    super::DeadCombatBody {
+                        position: bot.position,
+                        filter_flags,
+                        script_state,
+                    },
+                );
             }
             if !alive && actor_voice.is_some() && state.stock_script.is_some() {
                 dead_voice.insert(
@@ -741,6 +750,8 @@ impl RoomSimulation {
                     bot.entity,
                     RoomScriptTarget {
                         entity,
+                        pet_owner: None,
+                        creator_body: None,
                         hero: bot.spawn.hero,
                         candidate_index: Some(candidates.len()),
                         position: pose.position,
@@ -793,8 +804,27 @@ impl RoomSimulation {
             player_wires.insert(state.owner, wire);
             let alive = state.alive();
             let team = (!queries.free_for_all).then_some(state.team);
+            let player_script_state = state
+                .runtime
+                .as_ref()
+                .and_then(|runtime| runtime.snapshot())
+                .map_or(
+                    crate::script_entity_state::EntityScriptState::Unavailable,
+                    |s| {
+                        crate::script_entity_state::EntityScriptState::Running(Arc::new(
+                            s.variables.clone(),
+                        ))
+                    },
+                );
             if !alive {
-                dead_positions.insert(wire, state.mover.pose().position);
+                dead_bodies.insert(
+                    wire,
+                    super::DeadCombatBody {
+                        position: state.mover.pose().position,
+                        filter_flags: state.native_filter_flags(),
+                        script_state: player_script_state.clone(),
+                    },
+                );
             }
             if !alive && actor_voice.is_some() {
                 dead_voice.insert(
@@ -827,6 +857,8 @@ impl RoomSimulation {
                     wire,
                     RoomScriptTarget {
                         entity,
+                        pet_owner: None,
+                        creator_body: None,
                         hero: state.hero,
                         candidate_index: Some(candidates.len()),
                         position: pose.position,
@@ -836,18 +868,7 @@ impl RoomSimulation {
                         model: state.selected_model,
                         eye_position: state.script_eye_position(),
                         filter_flags: state.native_filter_flags(),
-                        script_state: state
-                            .runtime
-                            .as_ref()
-                            .and_then(|runtime| runtime.snapshot())
-                            .map_or(
-                                crate::script_entity_state::EntityScriptState::Unavailable,
-                                |snapshot| {
-                                    crate::script_entity_state::EntityScriptState::Running(
-                                        Arc::new(snapshot.variables.clone()),
-                                    )
-                                },
-                            ),
+                        script_state: player_script_state,
                         health: state.vitals().is_some(),
                         health_snapshot: state.vitals().map(ActorHealthSnapshot::from_vitals),
                         messages: state.runtime.is_some(),
@@ -879,6 +900,8 @@ impl RoomSimulation {
                     wire,
                     RoomScriptTarget {
                         entity: pet.ecs_entity,
+                        pet_owner: pet.pet_owner(),
+                        creator_body: Some(pet.owner),
                         hero: 0,
                         controller: None,
                         model: Some((pet.definition, 0)),
@@ -904,6 +927,8 @@ impl RoomSimulation {
                     wire,
                     RoomScriptTarget {
                         entity: dep.ecs_entity,
+                        pet_owner: dep.pet_owner,
+                        creator_body: Some(dep.owner),
                         hero: 0,
                         controller: None,
                         model: Some((dep.definition, 0)),
@@ -929,23 +954,31 @@ impl RoomSimulation {
             actor_capsules,
             entity_facts,
             script_targets,
-            dead_positions,
+            dead_bodies,
             dead_voice,
             player_wires,
+            placement_bodies: clearance::collect_placement_bodies(
+                &self.world,
+                &self.actors_index().players_by_wire,
+            ),
+            persistent_messages: self
+                .world
+                .resource::<message_state::PersistentMessageRegistry>()
+                .snapshot(),
             ground: Arc::clone(&queries.ground),
             breakables: queries.breakables.as_ref().map(Arc::clone),
+            sight_breakables: queries.capture_sight_breakables(),
+            sight_receivers: self.barrier_probe_entries(),
             actor_voice,
             map_guid: self.config().map_guid,
             retired: Arc::clone(&self.actors_index().retired_entity_ids),
-            #[cfg(any(test, feature = "inspector", feature = "test-support"))]
             captured_tick: frame,
             #[cfg(any(test, feature = "inspector", feature = "test-support"))]
             debug_rays: Arc::clone(&self.spatial().debug_rays),
         })))
     }
 
-    #[cfg(test)]
-    pub fn spatial_frame(&self) -> Option<Arc<RoomSpatialFrame>> {
+    pub(crate) fn spatial_frame(&self) -> Option<Arc<RoomSpatialFrame>> {
         self.spatial()
             .spatial_frame
             .as_ref()
@@ -1018,6 +1051,7 @@ impl RoomSimulation {
                 }
             }
         }
+        self.advance_placed_messages(frame, &spatial)?;
         self.spatial_mut().spatial_frame = Some((frame, spatial));
         Ok(())
     }
@@ -1411,67 +1445,5 @@ impl RoomSimulation {
         let truncated = scripts.len() > MAX_DEBUG_VM_ENTITIES;
         scripts.truncate(MAX_DEBUG_VM_ENTITIES);
         Ok((scripts, truncated))
-    }
-
-    #[cfg(any(test, feature = "inspector", feature = "test-support"))]
-    pub fn debug_actors(&self) -> Result<impl ExactSizeIterator<Item = Actor>, CombatError> {
-        let states = self.states().collect::<Result<Vec<_>, _>>()?;
-        let players = self.player_debug_actors();
-        Ok(states
-            .into_iter()
-            .map(|state| {
-                let bot = &state.bot;
-                Actor {
-                    entity: bot.entity,
-                    generation: None,
-                    kind: ActorKind::Bot,
-                    team: bot.spawn.team,
-                    position: bot.position,
-                    velocity: bot.velocity,
-                    alive: !bot.dead,
-                    health: Some(if self.config().combat_active {
-                        state.vitals.total()
-                    } else {
-                        bot.spawn.health
-                    }),
-                    script_active: bot.patrol_active(),
-                    last_contact_clip: bot.last_contact_clip(),
-                }
-            })
-            .chain(players)
-            .collect::<Vec<_>>()
-            .into_iter())
-    }
-
-    pub fn set_junkenstein_defenders(&mut self, defenders: Arc<[u32]>) {
-        let handles: Vec<Entity> = self.actors_index().by_wire.values().copied().collect();
-        for handle in handles {
-            let mut state = self
-                .world
-                .get_mut::<BotState>(handle)
-                .expect("live bot handle");
-            if let Some(enemy) = &mut state.enemy {
-                enemy.scripts.set_defenders(Arc::clone(&defenders));
-            }
-        }
-    }
-
-    pub fn take_defender_sightings(
-        &mut self,
-    ) -> Vec<crate::pve_encounter::messages::DefenderSighting> {
-        let handles: Vec<Entity> = self.actors_index().by_wire.values().copied().collect();
-        handles
-            .into_iter()
-            .filter_map(|handle| {
-                self.world
-                    .get_mut::<BotState>(handle)
-                    .expect("live bot handle")
-                    .into_inner()
-                    .enemy
-                    .as_mut()
-                    .map(|enemy| enemy.scripts.take_sightings())
-            })
-            .flatten()
-            .collect()
     }
 }

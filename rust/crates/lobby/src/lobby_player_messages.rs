@@ -202,10 +202,17 @@ pub fn settings(schemas: &Schemas, profile: &Profile) -> io::Result<Fields> {
     if !saved.contains_key("+0x108") {
         settings_block(&mut fields, 0x108)?.insert(4, Bool(true));
     }
-    if saved.get("+0x120").is_none_or(serde_json::Value::is_null) {
-        let gameplay = settings_block(&mut fields, 0x120)?;
-        gameplay.insert(4, Bool(true)); // Kill feed display.
-        gameplay.insert(7, Bool(true)); // Gameplay tips.
+    match saved.get("+0x120") {
+        None | Some(serde_json::Value::Null) => {
+            let gameplay = settings_block(&mut fields, 0x120)?;
+            gameplay.insert(4, Bool(true)); // Kill feed display.
+            gameplay.insert(7, Bool(true)); // Gameplay tips.
+        }
+        Some(serde_json::Value::Object(obj)) if !obj.contains_key("+0x4") => {
+            let gameplay = settings_block(&mut fields, 0x120)?;
+            gameplay.insert(4, Bool(true)); // Kill feed display.
+        }
+        _ => {}
     }
     Ok(fields)
 }
@@ -536,5 +543,56 @@ mod tests {
             ]),
             "c22c0478c94df785719930c95019a75754b75e82418d8e9a65a2fd2d1c9657a7"
         );
+    }
+
+    #[test]
+    fn settings_defaults_kill_feed_when_block_120_missing_or_partial() {
+        let schemas = Schemas::from_json(
+            r#"{"1A9879A4":{"20802":[
+                {"type":14,"off":120,"count":0,"array":false,"fields":[]},
+                {"type":14,"off":264,"count":0,"array":false,"fields":[
+                    {"type":0,"off":4,"count":0,"array":false}
+                ]},
+                {"type":14,"off":269,"count":0,"array":false,"fields":[
+                    {"type":0,"off":0,"count":0,"array":false},
+                    {"type":4,"off":5,"count":0,"array":false}
+                ]},
+                {"type":14,"off":288,"count":0,"array":false,"fields":[
+                    {"type":0,"off":4,"count":0,"array":false},
+                    {"type":0,"off":7,"count":0,"array":false}
+                ]},
+                {"type":14,"off":304,"count":0,"array":true,"fields":[]}
+            ]}}"#,
+        )
+        .unwrap();
+
+        let empty = Profile::default();
+        let fields = settings(&schemas, &empty).unwrap();
+        let Struct(block) = &fields[&0x120] else {
+            panic!("expected +0x120 struct");
+        };
+        assert_eq!(block.get(&4), Some(&Bool(true)));
+        assert_eq!(block.get(&7), Some(&Bool(true)));
+
+        let mut partial = Profile::default();
+        partial
+            .settings
+            .insert("+0x120".into(), json!({"+0x7": false}));
+        let fields = settings(&schemas, &partial).unwrap();
+        let Struct(block) = &fields[&0x120] else {
+            panic!("expected +0x120 struct");
+        };
+        assert_eq!(block.get(&4), Some(&Bool(true)));
+        assert_eq!(block.get(&7), Some(&Bool(false)));
+
+        let mut disabled = Profile::default();
+        disabled
+            .settings
+            .insert("+0x120".into(), json!({"+0x4": false, "+0x7": false}));
+        let fields = settings(&schemas, &disabled).unwrap();
+        let Struct(block) = &fields[&0x120] else {
+            panic!("expected +0x120 struct");
+        };
+        assert_eq!(block.get(&4), Some(&Bool(false)));
     }
 }

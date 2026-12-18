@@ -341,8 +341,8 @@ mod tests {
             // The same 43 rows plus three common Junkenstein NPCs extracted
             // from authorized 104319 XML with fd09a36f's mover_of mapping.
             46 => Some("de05329a9908fec3c299690a48d72f0d17b72b0a07b91b7aa88294f2b66d426d"),
-            // Clean-room pure-Rust 104319 CASC mover catalog (32 heroes + 9 NPC movers).
-            41 => None,
+            // Clean-room pure-Rust 104319 CASC mover catalog (32 heroes + 9..40 NPC/entity movers).
+            41 | 42 | 72 => None,
             count => panic!("no Python reference vector for the {count}-mover catalog"),
         };
         let settings = |body| {

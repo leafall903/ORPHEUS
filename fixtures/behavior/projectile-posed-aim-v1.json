@@ -53,7 +53,7 @@
       "uses_pose": false
     },
     {
-      "name": "dynamic aim unresolved",
+      "name": "unset dynamic aim uses native default channel zero",
       "aim": {
         "$": "STUConfigVarDynamic",
         "m_identifier": 4
@@ -61,7 +61,7 @@
       "launch": {
         "$": "STU_239B571E"
       },
-      "uses_pose": false
+      "uses_pose": true
     },
     {
       "name": "single projectile with ring launch profile",
@@ -78,6 +78,76 @@
         "$": "SyntheticLaunchProfile"
       },
       "uses_pose": false
+    },
+    {
+      "name": "current controller aim can use its available command when the selector is unset",
+      "aim": {
+        "$": "STU_919FD47C",
+        "m_configVars": [
+          {
+            "$": "STU_DB742151",
+            "m_entity": {
+              "$": "STU_B5A0CAF0"
+            }
+          }
+        ],
+        "m_expression": {
+          "$": "STUConfigVarExpressionData",
+          "m_opcodes": [
+            14,
+            0,
+            7,
+            0,
+            15,
+            0
+          ],
+          "m_dynamicVars": [
+            {
+              "$": "STUConfigVarDynamic",
+              "m_identifier": 29385,
+              "m_60DB8F99": 0
+            }
+          ]
+        }
+      },
+      "launch": {
+        "$": "STU_239B571E"
+      },
+      "uses_pose": true
+    },
+    {
+      "name": "unset expression uses the same native default channel zero",
+      "aim": {
+        "$": "STU_919FD47C",
+        "m_configVars": null,
+        "m_expression": {
+          "$": "STUConfigVarExpressionData",
+          "m_opcodes": [
+            8,
+            0,
+            0
+          ],
+          "m_dynamicVars": [
+            {
+              "$": "STUConfigVarDynamic",
+              "m_identifier": 4,
+              "m_60DB8F99": 0
+            }
+          ]
+        }
+      },
+      "launch": {
+        "$": "STU_239B571E"
+      },
+      "uses_pose": true
     }
-  ]
+  ],
+  "native_evidence": {
+    "target_build": 104319,
+    "profile_builder_rva": "D87AF0",
+    "aim_config_rva": "D87C68",
+    "null_variant_reader_rva": "F65260",
+    "rule": "Null tagFF converts to default integer0 independently of expression origin. Previously rejected unset-dynamic case was a Rust support limitation, not native acceptance.",
+    "scope": "Channels0..3 remain the supported posed-aim domain; unsupported non-null channels/profiles are still rejected."
+  }
 }

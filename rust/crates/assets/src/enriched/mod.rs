@@ -613,7 +613,14 @@ fn derive_emotes_and_timings(install: &Install) -> Result<Vec<Output>> {
         }
     }
 
-    let greeting_aliases = ["0x0C800000000002DE", "0x0C800000000001EE"];
+    let mut greeting_aliases: BTreeSet<String> = [
+        "0x0C800000000002DE".to_owned(),
+        "0x0C800000000001EE".to_owned(),
+        "0x0C80000000000175".to_owned(),
+    ]
+    .into_iter()
+    .collect();
+    greeting_aliases.extend(non_looping_state_anim_aliases(install));
     let mut greeting_durations: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =
         BTreeMap::new();
     let entity_guids = install.guids(ENTITY_TYPE);
@@ -633,9 +640,9 @@ fn derive_emotes_and_timings(install: &Install) -> Result<Vec<Output>> {
             continue;
         };
         let mut g = BTreeMap::new();
-        for ga in greeting_aliases {
-            if let Some(cats) = set_durs.get(ga) {
-                g.insert(ga.to_owned(), cats.clone());
+        for ga in &greeting_aliases {
+            if let Some(cats) = set_durs.get(ga.as_str()) {
+                g.insert(ga.clone(), cats.clone());
             }
         }
         if !g.is_empty() {
@@ -1098,3 +1105,96 @@ fn valid_vec(v: [f32; 3]) -> bool {
 mod details;
 pub use details::derive_wheel_assets;
 use details::*;
+
+const GRAPH_TYPE: u16 = 0x027;
+const STU_STATESCRIPT_STATE_ANIM: u32 = 0xCA60_E86E;
+
+fn non_looping_state_anim_aliases(install: &Install) -> BTreeSet<String> {
+    let mut aliases = BTreeSet::new();
+    for (_guid, result) in install.stu_all(&install.guids(GRAPH_TYPE)) {
+        let Ok(asset) = result else {
+            continue;
+        };
+        for inst in asset.instances.iter().flatten() {
+            if inst.class != STU_STATESCRIPT_STATE_ANIM {
+                continue;
+            }
+            let looping = inst
+                .get("m_looping")
+                .or_else(|| inst.stored(0x6E3E_73F7))
+                .is_some_and(|v| {
+                    matches!(v, Value::Int(i) if *i != 0) || matches!(v, Value::UInt(u) if *u != 0)
+                });
+            if looping {
+                continue;
+            }
+            for field in ["m_animAlias", "m_animation", "m_alias"] {
+                let alias = inst.guid(field);
+                if (alias >> 48) == 0x0C80 && (alias & 0xFFFF_FFFF) != 0 {
+                    aliases.insert(guid_hex(alias));
+                }
+            }
+        }
+    }
+    aliases
+}
+
+/// Copy only the explicitly requested finite animation aliases from each entity's
+/// blend-tree-set duration table into `existing`, leaving unrelated clips and
+/// existing timings untouched.
+pub fn copy_body_animation_aliases(
+    models: &BTreeMap<String, String>,
+    durations: &BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+    aliases: &[&str],
+    existing: &mut BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>>,
+) -> Vec<f64> {
+    let mut added = Vec::new();
+    for (entity, blend_set) in models {
+        let Some(set_durs) = durations.get(blend_set) else {
+            continue;
+        };
+        let entry = existing.entry(entity.clone()).or_default();
+        for &alias in aliases {
+            if entry.contains_key(alias) {
+                continue;
+            }
+            if let Some(cats) = set_durs.get(alias) {
+                if let Some(&dur) = cats.values().next() {
+                    added.push(dur);
+                }
+                entry.insert(alias.to_owned(), cats.clone());
+            }
+        }
+    }
+    added
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn body_animation_alias_subset_copies_only_requested_finite_clips() {
+        let raw =
+            include_str!("../../../../../fixtures/behavior/body-animation-alias-subset-v1.json");
+        let doc: JsonValue = serde_json::from_str(raw).expect("valid fixture json");
+        let aliases: Vec<String> = serde_json::from_value(doc["aliases"].clone()).unwrap();
+        let alias_refs: Vec<&str> = aliases.iter().map(String::as_str).collect();
+        let models: BTreeMap<String, String> =
+            serde_json::from_value(doc["models"].clone()).unwrap();
+        let mut existing: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =
+            serde_json::from_value(doc["existing"].clone()).unwrap();
+        let durations: BTreeMap<String, BTreeMap<String, BTreeMap<String, f64>>> =
+            serde_json::from_value(doc["durations"].clone()).unwrap();
+        let expected: Vec<f64> =
+            serde_json::from_value(doc["expected_new_durations"].clone()).unwrap();
+
+        let added = copy_body_animation_aliases(&models, &durations, &alias_refs, &mut existing);
+        assert_eq!(added, expected);
+        assert_eq!(
+            existing["0x0400000000000001"]["0x0C800000000004EB"]["0xFFFFFFFFFFFFFFFF"],
+            2.0
+        );
+        assert!(!existing["0x0400000000000002"].contains_key("0x0C800000000004EB"));
+    }
+}

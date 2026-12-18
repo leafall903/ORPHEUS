@@ -28,9 +28,11 @@ use crate::{
 };
 
 mod charge_compatibility;
+mod raycast_receiver;
 mod store;
 mod view_targets;
 
+pub use raycast_receiver::{RaycastReceiver, RaycastReceiverOverride};
 pub use store::*;
 use store::{RuntimeClientState, invalid, node_flag, optional_graph_index, truthy};
 
@@ -160,7 +162,7 @@ impl Node {
     }
 
     /// Whether the node can run on the server.
-    pub(crate) fn runs_on_server(&self) -> bool {
+    pub fn runs_on_server(&self) -> bool {
         !self.client_only && !self.runtime_client_state
     }
 
@@ -465,7 +467,7 @@ impl Node {
             .and_then(asset_guid)
     }
 
-    pub(crate) fn literal_game_message_id(&self) -> Option<u64> {
+    pub fn literal_game_message_id(&self) -> Option<u64> {
         let message = self.field("m_gameMessage")?;
         if !native_fields(message, &["m_gameMessage", "m_resourceKey"])
             || message
@@ -499,20 +501,6 @@ impl Node {
                 .get("m_target")
                 .is_some_and(|target| !target.is_null())
             && self.valid_message_parameters(MAX_ROOM_MESSAGE_PARAMETERS)
-    }
-
-    pub(crate) fn valid_message_parameters(&self, max_parameters: usize) -> bool {
-        let Some(parameters) = self.fields.get("m_params").filter(|value| !value.is_null()) else {
-            return true;
-        };
-        let mut slots = BTreeSet::new();
-        parameters.as_array().is_some_and(|parameters| {
-            parameters.len() <= max_parameters
-                && parameters.iter().all(|parameter| {
-                    let slot = message_parameter_id(parameter);
-                    slot != 0 && parameter.get("m_value").is_some() && slots.insert(slot)
-                })
-        })
     }
 
     pub fn field(&self, path: &str) -> Option<&Value> {
@@ -561,7 +549,8 @@ impl Node {
         (target != paired).then_some((target, paired, profile))
     }
 
-    pub(crate) fn subscript_graph_asset(&self) -> Option<u64> {
+    /// Literal graph referenced by a nested script node.
+    pub fn subscript_graph_asset(&self) -> Option<u64> {
         self.field("m_36F7B64C.m_36F7B64C.m_C974E369.m_graph")
             .and_then(asset_guid)
     }

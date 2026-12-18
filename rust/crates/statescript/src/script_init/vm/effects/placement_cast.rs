@@ -10,6 +10,9 @@ impl Vm<'_, '_, '_> {
         key: StateKey,
         node: &Node,
     ) -> Result<(), InitFault> {
+        if node.class == "STU_C3CA88AA" {
+            return self.refresh_capsule_placement(key, node);
+        }
         let id = key.instance;
         let site = self.site(id, node);
         let origin = match self.evaluate(id, node, field(&node.fields, "m_position"), None) {
@@ -177,6 +180,74 @@ impl Vm<'_, '_, '_> {
             } else {
                 self.follow(id, node, "m_425337C6", Some(key), 0)?;
             }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    fn refresh_capsule_placement(&mut self, key: StateKey, node: &Node) -> Result<(), InitFault> {
+        let id = key.instance;
+        let site = self.site(id, node);
+        // 104319 C3CA88AA samples its authored anchor, never the owner's aim ray.
+        let point = self.evaluate(id, node, field(&node.fields, "m_69232622"), None);
+        let height = self
+            .evaluate(id, node, field(&node.fields, "m_21A537D3"), None)
+            .and_then(pool_number);
+        let radius = self
+            .evaluate(id, node, field(&node.fields, "m_69DB3949"), None)
+            .and_then(pool_number);
+        let offset = self
+            .evaluate(id, node, field(&node.fields, "m_D30B4E6C"), None)
+            .and_then(pool_number);
+        let axis = self.evaluate(id, node, field(&node.fields, "m_3F349C3F"), None);
+        let allow_adjustment = self
+            .evaluate(id, node, field(&node.fields, "m_0BFDFD06"), None)
+            .is_some_and(|value| script_expr::truthy(&value));
+        let upright = match axis {
+            None | Some(Value::Null) => true,
+            Some(Value::Vector(axis)) => {
+                axis.iter().all(|v| v.is_finite())
+                    && (axis == [0.0; 3]
+                        || (axis[0].abs() < 1e-6 && axis[1] > 0.0 && axis[2].abs() < 1e-6))
+            }
+            _ => false,
+        };
+        let destination = match (point, height, radius, offset) {
+            (Some(Value::Vector(point)), Some(height), Some(radius), Some(vertical_offset))
+                if upright
+                    && point.iter().all(|v| v.is_finite())
+                    && height.is_finite()
+                    && radius.is_finite()
+                    && radius > 0.0
+                    && height >= radius * 2.0
+                    && vertical_offset.is_finite() =>
+            {
+                self.world
+                    .capsule_placement(
+                        site,
+                        crate::script_init::CapsulePlacement {
+                            point,
+                            height,
+                            radius,
+                            vertical_offset,
+                            allow_adjustment,
+                        },
+                    )
+                    .flatten()
+            }
+            _ => None,
+        };
+        if let Some(point) = destination {
+            if let Ok(Some(output)) = script_expr::lvalue(field(&node.fields, "m_CC27E08A")) {
+                self.write(source_key(id, output), Value::Vector(point))?;
+            }
+        }
+        let valid = destination.is_some();
+        if let Ok(Some(output)) = script_expr::lvalue(field(&node.fields, "m_264326B3")) {
+            self.write(source_key(id, output), Value::Bool(valid))?;
+        }
+        if let Some(state) = self.state_mut(key) {
+            state.kind = StateKind::PlacementCast { valid };
         }
         Ok(())
     }

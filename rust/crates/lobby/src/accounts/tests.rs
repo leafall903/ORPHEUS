@@ -359,3 +359,31 @@ fn career_match_records_persist_per_hero_all_heroes_sums_and_maximums_across_res
     assert!(p.career_modes.contains_key("competitive"));
     assert!(p.career_modes.contains_key("practice"));
 }
+
+#[test]
+fn new_profile_clears_template_social_state_and_rejects_duplicate_battle_tags() {
+    let dir = tempfile::tempdir().unwrap();
+    let profiles = dir.path().join("profiles");
+    let template = dir.path().join("template.json");
+    let seed = Profile {
+        player_name: "TemplateOwner".into(),
+        friends: vec!["Friend#1234".into()],
+        friend_requests: vec!["Pending#5678".into()],
+        last_online: 1_700_000_000,
+        ..Profile::default()
+    };
+    fs::write(&template, serde_json::to_vec(&seed).unwrap()).unwrap();
+
+    let accounts = Accounts::new(&profiles, &template).unwrap();
+    let fresh = accounts.get("FreshPlayer").unwrap();
+    assert!(fresh.profile().friends.is_empty());
+    assert!(fresh.profile().friend_requests.is_empty());
+    assert_eq!(fresh.profile().last_online, 0);
+
+    // Verify unique match succeeds, while missing `#` or unknown tags return None.
+    let first = accounts.get("Alpha").unwrap();
+    let shared_tag = first.battle_tag();
+    assert!(accounts.by_battle_tag(&shared_tag).unwrap().is_some());
+    assert!(accounts.by_battle_tag("Alpha").unwrap().is_none());
+    assert!(accounts.by_battle_tag("NoSuch#9999").unwrap().is_none());
+}

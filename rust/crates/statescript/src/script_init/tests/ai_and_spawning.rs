@@ -1,3 +1,5 @@
+use serde::Deserialize;
+
 use super::*;
 use crate::script_runtime::PoolKind;
 
@@ -853,12 +855,153 @@ fn entity_creation_preserves_failure_and_no_entity_outputs_before_following() {
                                 skin: None,
                             }
                         } else {
-                            CreationKind::Definition(0x0400_0000_0000_16be)
+                            CreationKind::Definition {
+                                definition: 0x0400_0000_0000_16be,
+                                yaw_radians: 0.0,
+                            }
                         }
                     );
                 }
             }
         }
+    }
+}
+
+#[test]
+fn entity_definition_creation_forwards_authored_yaw() {
+    #[derive(Deserialize)]
+    struct Contract {
+        schema_version: u8,
+        case_id: String,
+        evidence: String,
+        input: Vec<Case>,
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        fields: Json,
+        #[serde(default)]
+        hero: bool,
+        forward: Option<[f64; 3]>,
+        expected_yaw_radians: Option<f64>,
+    }
+
+    struct Creator {
+        forward: Option<[f64; 3]>,
+        requests: Vec<EntityCreation>,
+    }
+
+    impl World for Creator {
+        fn create_entity(
+            &mut self,
+            _: Site,
+            request: &EntityCreation,
+        ) -> Result<Option<u32>, String> {
+            self.requests.push(request.clone());
+            Ok(Some(0xc000_0000))
+        }
+
+        fn position(&mut self, _: u32) -> Option<[f64; 3]> {
+            None
+        }
+
+        fn entity_variable(&mut self, _: u32, _: u32) -> Option<Value> {
+            None
+        }
+
+        fn forward(&self, _: u32) -> Option<[f64; 3]> {
+            self.forward
+        }
+    }
+
+    let contract: Contract = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/behavior/script-entity-definition-creation-v1.json"
+    )))
+    .unwrap();
+    assert_eq!(contract.schema_version, 1);
+    assert_eq!(
+        contract.case_id,
+        "script-entity-definition-creation.synthetic.v1"
+    );
+    assert_eq!(contract.evidence, "synthetic-rust");
+
+    let graph_id = 0xef44;
+    let definition = 0x0400_0000_0000_09a1;
+    let position = [1.0, 2.0, 3.0];
+    for mut case in contract.input {
+        case.fields["m_position"] = var(100, true);
+        case.fields["m_E95B313B"] = var(102, true);
+        let resource = if case.hero {
+            case.fields["m_A1A715A6"] = var(101, true);
+            case.fields["m_3EBF988B"] = json!(1);
+            0x02e0_0000_0000_09a1
+        } else {
+            case.fields["m_entityDef"] = var(101, true);
+            definition
+        };
+        let graphs = store(vec![graph(
+            graph_id,
+            vec![
+                node(
+                    0,
+                    "STUStatescriptEntry",
+                    None,
+                    json!({"m_outPlug": plug(&[(1, "m_inPlug")], &[])}),
+                ),
+                node(1, "STUStatescriptActionCreateEntity", None, case.fields),
+            ],
+            json!([]),
+            json!([0]),
+        )]);
+        let mut world = Creator {
+            forward: case.forward,
+            requests: vec![],
+        };
+        let snapshot = initialize(
+            &graphs,
+            42,
+            Variables::from([
+                (100, Value::Vector(position)),
+                (101, Value::Asset(resource)),
+                (102, Value::Integer(99)),
+            ]),
+            vec![Root::new(1, graph_id)],
+            &mut world,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        let expected = case.expected_yaw_radians.map(|yaw_radians| EntityCreation {
+            position,
+            kind: CreationKind::Definition {
+                definition,
+                yaw_radians,
+            },
+        });
+        assert_eq!(
+            world.requests.as_slice(),
+            expected.as_slice(),
+            "{}",
+            case.name
+        );
+        assert_eq!(
+            snapshot.initialization_complete(),
+            expected.is_some(),
+            "{}: {:?}",
+            case.name,
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            snapshot.variables[&102],
+            if expected.is_some() {
+                Value::Entity(0xc000_0000)
+            } else {
+                Value::Integer(99)
+            },
+            "{}",
+            case.name
+        );
     }
 }
 
@@ -1022,6 +1165,135 @@ fn tagged_placement_collection_uses_the_required_field_outside_legacy_graphs() {
         assert_eq!(snapshot.variables.get(&100), expected.as_ref());
         assert_eq!(snapshot.variables.get(&101), expected.as_ref());
     }
+}
+
+#[test]
+fn paired_placement_tags_follow_live_tag_changes() {
+    use std::collections::BTreeMap;
+
+    const GRAPH: u32 = 375;
+    const PRIMARY: u32 = 93;
+    const REQUIRED: u32 = 61;
+    const OUTPUT: u32 = 125;
+
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/script-tagged-placement-collection-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["required_pair"];
+    let tag = |name| crate::script_graph::asset_guid(&input[name]).unwrap();
+    let ids = |name: &str| -> Vec<u32> {
+        input[name]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|row| u32::try_from(row.as_u64().unwrap()).unwrap())
+            .collect()
+    };
+
+    struct Placements(BTreeMap<u64, Vec<u32>>);
+    impl World for Placements {
+        fn position(&mut self, _: u32) -> Option<[f64; 3]> {
+            None
+        }
+        fn entity_variable(&mut self, _: u32, _: u32) -> Option<Value> {
+            None
+        }
+        fn tagged_placements(&self, _: Site, tag: u64) -> Option<&[u32]> {
+            self.0.get(&tag).map(Vec::as_slice)
+        }
+    }
+
+    let graphs = Arc::new(store(vec![graph(
+        GRAPH,
+        vec![node(
+            0,
+            "STU_160F2578",
+            Some(0),
+            json!({
+                "m_4AEEE6A1": var(OUTPUT, true),
+                "m_9C7BD8B8": var(PRIMARY, true),
+                "m_B486603E": var(REQUIRED, true),
+            }),
+        )],
+        json!([0]),
+        json!([]),
+    )]));
+    let mut world = Placements(BTreeMap::from([
+        (tag("primary_tag"), ids("primary_placements")),
+        (tag("changed_tag"), ids("changed_placements")),
+        (tag("required_tag"), ids("required_placements")),
+        (tag("empty_tag"), Vec::new()),
+    ]));
+    let mut component = Component::start(
+        graphs,
+        42,
+        Variables::from([
+            (PRIMARY, Value::Asset(tag("primary_tag"))),
+            (REQUIRED, Value::Asset(tag("required_tag"))),
+        ]),
+        vec![Root::listener(1, GRAPH, Some(0))],
+        0,
+        &mut world,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let assert_candidates = |component: &Component, expected: &[u32]| {
+        let snapshot = component.snapshot().unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            snapshot.variables[&OUTPUT],
+            Value::Array(expected.iter().copied().map(Value::Entity).collect())
+        );
+    };
+    assert_candidates(&component, &ids("expected_primary"));
+    for (variable, value, expected) in [
+        (
+            PRIMARY,
+            Value::Asset(tag("changed_tag")),
+            ids("expected_changed"),
+        ),
+        (REQUIRED, Value::Asset(tag("empty_tag")), Vec::new()),
+        (REQUIRED, Value::Null, ids("changed_placements")),
+        (PRIMARY, Value::Null, Vec::new()),
+        (
+            PRIMARY,
+            Value::Asset(tag("primary_tag")),
+            ids("primary_placements"),
+        ),
+    ] {
+        component
+            .set_entity_variable(variable, value, &mut world)
+            .unwrap();
+        component.run_now(&mut world).unwrap();
+        assert_candidates(&component, &expected);
+    }
+
+    component
+        .set_entity_variable(REQUIRED, Value::Asset(tag("missing_tag")), &mut world)
+        .unwrap();
+    component.run_now(&mut world).unwrap();
+    let snapshot = component.snapshot().unwrap();
+    assert!(matches!(
+        snapshot.diagnostics.as_slice(),
+        [Diagnostic {
+            issue: Issue::UnsupportedField("required placement tags"),
+            ..
+        }]
+    ));
+    assert_eq!(
+        snapshot.variables[&OUTPUT],
+        Value::Array(
+            ids("primary_placements")
+                .into_iter()
+                .map(Value::Entity)
+                .collect()
+        )
+    );
 }
 
 #[test]

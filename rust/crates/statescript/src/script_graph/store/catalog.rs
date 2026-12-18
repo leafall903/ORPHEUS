@@ -296,21 +296,15 @@ impl GraphStore {
             });
         }
         compile_directed_numeric_messages(directed_numeric_messages, &mut graphs)?;
-        let mut static_ray_profiles = keyed_by_guid(bundle.static_ray_profiles)?;
-        if static_ray_profiles.is_empty()
-            && graphs.values().any(|graph| {
-                graph
-                    .nodes
+        let static_ray_profiles = keyed_by_guid(bundle.static_ray_profiles)?;
+        let static_sight_masks = keyed_by_guid(bundle.static_sight_masks)?;
+        if [&static_ray_profiles, &static_sight_masks]
+            .into_iter()
+            .any(|profiles| {
+                profiles
                     .iter()
-                    .any(|node| value_contains_guid(&node.fields, 0x0690_0000_0000_002b))
+                    .any(|(guid, mask)| guid >> 48 != 0x0690 || *mask == 0)
             })
-        {
-            // Retail 104319 quick-melee / contact sweep collision profile (0x18 = world mover/static ray mask).
-            static_ray_profiles.insert(0x0690_0000_0000_002b, 24);
-        }
-        if static_ray_profiles
-            .iter()
-            .any(|(guid, category)| guid >> 48 != 0x0690 || *category == 0)
         {
             return Err(invalid(
                 "static ray profile requires a collision profile GUID and a nonzero category",
@@ -346,7 +340,7 @@ impl GraphStore {
                 let view_track = node.view_track();
                 requirements.actor_rays |= view_track
                     .as_ref()
-                    .is_some_and(|track| view_sight_profiles.contains_key(&track.profile));
+                    .is_some_and(|track| track.profile.is_some());
                 if node.class == "STU_4BBC5D09"
                     || node.declares_health_change_action()
                     || node.declares_room_message_action()
@@ -368,6 +362,7 @@ impl GraphStore {
         let uses_host_health_events = graphs
             .values()
             .any(|graph| graph.entry_handlers.contains_key(&health_topic));
+        let critical_profiles = keyed_by_guid(bundle.critical_profiles)?;
         let bodies = keyed_by_guid(bundle.bodies)?;
         let mut entities = keyed_by_guid(bundle.entities)?;
         let references_multikill_exclusion_tag = graphs.values().any(|graph| {
@@ -401,14 +396,73 @@ impl GraphStore {
                     component92_present: Some(false),
                     target_tags: Some(target_tags),
                     components: BTreeSet::new(),
+                    character_mover: false,
+                    raycast_receiver: None,
+                    rigid_sphere: None,
                     model_hardpoints: BTreeMap::new(),
+                    critical_profile: None,
+                    boolean_settings: BTreeMap::new(),
+                    numeric_settings: BTreeMap::new(),
+                    default_scale: None,
+                    skin_override_supported: false,
+                    mover_capsule: None,
+                    model_flags: 0,
+                    pet_component_absent: None,
                 },
             );
+        }
+        let persistent_projectiles = keyed_by_guid(bundle.persistent_projectiles)?;
+        let projectile_fields = keyed_by_guid(bundle.projectile_fields)?;
+        for (&definition, profile) in &projectile_fields {
+            let (duration, radius, valid) = match *profile {
+                ProjectileField::Reveal {
+                    duration,
+                    radius,
+                    effect,
+                } => (duration, radius, effect >> 48 == 0x04A0),
+                ProjectileField::Travel {
+                    duration,
+                    radius,
+                    entity,
+                    graph,
+                    speed,
+                    segments,
+                    spacing,
+                    core_scale,
+                    forward_gate,
+                    core_damage,
+                    outer_damage,
+                } => (
+                    duration,
+                    radius,
+                    persistent_projectiles.contains_key(&entity)
+                        && graphs.contains_key(&graph)
+                        && (1..=32).contains(&segments)
+                        && (0.0..=1.0).contains(&core_scale)
+                        && forward_gate.is_finite()
+                        && forward_gate >= 0.0
+                        && [speed, spacing, core_damage, outer_damage]
+                            .into_iter()
+                            .all(|n| n.is_finite() && n > 0.0),
+                ),
+            };
+            if !persistent_projectiles.contains_key(&definition)
+                || !valid
+                || !(0.0..=60.0).contains(&duration)
+                || duration == 0.0
+                || !radius.is_finite()
+                || radius <= 0.0
+            {
+                return Err(invalid(format!(
+                    "invalid projectile field for {definition:#018x}"
+                )));
+            }
         }
         Ok(Self(Arc::new(GraphStoreInner {
             graphs,
             asset_categories,
             asset_textures,
+            critical_profiles,
             view_sight_profiles,
             projected_message_topics,
             room_spatial_needs: room_spatial_requirements.needs,
@@ -420,21 +474,25 @@ impl GraphStore {
                 .into_iter()
                 .map(|(guid, [tag, health])| (guid, (tag, health)))
                 .collect(),
-            persistent_projectiles: keyed_by_guid(bundle.persistent_projectiles)?,
-            mode_variables: keyed_by_guid(bundle.mode_variables)?
+            entity_component_flags: keyed_by_guid(bundle.entity_component_flags)?
                 .into_iter()
-                .map(|(guid, values)| {
-                    let values = values
-                        .into_iter()
-                        .map(|(var, value)| Ok((var, mode_value(&value)?)))
-                        .collect::<io::Result<_>>()?;
-                    Ok((guid, values))
-                })
+                .map(|(guid, bits)| (guid, EntityCreateComponents::from_bits(bits)))
+                .collect(),
+            persistent_projectiles,
+            projectile_fields,
+            mode_variables: parse_mode_variable_rows(bundle.mode_variables)?,
+            preset_mode_variables: keyed_by_guid(bundle.preset_mode_variables)?
+                .into_iter()
+                .map(|(mode, presets)| Ok((mode, parse_mode_variable_rows(presets)?)))
                 .collect::<io::Result<_>>()?,
             mode_scripts: keyed_by_guid(bundle.mode_scripts)?,
             mode_rulesets: bundle.mode_rulesets,
             hero_ruleset_defaults: bundle.hero_ruleset_defaults,
             static_ray_profiles,
+            static_sight_masks,
+            ray_receiver_catalog: super::ray_receivers::RayReceiverCatalog::load(
+                bundle.ray_receiver_catalog,
+            )?,
             enemies: bundle.junkenstein.validate()?,
             missing: bundle.missing,
         })))
@@ -482,6 +540,17 @@ impl GraphStore {
 
     pub fn static_ray_category(&self, profile: u64) -> Option<u16> {
         self.static_ray_profiles.get(&profile).copied()
+    }
+
+    /// Static geometry mask derived from a tracker's authored sight profile.
+    pub fn static_sight_mask(&self, profile: u64) -> Option<u16> {
+        self.static_sight_masks.get(&profile).copied()
+    }
+
+    /// Return the two authored result fields for an entity definition and ray profile.
+    /// An explicit empty override returns zero flags in both fields.
+    pub fn ray_receiver_flags(&self, definition: u64, profile: u64) -> Option<[u32; 2]> {
+        self.ray_receiver_catalog.flags(definition, profile)
     }
 
     /// The most detailed room data requested by any server graph.
@@ -628,6 +697,40 @@ impl GraphStore {
         self.entity_mirror_components.get(&definition).copied()
     }
 
+    /// CASC-derived `.003` component flags governing `OP_CREATE` movement and
+    /// parent attachment (`STU_50BA775C`, `STUCharacterMoverComponent`,
+    /// `STUContactSetComponent`, `STUPetComponent`). Merges top-level
+    /// `entity_component_flags` with any `.components` lists present on the
+    /// bundle's entity/body/projectile records so synthetic fixtures work too.
+    pub fn entity_create_components(&self, definition: u64) -> EntityCreateComponents {
+        let mut flags = self
+            .entity_component_flags
+            .get(&definition)
+            .copied()
+            .unwrap_or_default();
+        if let Some(body) = self
+            .entities
+            .get(&definition)
+            .or_else(|| self.bodies.get(&definition))
+        {
+            flags = flags.merge(EntityCreateComponents::from_component_names(
+                body.components.iter().map(String::as_str),
+            ));
+            flags.has_pet |= body.pet_component_absent == Some(false);
+        }
+        if let Some(proj) = self.persistent_projectiles.get(&definition) {
+            flags = flags.merge(EntityCreateComponents::from_component_names(
+                proj.components.iter().map(String::as_str),
+            ));
+        }
+        if let Some(enemy) = self.enemy_body(definition) {
+            flags = flags.merge(EntityCreateComponents::from_component_names(
+                enemy.components.iter().map(String::as_str),
+            ));
+        }
+        flags
+    }
+
     pub(crate) fn is_projected_message_topic(&self, id: u64) -> bool {
         self.projected_message_topics.contains(&id)
     }
@@ -668,6 +771,17 @@ impl GraphStore {
         &self.bodies
     }
 
+    pub fn hero_gameplay_entity(&self, hero: u64) -> Option<u64> {
+        let mut bodies = self
+            .bodies
+            .iter()
+            .filter(|(_, body)| body.hero.as_deref().and_then(parse_guid) == Some(hero));
+        match (bodies.next(), bodies.next()) {
+            (Some((&guid, _)), None) => Some(guid),
+            _ => None,
+        }
+    }
+
     pub fn bone_reference_point(
         &self,
         body: u64,
@@ -683,8 +797,85 @@ impl GraphStore {
             .bone_reference_point(bone, local)
     }
 
+    /// Authored tags whose scripted rigid bodies can be instantiated in a room.
+    pub fn rigid_target_tags(&self) -> impl Iterator<Item = u64> + '_ {
+        self.entities
+            .values()
+            .filter(|body| body.rigid_sphere.is_some())
+            .flat_map(move |body| {
+                // A definition can acquire a tag through its own message graph.
+                // Declare the empty set without granting membership before delivery.
+                let added = body
+                    .graphs
+                    .iter()
+                    .chain(&body.server_graphs)
+                    .filter_map(move |binding| self.graph(binding.graph?))
+                    .flat_map(|graph| &graph.nodes)
+                    .filter(|node| {
+                        node.runs_on_server()
+                            && node.is_action()
+                            && node.class == "STU_3E5D9838"
+                            && native_shape(&node.fields["m_31714AFC"], "STU_B5A0CAF0", None)
+                    })
+                    .filter_map(|node| {
+                        crate::script_expr::target_tag_config(&node.fields["m_targetTags"])
+                    })
+                    .filter(|&tag| tag != 0);
+                body.target_tags.iter().flatten().copied().chain(added)
+            })
+    }
+
+    /// Match the ordinary entity-message route before admitting a delayed delivery.
+    pub fn accepts_body_message(&self, definition: u64, topic: u64) -> bool {
+        let Some(body) = self.entity_body(definition) else {
+            return false;
+        };
+        !self.is_projected_message_topic(topic)
+            && body
+                .graphs
+                .iter()
+                .chain(&body.server_graphs)
+                .filter_map(|binding| self.graph(binding.graph?))
+                .any(|graph| Self::accepts_ordinary_message(graph, topic))
+    }
+
+    /// Return the bound mode root only for a server-side ordinary message entry.
+    pub fn mode_message_graph(&self, mode: u64, topic: u64) -> Option<u32> {
+        let index = self.mode_scripts(mode)?.graph?;
+        let graph = self.graph(index)?;
+        (!self.is_projected_message_topic(topic) && Self::accepts_ordinary_message(graph, topic))
+            .then_some(index)
+    }
+
+    fn accepts_ordinary_message(graph: &Graph, topic: u64) -> bool {
+        graph
+            .entry_handlers(EntryTopic::Message(topic))
+            .any(|node| {
+                node.runs_on_server()
+                    && node.is_message_entry()
+                    && !node.declares_room_message_entry()
+            })
+    }
+
     pub fn entity_body(&self, guid: u64) -> Option<&Body> {
         self.entities.get(&guid)
+    }
+
+    pub fn raycast_receiver(&self, guid: u64) -> Option<&RaycastReceiver> {
+        self.bodies
+            .get(&guid)
+            .or_else(|| self.entities.get(&guid))
+            .and_then(|body| body.raycast_receiver.as_ref())
+            .or_else(|| {
+                self.persistent_projectiles
+                    .get(&guid)?
+                    .raycast_receiver
+                    .as_ref()
+            })
+    }
+
+    pub fn projectile_field(&self, guid: u64) -> Option<ProjectileField> {
+        self.projectile_fields.get(&guid).copied()
     }
 
     pub fn persistent_projectile(&self, guid: u64) -> Option<&ProjectileDefinition> {
@@ -753,8 +944,90 @@ impl GraphStore {
         self.mode_variables.get(&mode)
     }
 
+    pub fn preset_mode_variables(
+        &self,
+        mode: u64,
+        preset: u64,
+    ) -> Option<&BTreeMap<u32, ModeValue>> {
+        self.preset_mode_variables.get(&mode)?.get(&preset)
+    }
+
+    /// Initial entity variables for area scripts that query rule membership.
+    /// Callers must establish the room's area bindings and apply its overrides.
+    /// Missing metadata cannot establish that an individual rule is absent.
+    pub fn area_mode_variables(&self, mode: u64, preset: u64) -> Option<Variables> {
+        let graph = self.graph(self.mode_scripts(mode)?.graph?)?;
+        if !graph.unknown_rids.is_empty() {
+            return None;
+        }
+        let mut shared = BTreeSet::new();
+        let mut queries_membership = false;
+        let mut pending: Vec<_> = graph.nodes.iter().map(|node| &node.fields).collect();
+        while let Some(value) = pending.pop() {
+            match value {
+                Value::Array(items) => pending.extend(items),
+                Value::Object(fields) => {
+                    queries_membership |= native_shape(value, "STU_BEDA850F", None);
+                    if let Some(variable) = dynamic(value).ok()? {
+                        if variable.scope == Scope::Entity {
+                            if variable.id == 0 {
+                                return None;
+                            }
+                            shared.insert(variable.id);
+                        }
+                    }
+                    pending.extend(fields.values());
+                }
+                _ => {}
+            }
+        }
+        if !queries_membership {
+            return None;
+        }
+
+        // Defaults and preset settings bind to shared graph operands only.
+        // Explicit mode variables also serve consumers outside the root graph.
+        let mut seed: Variables = self
+            .mode_rulesets
+            .mode_defaults(mode)?
+            .filter(|(id, _)| shared.contains(id))
+            .map(|(id, value)| (id, rule_value(value)))
+            .collect();
+        seed.extend(
+            self.mode_variables(mode)?
+                .iter()
+                .map(|(&id, &value)| (id, ScriptValue::from(value))),
+        );
+        if preset != 0 {
+            seed.extend(
+                self.preset_mode_variables(mode, preset)?
+                    .iter()
+                    .filter(|(id, _)| shared.contains(*id))
+                    .map(|(&id, &value)| (id, ScriptValue::from(value))),
+            );
+        }
+        Some(seed)
+    }
+
     /// Authored per-body overrides take precedence over mode defaults,
     /// falling back to global `.0C6` hero schema defaults when a mode has no entry.
+    pub fn critical_multiplier(&self, profile: u64) -> Option<f64> {
+        Some(self.0.critical_profiles.get(&profile)?.multiplier)
+    }
+
+    pub fn entity_critical_multiplier(&self, definition: u64) -> Option<f64> {
+        let body = self
+            .0
+            .bodies
+            .get(&definition)
+            .or_else(|| self.0.entities.get(&definition))?;
+        let profile = body
+            .critical_profile
+            .as_deref()
+            .and_then(|s| u64::from_str_radix(s.strip_prefix("0x")?, 16).ok())?;
+        self.critical_multiplier(profile)
+    }
+
     pub fn mode_ruleset_value(
         &self,
         mode: u64,
@@ -807,6 +1080,43 @@ pub(crate) fn message_parameter_id(config: &Value) -> u32 {
         .map_or(0, |guid| u32::from(guid as u16))
 }
 
+impl Node {
+    pub(crate) fn valid_message_parameters(&self, max_parameters: usize) -> bool {
+        self.valid_outgoing_parameters(max_parameters, false)
+    }
+
+    pub(crate) fn valid_room_publication_parameters(&self) -> bool {
+        // An identical literal float can be repeated without changing the sampled binding.
+        self.valid_outgoing_parameters(MAX_ROOM_MESSAGE_PARAMETERS, true)
+    }
+
+    fn valid_outgoing_parameters(
+        &self,
+        max_parameters: usize,
+        allow_repeated_literal_float: bool,
+    ) -> bool {
+        let Some(parameters) = self.fields.get("m_params").filter(|value| !value.is_null()) else {
+            return true;
+        };
+        let mut slots = BTreeMap::new();
+        parameters.as_array().is_some_and(|parameters| {
+            parameters.len() <= max_parameters
+                && parameters.iter().all(|parameter| {
+                    let slot = message_parameter_id(parameter);
+                    let Some(value) = parameter.get("m_value").filter(|_| slot != 0) else {
+                        return false;
+                    };
+                    slots.insert(slot, value).is_none_or(|first| {
+                        allow_repeated_literal_float
+                            && first == value
+                            && native_shape(value, "STUConfigVarFloat", Some("m_value"))
+                            && value["m_value"].as_f64().is_some_and(f64::is_finite)
+                    })
+                })
+        })
+    }
+}
+
 pub fn target_tag_guid(value: &Value) -> Option<u64> {
     asset_guid(value).filter(|guid| (guid >> 48) & 0xfff == TARGET_TAG_TYPE)
 }
@@ -838,6 +1148,7 @@ pub(in crate::script_graph) type ModelHardpointsBySkin = BTreeMap<u64, Arc<Model
 pub struct ModelHardpoints {
     pub(super) ids: Arc<BTreeSet<u64>>,
     reference_positions: Option<BTreeMap<u64, [f64; 3]>>,
+    reference_frames: BTreeMap<u64, [f64; 16]>,
     reference_bones: BTreeMap<u32, [f64; 16]>,
 }
 
@@ -849,6 +1160,12 @@ impl ModelHardpoints {
     /// Model-space position after applying the bone hierarchy in its reference pose.
     pub fn reference_position(&self, id: u64) -> Option<[f64; 3]> {
         self.reference_positions.as_ref()?.get(&id).copied()
+    }
+
+    /// Full hardpoint basis and translation after the authored local transform
+    /// and the selected model skeleton have been composed in the reference pose.
+    pub fn reference_frame(&self, id: u64) -> Option<[f64; 16]> {
+        self.reference_frames.get(&id).copied()
     }
 
     pub fn has_reference_positions(&self) -> bool {
@@ -881,6 +1198,8 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
         hardpoints: Vec<Value>,
         #[serde(default)]
         reference_positions: Option<BTreeMap<String, [f64; 3]>>,
+        #[serde(default)]
+        reference_frames: BTreeMap<String, [f64; 16]>,
         #[serde(default)]
         reference_bones: Vec<(u32, [f64; 16])>,
     }
@@ -923,6 +1242,24 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
                 Ok(positions)
             })
             .transpose()?;
+        let mut reference_frames = BTreeMap::new();
+        for (key, matrix) in entry.reference_frames {
+            let id = asset_guid(&Value::String(key))
+                .filter(|id| hardpoints.contains(id))
+                .ok_or_else(|| {
+                    serde::de::Error::custom("reference frame names an unknown hardpoint")
+                })?;
+            if !matrix.iter().all(|v| v.is_finite())
+                || [matrix[3], matrix[7], matrix[11], matrix[15]] != [0.0, 0.0, 0.0, 1.0]
+                || reference_positions.as_ref().and_then(|p| p.get(&id))
+                    != Some(&[matrix[12], matrix[13], matrix[14]])
+                || reference_frames.insert(id, matrix).is_some()
+            {
+                return Err(serde::de::Error::custom(
+                    "invalid or repeated hardpoint reference frame",
+                ));
+            }
+        }
         let mut reference_bones = BTreeMap::new();
         for (id, matrix) in entry.reference_bones {
             if !matrix.iter().all(|v| v.is_finite())
@@ -937,6 +1274,7 @@ pub(in crate::script_graph) fn body_model_hardpoints<'de, D: serde::Deserializer
         let geometry = ModelHardpoints {
             ids: Arc::new(hardpoints),
             reference_positions,
+            reference_frames,
             reference_bones,
         };
         if by_skin.insert(skin, Arc::new(geometry)).is_some() {
@@ -1073,12 +1411,33 @@ pub(in crate::script_graph) fn keyed_by_guid<T>(
         .collect()
 }
 
+fn parse_mode_variable_rows(
+    rows: BTreeMap<String, BTreeMap<u32, Value>>,
+) -> io::Result<BTreeMap<u64, BTreeMap<u32, ModeValue>>> {
+    keyed_by_guid(rows)?
+        .into_iter()
+        .map(|(guid, values)| {
+            let values = values
+                .into_iter()
+                .map(|(var, value)| Ok((var, mode_value(&value)?)))
+                .collect::<io::Result<_>>()?;
+            Ok((guid, values))
+        })
+        .collect()
+}
+
 pub(in crate::script_graph) fn mode_value(value: &Value) -> io::Result<ModeValue> {
     if let Some(value) = value.as_bool() {
         return Ok(ModeValue::Bool(value));
     }
     if let Some(value) = value.as_i64() {
         return Ok(ModeValue::Integer(value));
+    }
+    if let Some(value) = value.as_f64().filter(|_| value.is_f64()) {
+        let value = value as f32;
+        if value.is_finite() {
+            return Ok(ModeValue::Float(value.to_bits()));
+        }
     }
     asset_guid(value)
         .map(ModeValue::Asset)

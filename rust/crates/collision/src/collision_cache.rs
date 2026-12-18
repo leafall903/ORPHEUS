@@ -110,6 +110,12 @@ pub struct CacheHeader {
     /// breakable holders (`STU_E62A2EFC`, motion = 2, body category 0x80).
     #[serde(default)]
     pub breakable_model_shapes: BTreeMap<u32, Vec<usize>>,
+    /// Cache placement row to ordinal in the unfiltered client placement stream.
+    #[serde(default)]
+    pub breakable_placement_ids: BTreeMap<usize, u32>,
+    /// Client placement ordinal to the first bit and count in the map fracture mask.
+    #[serde(default)]
+    pub breakable_zone_ranges: BTreeMap<u32, (u16, u8)>,
     /// The input catalog's provenance fields, retained without reinterpretation.
     #[serde(flatten)]
     pub source: BTreeMap<String, Value>,
@@ -143,6 +149,21 @@ pub fn chunk_guid(map_guid: u64) -> u64 {
 }
 
 impl CacheHeader {
+    pub(crate) fn breakable_placement(
+        &self,
+        index: usize,
+        model: u32,
+        shape_slot: usize,
+    ) -> Option<u32> {
+        if !self.is_breakable_shape(model, shape_slot) {
+            return None;
+        }
+        if self.breakable_placement_ids.is_empty() {
+            return u32::try_from(index).ok();
+        }
+        self.breakable_placement_ids.get(&index).copied()
+    }
+
     pub fn is_breakable_shape(&self, model: u32, shape_slot: usize) -> bool {
         self.breakable_model_shapes
             .get(&model)
@@ -299,9 +320,80 @@ pub enum Shape {
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq)]
+type ModelTriangle = (i32, i32, i32, i32, i32, i32, u16, u16);
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum ModelShape {
+    Hull(
+        String,
+        u16,
+        [f32; 3],
+        Vec<[f32; 3]>,
+        Vec<[f32; 4]>,
+        Vec<u8>,
+        Vec<(i8, u8, u8, u8)>,
+    ),
+    Mesh(String, u16, Vec<[f32; 3]>, Vec<ModelTriangle>),
+    Capsule(String, u16, [f32; 3], [f32; 3], f32),
+    Sphere(String, u16, [f32; 3], f32),
+}
+
+impl<'de> Deserialize<'de> for Shape {
+    fn deserialize<D: Deserializer<'de>>(input: D) -> Result<Self, D::Error> {
+        Ok(match ModelShape::deserialize(input)? {
+            ModelShape::Hull(kind, mask, centroid, vertices, planes, faces, edges)
+                if kind == "hull" =>
+            {
+                Self::Hull(Hull {
+                    mask,
+                    centroid,
+                    vertices,
+                    planes,
+                    faces,
+                    half_edges: edges
+                        .into_iter()
+                        .map(|(twin, origin, face, next)| HalfEdge {
+                            twin,
+                            origin,
+                            face,
+                            next,
+                        })
+                        .collect(),
+                })
+            }
+            ModelShape::Mesh(kind, mask, vertices, records) if kind == "mesh" => Self::Mesh {
+                mask,
+                mesh: Mesh {
+                    vertices,
+                    triangles: records
+                        .into_iter()
+                        .map(|(a, b, c, d, e, f, mask, surface)| Triangle {
+                            corners: [a, b, c],
+                            wings: [d, e, f],
+                            mask,
+                            surface,
+                        })
+                        .collect(),
+                },
+            },
+            ModelShape::Capsule(kind, mask, a, b, radius) if kind == "capsule" => {
+                Self::Capsule { mask, a, b, radius }
+            }
+            ModelShape::Sphere(kind, mask, center, radius) if kind == "sphere" => Self::Sphere {
+                mask,
+                center,
+                radius,
+            },
+            _ => return Err(de::Error::custom("unknown placed model collision shape")),
+        })
+    }
+}
+
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 pub struct Placement {
     pub model: u32,
+    #[serde(default)]
     pub group: u16,
     pub translation: [f32; 3],
     pub scale: [f32; 3],

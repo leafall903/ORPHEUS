@@ -1062,6 +1062,36 @@ fn idle_bot_combat_impulse_uses_capsule_and_ticks_once() {
 }
 
 #[test]
+fn airborne_knockback_catches_up_across_skipped_ticks_and_lands() {
+    let mut bot = self::walker([0.0, 0.0, 10.0]);
+    Arc::get_mut(&mut bot.spawn).unwrap().route.clear();
+    let settings = MoverSettings::default();
+    let mut floor = |_, _, top: f64, bottom: f64| (bottom <= 0.0 && top >= 0.0).then_some(0.0);
+    bot.attach_collision(
+        &settings,
+        Arc::new(ContactWorld::new(Vec::new()).unwrap()),
+        0x08,
+        floor,
+    );
+    bot.queue_velocity_changes(vec![(12, VelocityChange::Impulse([4.0, 7.0, 0.0]))]);
+    assert!(bot.step_combat_motion(12, &settings, &mut floor));
+    assert!(bot.position[1] > 0.0, "bot must lift off on tick 12");
+
+    // Simulate a server scheduling hiccup jumping 80 ticks ahead in one call.
+    let _ = bot.step_combat_motion(92, &settings, &mut floor);
+    assert!(
+        (bot.position[1] - 0.0).abs() <= 0.03,
+        "airborne bot must catch up and land smoothly on floor, got y={}",
+        bot.position[1]
+    );
+    assert_eq!(
+        bot.movement_flags & IN_AIR,
+        0,
+        "landed bot must clear IN_AIR after catch-up"
+    );
+}
+
+#[test]
 fn grounded_bot_moves_once_per_small_horizontal_impulse() {
     #[derive(Deserialize)]
     struct Contract {
@@ -1320,4 +1350,176 @@ fn combat_motion_applies_status_set_velocity_and_rejoin_backs_off() {
         queries, 2,
         "rejoin_patrol should exponentially back off after NoPath"
     );
+}
+
+#[test]
+fn stock_bot_gravity_modifiers_suspend_then_slam_and_expire() {
+    use crate::mover_modifiers::{Modifier, ModifierKey, Operation};
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/stock-bot-timed-motion-v1.json"
+    ))
+    .unwrap();
+    let gravity = &case["gravity"];
+    let start = gravity["start"].as_u64().unwrap() as u32;
+    let transition = gravity["transition"].as_u64().unwrap() as u32;
+    let expire = gravity["expire"].as_u64().unwrap() as u32;
+    let impulse = serde_json::from_value(case["expected"]["impulse"].clone()).unwrap();
+    let key = ModifierKey {
+        instance: 2,
+        state: 3,
+        slot: 0,
+    };
+    let modifier = |value| {
+        std::collections::BTreeMap::from([(
+            key,
+            Modifier {
+                index: gravity["modifier_slot"].as_u64().unwrap() as u8,
+                operation: Operation::Set,
+                value,
+                priority: 0.0,
+            },
+        )])
+    };
+    let settings = MoverSettings::default();
+    let mut bot = walker([0.0, 0.0, 10.0]);
+    let mut floor =
+        |_: f64, _: f64, top: f64, bottom: f64| (bottom <= 0.0 && 0.0 <= top).then_some(0.0);
+    bot.attach_collision(
+        &settings,
+        Arc::new(ContactWorld::new(Vec::new()).unwrap()),
+        0x18,
+        &mut floor,
+    );
+    bot.track_movement_modifiers(start, &modifier(gravity["suspend"].as_f64().unwrap()));
+    assert_eq!(
+        bot.movement(start).gravity,
+        settings.gravity_scale,
+        "activation starts on the next pose"
+    );
+    assert_eq!(bot.movement(start + 1).gravity, 0.0);
+    bot.queue_status_velocity_changes(vec![(start + 1, VelocityChange::Impulse(impulse))]);
+    for tick in start + 1..=transition {
+        assert!(bot.step_combat_motion(tick, &settings, &mut floor));
+    }
+    assert!(
+        bot.position[1] > 0.5,
+        "low gravity must carry the recipient above ground"
+    );
+    assert!(
+        bot.velocity[1] > 5.9,
+        "suspension must use its authored gravity"
+    );
+    bot.track_movement_modifiers(transition, &modifier(gravity["slam"].as_f64().unwrap()));
+    assert_eq!(
+        bot.movement(transition + 1).gravity,
+        settings.gravity_scale * 4.0
+    );
+    for tick in transition + 1..=expire {
+        bot.step_combat_motion(tick, &settings, &mut floor);
+    }
+    assert!(
+        bot.velocity[1] < 0.0 || bot.position[1] == 0.0,
+        "the next gravity phase must return the recipient"
+    );
+    bot.track_movement_modifiers(expire, &Default::default());
+    assert_eq!(bot.movement(expire + 1).gravity, settings.gravity_scale);
+    assert_eq!(
+        bot.respawned(BOT_ENTITY + 1, expire + 2)
+            .movement(expire + 2)
+            .gravity,
+        settings.gravity_scale
+    );
+}
+
+#[test]
+fn npc_walk_paths_obey_authored_throttles_and_resume_after_retirement() {
+    use crate::mover_modifiers::{Modifier, ModifierKey, Operation};
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/npc-authored-throttle-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["input"];
+    let target = serde_json::from_value(input["target"].clone()).unwrap();
+    let active: std::collections::BTreeMap<_, _> = input["throttles"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .enumerate()
+        .map(|(slot, row)| {
+            (
+                ModifierKey {
+                    instance: 1,
+                    state: 2,
+                    slot,
+                },
+                Modifier {
+                    index: row["index"].as_u64().unwrap() as u8,
+                    operation: match row["operation"].as_str().unwrap() {
+                        "Set" => Operation::Set,
+                        "Multiply" => Operation::Multiply,
+                        _ => unreachable!(),
+                    },
+                    value: row["value"].as_f64().unwrap(),
+                    priority: row["priority"].as_f64().unwrap(),
+                },
+            )
+        })
+        .collect();
+    let patrol = PatrolScript::load().unwrap();
+    let settings = MoverSettings::default();
+    let mut failures = Vec::new();
+    for path in ["patrol", "brake_slide", "native_ai_walk"] {
+        let mut bot = walker(target);
+        bot.keys = path == "patrol";
+        bot.target = Some(target);
+        bot.pace = bot.walk.speed;
+        bot.last_tick = Some(0);
+        bot.wait = 100.0;
+        bot.attach_collision(
+            &settings,
+            Arc::new(ContactWorld::new(Vec::new()).unwrap()),
+            0x18,
+            |_, _, _, _| Some(0.0),
+        );
+        let advance = |bot: &mut Bot, frame| {
+            if path == "native_ai_walk" {
+                bot.follow_walk_request(frame, target, 4.5, |start| {
+                    PathQuery::Found(vec![start, target])
+                });
+            } else {
+                bot.step(frame, &patrol, |_, _, _, _| Some(0.0)).unwrap();
+            }
+        };
+        advance(&mut bot, 1);
+        let moving = bot.position;
+        assert!(
+            moving[2] > 0.0,
+            "movement prerequisite {path}: {:?}",
+            bot.position
+        );
+        bot.track_movement_modifiers(1, &active);
+        advance(&mut bot, 2);
+        let blocked = bot.position;
+        if blocked != moving {
+            failures.push(format!(
+                "{path} moved from {moving:?} to {blocked:?} despite native zero throttles"
+            ));
+        }
+        assert!(
+            !bot.is_stunned(2),
+            "native input modifiers must not be replaced by an 888-derived stun timer"
+        );
+        bot.track_movement_modifiers(2, &Default::default());
+        advance(&mut bot, 3);
+        assert!(
+            bot.position[2] > blocked[2],
+            "{path} must resume after native modifier retirement: {:?}",
+            bot.position
+        );
+        assert!(
+            planar_distance(bot.position, blocked) < 0.2,
+            "recovery must not catch up paused movement"
+        );
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

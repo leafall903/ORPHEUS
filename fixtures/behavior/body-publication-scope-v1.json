@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "case_id": "body-publication-scope-v1",
+  "target_build": 104319,
+  "source": "Synthetic body subscriptions for phase, round end and an independent provider.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "topics": ["0x0240000000000735", "0x0240000000000713", "0x0240000000000032"],
+    "values": [11, 22, 33]
+  },
+  "expected": {
+    "phase": [11, 0, 33],
+    "round_end": [0, 22, 33],
+    "withdrawn": [0, 0, 33]
+  }
+}

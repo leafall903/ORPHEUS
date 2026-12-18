@@ -19,7 +19,7 @@ use crate::{
     },
 };
 
-const PLAYER_DEFINITION: u64 = 0x0400_0000_0000_000e;
+pub(crate) const PLAYER_DEFINITION: u64 = 0x0400_0000_0000_000e;
 const GAME_MODE_DEFINITION: u64 = 0x0400_0000_0000_16b2;
 const PLAYER_FILTER: u64 = 0x0004_0001;
 const TEAM_BIT: u64 = 0x0080_0000;
@@ -54,6 +54,44 @@ impl Possession {
                 ],
             ),
         ]
+    }
+
+    /// Temporary remote-control possession (e.g. RIP-Tire) keeps field 2 on the
+    /// original owner body while handing control & camera (fields 0..=1) to the
+    /// controlled pet entity (`{44: [controlled, controlled, owner_body]}`).
+    pub fn temporary_control(controlled: u32, owner_body: u32, hero: u64) -> [Component; 2] {
+        [
+            fields(
+                44,
+                vec![
+                    Some(ComponentValue::Entity(controlled)),
+                    Some(ComponentValue::Entity(controlled)),
+                    Some(ComponentValue::Entity(owner_body)),
+                ],
+            ),
+            fields(
+                75,
+                vec![
+                    Some(ComponentValue::Id(hero)),
+                    None,
+                    None,
+                    Some(ComponentValue::Id(hero)),
+                ],
+            ),
+        ]
+    }
+
+    /// Redirect only the camera/spectate target (field 1 of Comp 44) to a living ally
+    /// while keeping fields 0 and 2 bound to the player's own body.
+    pub fn death_spectate(own_body: u32, target: u32) -> Component {
+        fields(
+            44,
+            vec![
+                Some(ComponentValue::Entity(own_body)),
+                Some(ComponentValue::Entity(target)),
+                Some(ComponentValue::Entity(own_body)),
+            ],
+        )
     }
 }
 
@@ -247,6 +285,43 @@ pub fn bot_controller_create(controller: u32, slot: u8, team: u8) -> io::Result<
                 74,
                 vec![None, None, Some(I8(seat)), None, None, None, None, None],
             ),
+        ],
+    );
+    definition.flags = WITH_PARTICIPANT | WITH_TRANSFORM | WITH_SCALE;
+    Ok(create(controller, definition))
+}
+
+/// Create a hidden Practice Range bot/partner controller carrying Comp 26 (team),
+/// Comp 29 (identity/name), and Comp 75 (hero) WITHOUT Comp 74 (no TAB pollution)
+/// and WITHOUT Comp 44 (bound after controller + body + 20308 card ACKs).
+pub fn hidden_bot_controller_create(
+    controller: u32,
+    team: u8,
+    account_id: u64,
+    display_name: &str,
+    hero: u64,
+) -> io::Result<EntityUpdate> {
+    use ComponentValue::*;
+    let mut definition = Create::new(
+        PLAYER_DEFINITION,
+        vec![
+            fields(26, vec![Some(Id(PLAYER_FILTER | team_bit(team)?))]),
+            fields(
+                29,
+                vec![
+                    Some(DbId(account_id, 0)),
+                    (!display_name.is_empty()).then(|| Text(display_name.to_owned())),
+                    Some(U32(1)),
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                    None,
+                ],
+            ),
+            fields(75, vec![Some(Id(hero)), None, None, Some(Id(hero))]),
         ],
     );
     definition.flags = WITH_PARTICIPANT | WITH_TRANSFORM | WITH_SCALE;
@@ -1037,6 +1112,7 @@ mod tests {
                     queued: remaining,
                     movements: &[],
                     owner_correction: false,
+                    priority_movements: 0,
                     reliable_only: false,
                 },
                 |_| 1234,

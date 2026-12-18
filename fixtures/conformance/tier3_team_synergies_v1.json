@@ -1,0 +1,187 @@
+{
+  "schema_version": 1,
+  "tier": "tier3_team_synergies",
+  "description": "[LEGACY V1 SMOKE-ONLY CORPUS — NON-PASS] 20 multi-hero team synergy & combo scenarios (Nano Blade, Amp Matrix, Immortality Field, Grav+Dragon, Damage Boost, Resurrect, Anti-Nade, BioNade Heal Boost, Guardian Angel, Projected Bubble, Lucio Speed, Sound Barrier, Rally, Discord, Supercharger, Teleporter, Zarya Peel, EMP+Shatter, Ice Wall Lift, Halt+Hook).",
+  "synergies": [
+    {
+      "id": "syn_nano_boost_genji_damage_and_dr",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E000000000013B", "name": "Ana"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000029", "name": "Genji"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Ana casts Nano Boost on Genji; Genji's Swift Strike / Dragonblade deals ~1.5x damage and incoming damage to Genji is halved."
+    },
+    {
+      "id": "syn_baptiste_amp_matrix_projectile_boost",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000221", "name": "Baptiste"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Baptiste deploys Amplification Matrix between Soldier and Roadhog; Soldier firing through it deals 2x damage."
+    },
+    {
+      "id": "syn_baptiste_immortality_field_saves_ally",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000221", "name": "Baptiste"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_dps", "hero_guid": "0x02E0000000000003", "name": "Tracer"}
+      ],
+      "goal": "Baptiste drops Immortality Field over Soldier; Tracer's Pulse Bomb cannot reduce Soldier below the lamp HP floor."
+    },
+    {
+      "id": "syn_grav_dragon_combo",
+      "actors": [
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000068", "name": "Zarya"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000005", "name": "Hanzo"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Zarya locks Roadhog in Graviton Surge; Hanzo Dragonstrike kills Roadhog inside."
+    },
+    {
+      "id": "syn_mercy_damage_boost_cassidy",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000004", "name": "Mercy"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Mercy holds secondary damage beam on Cassidy; Cassidy Peacekeeper shot deals ~1.3x boosted damage."
+    },
+    {
+      "id": "syn_mercy_resurrect_dead_ally",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000004", "name": "Mercy"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_dps", "hero_guid": "0x02E0000000000002", "name": "Reaper"}
+      ],
+      "goal": "Reaper kills Soldier; Mercy casts Resurrect on Soldier's soul/corpse and Soldier returns alive."
+    },
+    {
+      "id": "syn_mercy_guardian_angel_fly_to_ally",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000004", "name": "Mercy"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000008", "name": "Pharah"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Mercy casts Guardian Angel targeting distant Pharah; Mercy rapidly closes horizontal/vertical distance to Pharah."
+    },
+    {
+      "id": "syn_ana_bionade_anti_heal_blocks_heal",
+      "actors": [
+        {"role": "enemy_support", "hero_guid": "0x02E000000000013B", "name": "Ana"},
+        {"role": "ally_support", "hero_guid": "0x02E0000000000004", "name": "Mercy"},
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Enemy Ana hits Roadhog with Biotic Grenade; Mercy's heal beam yields 0 HP recovery while anti-heal lasts."
+    },
+    {
+      "id": "syn_ana_bionade_ally_heal_boost",
+      "actors": [
+        {"role": "ally_support1", "hero_guid": "0x02E000000000013B", "name": "Ana"},
+        {"role": "ally_support2", "hero_guid": "0x02E0000000000004", "name": "Mercy"},
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Ally Ana hits damaged Roadhog with Biotic Grenade (+50% healing received); Mercy beam heals Roadhog faster than baseline."
+    },
+    {
+      "id": "syn_zarya_projected_bubble_cleanses_or_blocks",
+      "actors": [
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000068", "name": "Zarya"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"}
+      ],
+      "goal": "Zarya casts Projected Barrier on Soldier; Cassidy's Flashbang / shot deals 0 HP damage to Soldier."
+    },
+    {
+      "id": "syn_lucio_amp_speed_boost_ally",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000079", "name": "Lucio"},
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Lucio uses Amp It Up on speed aura; ally Reinhardt moves noticeably faster than base 5.5 m/s."
+    },
+    {
+      "id": "syn_lucio_sound_barrier_overhealth",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000079", "name": "Lucio"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"}
+      ],
+      "goal": "Lucio casts Sound Barrier; Soldier receives overhealth and survives burst."
+    },
+    {
+      "id": "syn_brigitte_rally_armor_aura",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000195", "name": "Brigitte"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"}
+      ],
+      "goal": "Brigitte casts Rally; nearby Soldier gains armor/overhealth."
+    },
+    {
+      "id": "syn_zen_discord_amp_ally_damage",
+      "actors": [
+        {"role": "ally_support", "hero_guid": "0x02E0000000000020", "name": "Zenyatta"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Zenyatta places Orb of Discord on Roadhog; Cassidy shot deals amplified (~1.25x) damage."
+    },
+    {
+      "id": "syn_orisa_supercharger_team_boost",
+      "actors": [
+        {"role": "ally_tank", "hero_guid": "0x02E000000000013E", "name": "Orisa"},
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Orisa deploys Supercharger; Cassidy's primary fire deals amplified (~1.5x) damage."
+    },
+    {
+      "id": "syn_symmetra_teleporter_ally_transit",
+      "actors": [
+        {"role": "ally_dps", "hero_guid": "0x02E0000000000016", "name": "Symmetra"},
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Symmetra deploys Teleporter; ally Reinhardt interacts with it and teleports."
+    },
+    {
+      "id": "syn_zarya_bubble_saves_from_sleep",
+      "actors": [
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000068", "name": "Zarya"},
+        {"role": "ally_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_support", "hero_guid": "0x02E000000000013B", "name": "Ana"}
+      ],
+      "goal": "Zarya bubbles Soldier before Ana fires Sleep Dart; Soldier stays awake and mobile."
+    },
+    {
+      "id": "syn_emp_then_earthshatter_combo",
+      "actors": [
+        {"role": "ally_dps", "hero_guid": "0x02E000000000012E", "name": "Sombra"},
+        {"role": "ally_tank", "hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000007", "name": "EnemyReinhardt"}
+      ],
+      "goal": "Sombra EMPs shielding EnemyReinhardt (dropping barrier); ally Reinhardt's Earthshatter stuns EnemyReinhardt."
+    },
+    {
+      "id": "syn_mei_wall_lifts_entity",
+      "actors": [
+        {"role": "ally_dps", "hero_guid": "0x02E00000000000DD", "name": "Mei"},
+        {"role": "ally_dps2", "hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+        {"role": "enemy_tank", "hero_guid": "0x02E0000000000040", "name": "Roadhog"}
+      ],
+      "goal": "Mei places Ice Wall beneath Soldier; Soldier gains vertical elevation (Y increases)."
+    },
+    {
+      "id": "syn_halt_hook_combo",
+      "actors": [
+        {"role": "ally_tank1", "hero_guid": "0x02E000000000013E", "name": "Orisa"},
+        {"role": "ally_tank2", "hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+        {"role": "enemy_dps", "hero_guid": "0x02E000000000006E", "name": "Soldier76"}
+      ],
+      "goal": "Orisa Halt! pulls Soldier; Roadhog Chain Hook lands and pulls Soldier."
+    }
+  ]
+}

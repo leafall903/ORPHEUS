@@ -1,6 +1,9 @@
 //! World query traits for StateScript execution.
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use serde_json::Value as Json;
 
@@ -14,7 +17,83 @@ use crate::{
 
 pub use super::world_types::*;
 
+/// Evaluated operands for a scripted physics explosion.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PhysicsExplosion {
+    pub center: [f64; 3],
+    pub radius: f64,
+    pub direction: Option<[f64; 3]>,
+    /// The authored `m_6EFD110C` term.
+    pub strength: f64,
+    /// The authored `m_65438EEB` term.
+    pub impulse: f64,
+}
+
 pub trait World {
+    /// Explicit native engine-role policy, independent of authored client/server flags.
+    fn persistent_message_policy(
+        &self,
+        _site: Site,
+    ) -> Option<super::message_state::PersistentMessagePolicy> {
+        None
+    }
+    /// Namespace generation for message lifetimes; may include non-combat entities.
+    fn persistent_message_identity(&self, entity: u32) -> Option<u64> {
+        self.room_actor_identity(entity)
+    }
+    /// Enqueue an authenticated intent. Startup/probe callers may discard requests.
+    fn publish_persistent_message(
+        &mut self,
+        _site: Site,
+        _sender: super::message_state::PersistentMessageSender,
+    ) -> bool {
+        false
+    }
+    fn clear_persistent_message(
+        &mut self,
+        _site: Site,
+        _token: super::message_state::PersistentMessageToken,
+    ) -> bool {
+        false
+    }
+    /// Read the immutable room sample, never the mutable request queue.
+    fn persistent_message_candidates(
+        &self,
+        _site: Site,
+        _topic: u32,
+        _flags: u32,
+    ) -> Option<Vec<super::message_state::PersistentMessageSender>> {
+        None
+    }
+    /// Nonzero priority resources require the native resolved float and ordering flag.
+    fn persistent_message_priority(
+        &self,
+        _site: Site,
+        _resource: u64,
+    ) -> Option<super::message_state::PersistentMessagePriority> {
+        None
+    }
+    /// None means the native source-to-subject query is unavailable.
+    fn persistent_message_subject(&self, _site: Site, _source: u32) -> Option<u32> {
+        None
+    }
+
+    /// Restrict which parts of an authored nested graph run under a partial host.
+    fn nested_graph_scope(&self, _graph: u32) -> Option<Arc<BTreeSet<u16>>> {
+        None
+    }
+
+    /// Whether this script site has a rail binding that can accept speed commands.
+    fn admits_rail_speed(&self, _site: Site) -> bool {
+        false
+    }
+
+    /// Set a signed speed in metres per second, or release this site's command.
+    /// The host owns rail integration and the track limits.
+    fn set_rail_speed(&mut self, _site: Site, _now_ms: u64, _speed: Option<f64>) -> bool {
+        false
+    }
+
     fn edit_velocity(&mut self, _site: Site, _frame: u32, _value: Value, _cap: bool) -> bool {
         false
     }
@@ -85,6 +164,10 @@ pub trait World {
         None
     }
 
+    fn creation_primary_possessor(&mut self, _site: Site, _entity: u32) -> Option<u32> {
+        None
+    }
+
     fn despawn_pet(&mut self, _site: Site, _entity: u32) -> bool {
         false
     }
@@ -94,6 +177,12 @@ pub trait World {
     }
 
     fn observe_local_game_message(&mut self, _site: Site, _message: u64) {}
+
+    /// After observation, let another component on this entity take the send.
+    /// Return true only when the host owns delivery instead of the local queue.
+    fn route_local_game_message(&mut self, _site: Site, _topic: u64, _params: &Variables) -> bool {
+        false
+    }
 
     /// Echo Duplicate (`STUStatescriptStateCreateEntity` with `STU_0AC15F78`):
     /// copy `target`'s hero body for the duplicate duration.
@@ -109,12 +198,28 @@ pub trait World {
         false
     }
 
+    /// Opt in per application site. Keep this choice stable until the state exits.
+    fn admits_target_status(&self, _site: Site, _effect: u64) -> bool {
+        false
+    }
+
+    /// Replace the site's targets and named values. Exit withdraws both collections.
+    fn set_target_status(
+        &mut self,
+        _site: Site,
+        _effect: u64,
+        _targets: &[u32],
+        _params: Variables,
+    ) {
+    }
+
     fn set_target_aura(
         &mut self,
         _site: Site,
         _targets: &[u32],
         _effect: u64,
         _param: Option<f64>,
+        _parameters: &Variables,
         _elapsed_ms: u64,
     ) -> bool {
         false
@@ -132,14 +237,21 @@ pub trait World {
         false
     }
 
-    fn apply_physics_explosion(
-        &mut self,
-        _site: Site,
-        _center: [f64; 3],
-        _radius: f64,
-        _impulse: f64,
-        _direction: Option<[f64; 3]>,
-    ) -> bool {
+    /// Identify a live rigid script subject without granting player actions.
+    fn is_live_rigid_subject(&self, _site: Site) -> bool {
+        false
+    }
+
+    fn apply_rigid_teleport(&mut self, _site: Site, _relocation: Relocation) -> bool {
+        false
+    }
+
+    /// Admit a rigid-body effect without granting the player runtime.
+    fn admits_dynamic_physics_explosion(&self, _site: Site) -> bool {
+        false
+    }
+
+    fn apply_physics_explosion(&mut self, _site: Site, _request: PhysicsExplosion) -> bool {
         false
     }
 
@@ -240,6 +352,39 @@ pub trait World {
         .map(|ids| ids.into_iter().map(Into::into).collect())
     }
 
+    /// Shape and visibility may have different authored world-space origins.
+    #[allow(clippy::too_many_arguments)]
+    fn cone_targets_with_sight_origin(
+        &self,
+        site: Site,
+        origin: u32,
+        offset: [f64; 3],
+        radius: f64,
+        angle: f64,
+        cylinder_radius: f64,
+        yaw_deg: Option<f64>,
+        pitch_deg: Option<f64>,
+        sight_origin: Option<[f64; 3]>,
+        visible: bool,
+        filter: &Json,
+    ) -> Option<Vec<TrackedTarget>> {
+        if visible && sight_origin.is_some() {
+            return None;
+        }
+        self.cone_targets_directed(
+            site,
+            origin,
+            offset,
+            radius,
+            angle,
+            cylinder_radius,
+            yaw_deg,
+            pitch_deg,
+            visible,
+            filter,
+        )
+    }
+
     fn entity_alive(&self, _site: Site, _entity: u32) -> bool {
         false
     }
@@ -273,6 +418,34 @@ pub trait World {
                 .map(TrackedTarget::from)
                 .collect(),
         )
+    }
+
+    fn admits_profiled_radius_targets(&self, _site: Site) -> bool {
+        false
+    }
+
+    /// True when a static placement has a captured actor sample for this evaluation frame.
+    /// False defers the query and None means this host does not supply placement samples.
+    fn placed_radius_sample(&self, _site: Site, _sample_ms: u64) -> Option<bool> {
+        None
+    }
+
+    /// State of a host-provided frozen entity sample. None selects the ordinary array path.
+    fn entity_array_sample(&self, _site: Site, _sample_ms: u64) -> Option<bool> {
+        None
+    }
+
+    /// Find visible candidates at the requested simulation timestamp.
+    /// None means no sample is available. An empty list clears the previous result.
+    fn profiled_radius_targets(
+        &mut self,
+        _site: Site,
+        _sample_ms: u64,
+        _center: [f64; 3],
+        _radius: f64,
+        _profile: u64,
+    ) -> Option<Vec<TrackedTarget>> {
+        None
     }
 
     /// None leaves the view query unavailable. An empty list is a completed query.
@@ -344,6 +517,10 @@ pub trait World {
         false
     }
     /// Signed native index; -1 means known no team, None means unavailable.
+    fn viewer_team(&self, _site: Site) -> Option<i8> {
+        None
+    }
+
     fn entity_team(&self, _site: Site, _entity: u32) -> Option<i8> {
         None
     }
@@ -363,6 +540,9 @@ pub trait World {
         None
     }
     fn entity_hero(&self, _site: Site, _entity: u32) -> Option<u64> {
+        None
+    }
+    fn hero_definition(&self, _site: Site, _hero: u64) -> Option<u64> {
         None
     }
     fn entity_knockback_scale(&self, _site: Site, _entity: u32) -> f64 {
@@ -599,6 +779,13 @@ pub trait World {
         Err("entity creation service is unavailable".into())
     }
 
+    /// Only definition owners may route retirement away from the corpse service.
+    fn admits_definition_retirement(&self, _site: Site) -> bool {
+        false
+    }
+
+    fn retire_definition(&mut self, _site: Site, _entity: u32) {}
+
     fn play_script(&mut self, _site: Site, _target: u32, _request: PlayScript) -> bool {
         false
     }
@@ -607,6 +794,15 @@ pub trait World {
         None
     }
     fn ruleset(&mut self, _id: u32) -> Option<Value> {
+        None
+    }
+
+    /// Partial publication overrides cannot prove that a rule is absent.
+    fn ruleset_present(&self, _id: u32) -> Option<bool> {
+        None
+    }
+
+    fn entity_ruleset(&mut self, _entity: u32, _id: u32) -> Option<Value> {
         None
     }
 
@@ -631,6 +827,11 @@ pub trait World {
         self.position(entity)
     }
 
+    /// Membership in the authored AREA attached to a placement, when available.
+    fn point_in_placement_area(&self, _area: u32, _point: [f64; 3]) -> Option<bool> {
+        None
+    }
+
     fn authored_forward(&self, entity: u32) -> Option<[f64; 3]> {
         self.forward(entity)
     }
@@ -642,6 +843,21 @@ pub trait World {
 
     /// World-space position of an authored attachment on this body's selected model.
     fn body_hardpoint_position(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 3]> {
+        None
+    }
+
+    /// The native world-space affine frame for a configured model hardpoint.
+    fn body_hardpoint_frame(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 16]> {
+        None
+    }
+
+    /// Position-only fallback for an admitted actor with unavailable model data.
+    fn body_hardpoint_fallback_position(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 3]> {
+        None
+    }
+
+    /// AREA membership requires an actual attachment, never an approximate eye anchor.
+    fn placement_hardpoint_position(&self, _entity: u32, _hardpoint: u64) -> Option<[f64; 3]> {
         None
     }
 
@@ -718,6 +934,15 @@ pub trait World {
     }
 
     /// None is unavailable, Some(None) is an available miss.
+    fn capsule_placement(
+        &self,
+        _site: Site,
+        _request: CapsulePlacement,
+    ) -> Option<Option<[f64; 3]>> {
+        None
+    }
+
+    /// None is unavailable, Some(None) is an available miss.
     fn spatial_ray_cast(
         &self,
         _site: Site,
@@ -768,6 +993,12 @@ pub trait World {
         None
     }
 
+    /// Register a controller's physical wall contact. A host may aggregate
+    /// simultaneous controllers and return the resulting body contact state.
+    fn set_wall_contact_state(&mut self, _site: Site, _contact: bool) -> Option<bool> {
+        None
+    }
+
     /// The implicit owner's pose flags and air duration, if the host can read them.
     fn movement_sample(&self, _site: Site) -> Option<MovementSample> {
         None
@@ -780,6 +1011,16 @@ pub trait World {
     /// Whether the process has a local presentation command at this site.
     /// Remote player and AI commands do not supply this fact.
     fn local_command_present(&self, _site: Site) -> Option<bool> {
+        None
+    }
+
+    /// Base index of the host's fixed random sequence, when available.
+    fn fixed_random_index(&mut self, _site: Site) -> Option<i64> {
+        None
+    }
+
+    /// Read an indexed sample in the inclusive bounds without advancing a stream.
+    fn fixed_random(&mut self, _site: Site, _index: i64, _low: i32, _high: i32) -> Option<i32> {
         None
     }
 
@@ -810,6 +1051,16 @@ pub trait World {
         None
     }
 
+    fn add_timed_health_pool(
+        &mut self,
+        site: Site,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        self.add_health_pool(site, kind, maximum, current)
+    }
+
     /// Acquire a temporary shield and return its release handle. Concurrent
     /// nonstacking registrations for one identifier share a balance but
     /// release independently.
@@ -827,6 +1078,15 @@ pub trait World {
         None
     }
 
+    /// Each scoped armour grant expires independently of other grants of the same type.
+    fn add_temporary_armour(&mut self, _site: Site, _identifier: u64, _amount: f64) -> Option<u32> {
+        None
+    }
+
+    fn temporary_armour_current(&self, _site: Site, _identifier: u64) -> Option<f64> {
+        None
+    }
+
     /// Drain only the named pool and return its remaining amount.
     fn drain_temporary_shield(
         &mut self,
@@ -838,6 +1098,10 @@ pub trait World {
     }
 
     fn health_pool_current(&self, _site: Site, _pool: u32) -> Option<f64> {
+        None
+    }
+
+    fn drain_health_pool(&mut self, _site: Site, _pool: u32, _amount: f64) -> Option<f64> {
         None
     }
 
@@ -853,6 +1117,23 @@ pub trait World {
         None
     }
 
+    /// Whether this subject can execute the entity-lifetime target tag action.
+    fn admits_target_tag_action(&self, _site: Site) -> bool {
+        false
+    }
+
+    /// Add an authored base tag for the lifetime of a live entity.
+    /// Reapplying an existing tag succeeds without adding another grant.
+    fn add_target_tag(&mut self, _site: Site, _entity: u32, _tag: u64) -> bool {
+        false
+    }
+
+    /// Remove an authored base tag from a live entity.
+    /// Removing an absent tag from a live entity succeeds.
+    fn remove_target_tag(&mut self, _site: Site, _entity: u32, _tag: u64) -> bool {
+        false
+    }
+
     /// Ordered bound combat bodies for the supported scene query.
     fn combat_targets(&self, _site: Site, _config: &Json) -> Option<Vec<u32>> {
         None
@@ -863,11 +1144,38 @@ pub trait World {
         None
     }
 
+    /// Ordered entities currently carrying the tag at this site, excluding retired
+    /// placements and definitions. Return None if that inventory is unavailable.
+    fn live_tag_targets(&self, _site: Site, _tag: u64) -> Option<Vec<u32>> {
+        None
+    }
+
     fn targets_with_tag(&self, _site: Site, _tag: u64, _excluded: u64) -> Option<Vec<u32>> {
         None
     }
 
     fn tagged_placements(&self, _site: Site, _tag: u64) -> Option<&[u32]> {
+        None
+    }
+
+    /// Ordered scene placements for a collection node with authored tag operands.
+    fn tagged_collection_placements(&self, site: Site, tag: u64) -> Option<Vec<u32>> {
+        self.tagged_placements(site, tag).map(<[u32]>::to_vec)
+    }
+
+    /// Ordered static scene placements matching the tag read from an authored variable.
+    fn tagged_scene_placements(&self, _site: Site, _tag: u64) -> Option<Vec<u32>> {
+        None
+    }
+
+    /// Static map placements matching the authored tag and inclusive search radius.
+    fn tagged_placement_targets(
+        &self,
+        _site: Site,
+        _tag: u64,
+        _center: [f64; 3],
+        _radius: f64,
+    ) -> Option<Vec<u32>> {
         None
     }
 
@@ -881,6 +1189,16 @@ pub trait World {
 
     fn assign_team(&mut self, _site: Site, _entity: u32, _team: i8) -> bool {
         false
+    }
+
+    /// Whether a playing seat has loaded. Spectators do not count.
+    fn has_loaded_players(&self) -> Option<bool> {
+        None
+    }
+
+    /// Loaded playing seats and capacity for the requested team.
+    fn team_slots(&self, _team: u8) -> Option<(usize, usize)> {
+        None
     }
 
     fn team_members(&self, _team: u8) -> Option<u32> {
@@ -935,6 +1253,26 @@ pub trait World {
         option: bool,
     ) -> Option<bool> {
         self.entities_hostile(site, source, target.target, option)
+    }
+
+    fn entities_friendly(
+        &self,
+        _site: Site,
+        _source: u32,
+        _target: u32,
+        _option: bool,
+    ) -> Option<bool> {
+        None
+    }
+
+    fn settled_entities_friendly(
+        &self,
+        site: Site,
+        source: u32,
+        target: &HealthTargetFacts,
+        option: bool,
+    ) -> Option<bool> {
+        self.entities_friendly(site, source, target.target, option)
     }
 
     fn body_on_fire(&mut self, _site: Site, _entity: u32) -> Option<OnFire> {
@@ -1003,6 +1341,11 @@ pub trait World {
         false
     }
 
+    /// opt in a persistent model host to native animation state lifecycle (`m_2DEAE6A9` hold)
+    fn native_model_animation_lifecycle(&self, _site: Site) -> bool {
+        false
+    }
+
     /// Resolve an animation duration in seconds when `m_playOverDuration` is omitted.
     fn animation_duration(
         &mut self,
@@ -1059,6 +1402,11 @@ pub trait World {
         }
     }
 
+    /// Resolve the session actor collection for an authored placement send.
+    fn placement_session_actors(&self, _source: Site) -> Option<Vec<u32>> {
+        None
+    }
+
     /// The world owns delivery outside the current body.
     fn send_message(
         &mut self,
@@ -1093,6 +1441,11 @@ pub trait World {
 
     /// Whether this host runs live player bodies that admit generic verified-codec
     /// retail states and actions beyond strict synthetic test fixtures.
+    /// Leave independently hosted paths outside the active component.
+    fn admits_graph_node(&self, _site: Site, _node: &crate::script_graph::Node) -> bool {
+        true
+    }
+
     fn admits_generic_player_runtime(&self, _site: Site) -> bool {
         false
     }
@@ -1111,6 +1464,17 @@ pub trait World {
     /// Whether a state-managed self-targeted `STU_38EE1100` registration for `topic`
     /// has only client-side receivers and should be projected as `ProjectedSelfSend`.
     fn accepts_client_self_message(&self, _site: Site, _topic: u64) -> bool {
+        false
+    }
+
+    /// Whether this host samples and routes active persistent room publications.
+    fn samples_room_publications(&self) -> bool {
+        false
+    }
+
+    /// Admit a synchronized channel-one registration without a local notify flag
+    /// when the room has an authored server-side receiver for the topic.
+    fn samples_synchronized_room_publication(&self, _topic: u64) -> bool {
         false
     }
 }

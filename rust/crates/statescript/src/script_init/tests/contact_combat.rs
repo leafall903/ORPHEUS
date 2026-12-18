@@ -4,6 +4,160 @@ const OWNER: u32 = 51;
 const TARGET: u32 = 53;
 const PROFILE: u64 = 0x0690_0000_0000_00aa;
 
+#[test]
+fn profiled_radius_tracker_uses_authored_center_and_available_samples() {
+    #[derive(serde::Deserialize)]
+    struct Input {
+        profile: String,
+        position: [f64; 3],
+        radius: f64,
+        sample_ms: [u64; 3],
+        initial_candidates: Vec<u32>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Expected {
+        center: [f64; 3],
+        initial: Vec<u32>,
+        missing_sample: Vec<u32>,
+        empty_sample: Vec<u32>,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Contract {
+        input: Input,
+        expected: Expected,
+    }
+
+    struct Scene {
+        input: Input,
+        center: [f64; 3],
+        sample: Option<(u64, Vec<u32>)>,
+        queried: Vec<u64>,
+    }
+
+    impl World for Scene {
+        fn position(&mut self, entity: u32) -> Option<[f64; 3]> {
+            self.known_position(entity)
+        }
+
+        fn known_position(&self, entity: u32) -> Option<[f64; 3]> {
+            (entity == OWNER).then_some(self.input.position)
+        }
+
+        fn entity_variable(&mut self, entity: u32, variable: u32) -> Option<Value> {
+            (variable == 91).then_some(Value::Bool(entity == TARGET + 2))
+        }
+
+        fn entity_filter_flags(&self, _: Site, entity: u32) -> Option<u64> {
+            Some(if entity == TARGET + 1 { 1 } else { 5 })
+        }
+
+        fn admits_profiled_radius_targets(&self, site: Site) -> bool {
+            site.entity == OWNER
+        }
+
+        fn profiled_radius_targets(
+            &mut self,
+            site: Site,
+            sample_ms: u64,
+            center: [f64; 3],
+            radius: f64,
+            profile: u64,
+        ) -> Option<Vec<TrackedTarget>> {
+            assert_eq!(site.entity, OWNER);
+            assert_eq!(center, self.center);
+            assert_eq!(radius, self.input.radius);
+            assert_eq!(profile, PROFILE);
+            self.queried.push(sample_ms);
+            let (available_ms, candidates) = self.sample.as_ref()?;
+            (*available_ms == sample_ms)
+                .then(|| candidates.iter().copied().map(Into::into).collect())
+        }
+    }
+
+    let Contract { input, expected } = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/behavior/statescript-profiled-radius-v1.json"
+    )))
+    .unwrap();
+    let [initial_ms, unavailable_ms, empty_ms] = input.sample_ms;
+    let angle = json!({"$":"STUConfigVarFloat", "m_value":360.0});
+    let graphs = store(vec![graph(
+        29,
+        vec![
+            node(
+                0,
+                "STUStatescriptEntry",
+                None,
+                json!({"m_outPlug": plug(&[(1, "m_beginPlug")], &[])}),
+            ),
+            node(
+                1,
+                "STUStatescriptStateTrackTargets",
+                Some(0),
+                json!({
+                    "m_DD792FF0":1, "m_08285CD6":1, "m_32AFE9AA":1,
+                    "m_E46A19A3":angle, "m_A30B383E":angle, "m_D45E22FA":angle,
+                    "m_8DCA77B6":{"$":"STU_B5A0CAF0"},
+                    "m_D59188D5":{"$":"STU_919FD47C",
+                        "m_configVars":[{"$":"STU_B5A0CAF0"}],
+                        "m_expression":{"m_D99EF254":[0.0, 2.0],
+                            "m_opcodes":[14,0,6,0,6,1,6,0,58,23,0]}},
+                    "m_radius":var(33, false),
+                    "m_3D667CE3":{"$":"STUConfigVarFilter",
+                        "m_C1903771":{"$":"STU_20DB8AB5","m_C1903771":input.profile}},
+                    "m_filter":{"$":"STUConfigVarFilter","m_84065FD1":1,"m_1E14CCA8":4,
+                        "m_condition":{"$":"STU_919FD47C",
+                            "m_expression":{"m_dynamicVars":[var(8, false), var(91, false)],
+                                "m_opcodes":[13,0,7,1,15,30,0]}}},
+                    "m_8A2905A0":var(34, false),
+                }),
+            ),
+        ],
+        json!([1]),
+        json!([0]),
+    )]);
+    let mut scene = Scene {
+        center: expected.center,
+        sample: Some((initial_ms, input.initial_candidates.clone())),
+        queried: Vec::new(),
+        input,
+    };
+    let mut root = Root::new(1, 29);
+    root.variables.insert(33, Value::Float(scene.input.radius));
+    let mut vm = Component::start(
+        graphs.into(),
+        OWNER,
+        Variables::new(),
+        vec![root],
+        0,
+        &mut scene,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let assert_targets = |vm: &Component, ids: Vec<u32>| {
+        let snapshot = vm.snapshot().unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            snapshot.instances[&1].variables.get(&34),
+            Some(&Value::Array(ids.into_iter().map(Value::Entity).collect())),
+        );
+    };
+    assert_targets(&vm, expected.initial);
+
+    scene.sample = Some((empty_ms, Vec::new()));
+    vm.advance_clock(unavailable_ms, &mut scene).unwrap();
+    assert_targets(&vm, expected.missing_sample);
+    vm.advance_clock(empty_ms, &mut scene).unwrap();
+    assert_targets(&vm, expected.empty_sample);
+    assert_eq!(scene.queried, [initial_ms, unavailable_ms, empty_ms]);
+}
+
 #[derive(Default)]
 struct ContactWorld {
     volume: std::cell::Cell<Option<ContactVolume>>,

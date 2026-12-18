@@ -10,7 +10,7 @@ use orpheus_core::Movement;
 
 const HISTORY: usize = 64;
 // The client retains input from ACK - 1. To replay after F it needs F + 1.
-const ACK_LEAD: u32 = 2;
+pub const ACK_LEAD: u32 = 2;
 const SERVER_MOTION_TAIL_US: u32 = 250_000;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -97,6 +97,71 @@ impl CorrectionHistory {
             ),
             None => (first, through),
         });
+    }
+
+    /// Open or extend a walking-ability correction window from `start_frame`.
+    pub fn walking_ability_window(&mut self, start_frame: u32, frame_us: u32) {
+        self.motion_correction_window(start_frame, frame_us, true);
+    }
+
+    /// Scan up to 24 consecutive frames backward for ordinary grounded travel start.
+    /// Aborts if the body is driven or airborne so pogo springs stay intact.
+    pub fn ground_travel_start(
+        &self,
+        driven: bool,
+        wall_climbing: bool,
+        airborne: bool,
+    ) -> Option<u32> {
+        if driven || wall_climbing || airborne {
+            return None;
+        }
+        let newest = self.poses.back()?;
+        let newest_frame = newest.frame?;
+        let mut start = None;
+        let mut expected = newest_frame;
+        for pose in self.poses.iter().rev().take(24) {
+            let frame = pose.frame?;
+            if frame != expected || (pose.flags & 0x200) != 0 {
+                break;
+            }
+            let moving = pose.velocity.into_iter().any(|v| v.abs() > 0.05);
+            if moving || start.is_some() {
+                start = Some(frame);
+            }
+            expected = frame.saturating_sub(1);
+        }
+        start
+    }
+
+    /// Scan up to 12 consecutive frames backward for a settled rest after movement.
+    pub fn settled_aim_frame(&self, driven: bool) -> Option<u32> {
+        if driven {
+            return None;
+        }
+        let newest = self.poses.back()?;
+        let newest_frame = newest.frame?;
+        if (newest.flags & 0x200) != 0 || newest.velocity.into_iter().any(|v| v.abs() > 1e-4) {
+            return None;
+        }
+        let mut rest_frames = 0usize;
+        let mut first_rest = newest_frame;
+        let mut expected = newest_frame;
+        for pose in self.poses.iter().rev().take(12) {
+            let frame = pose.frame?;
+            if frame != expected || (pose.flags & 0x200) != 0 {
+                break;
+            }
+            let at_rest = pose.velocity.into_iter().all(|v| v.abs() <= 1e-4)
+                && pose.position == newest.position;
+            if at_rest {
+                rest_frames += 1;
+                first_rest = frame;
+                expected = frame.saturating_sub(1);
+            } else {
+                return (rest_frames >= 3).then_some(first_rest);
+            }
+        }
+        None
     }
 
     pub fn impulse_correction(&self) -> Option<(u32, u32)> {

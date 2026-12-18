@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-rule-presence-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "cases": [
+    {"local": 0, "host": false, "expected": true},
+    {"local": null, "host": true, "expected": true},
+    {"local": null, "host": false, "expected": false},
+    {"local": null, "host": null, "expected": null}
+  ]
+}

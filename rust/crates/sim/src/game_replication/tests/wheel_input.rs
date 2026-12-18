@@ -64,6 +64,7 @@ fn delayed_spray_reports_require_a_recent_owner_transmission() {
         entity: id.entity,
         view: View::Owner,
         entity_exclusions: BTreeSet::new(),
+        default_health_exclusion: false,
         variables: Default::default(),
         instances: BTreeMap::new(),
         callout: 0,

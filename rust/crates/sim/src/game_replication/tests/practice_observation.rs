@@ -132,6 +132,39 @@ fn select_practice_hero(
 }
 
 #[test]
+#[ignore = "requires a prepared 104319 Practice Range pack"]
+fn prepared_owner_selects_the_authored_alternate_body_mover() {
+    let fixture: Json = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/behavior/alternate-body-mover-v1.json"
+    )))
+    .unwrap();
+    let guid = |field: &str| u64::from_str_radix(fixture[field].as_str().unwrap(), 16).unwrap();
+    let runtime = std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap();
+    let assets = SceneAssets::load(runtime).unwrap();
+    let mut scene = assets.prepare(GameMap::practice_range()).unwrap();
+    let card = PlayerCard::default();
+    let viewer = PlayerAppearance {
+        entity: OWNER,
+        slot: 0,
+        team: 0,
+        card: &card,
+    };
+    let (_, body, _) = select_practice_hero(
+        &mut scene,
+        &viewer,
+        guid("hero"),
+        &mut GameEgress::default(),
+    );
+    let player = scene.simulation().player_body(body).unwrap();
+    assert_eq!(player.body_template, guid("body"));
+    let (height, radius) = player.mover.capsule();
+    let capsule = &fixture["standing_capsule"];
+    assert!((height - capsule["height"].as_f64().unwrap()).abs() < 1e-6);
+    assert!((radius - capsule["radius"].as_f64().unwrap()).abs() < 1e-6);
+}
+
+#[test]
 #[ignore = "requires the 104319 Practice Range with Wrecking Ball and training bots"]
 fn prepared_piledriver_landing_lifts_a_room_bot() {
     use crate::{game_clock::TICK_PERIOD, patrol_script::PatrolScript};
@@ -501,6 +534,7 @@ fn exercise_final_blow_effect(projectile: bool) {
                     1,
                     id,
                     vec![AdmittedFlight {
+                        expiry_volley: None,
                         token,
                         launch_frame: context.tick,
                         flight,

@@ -83,12 +83,14 @@ pub struct PlayerBodyState {
     pub hitscan: Vec<(PosedHitscan, crate::game_hitscan::HitTargetPolicy)>,
     pub observer_create: Option<EntityUpdate>,
     pub respawn_at: Option<Duration>,
+    pub(super) respawn_total_secs: f64,
     pub last_buttons: u32,
     pub pending_pressed_buttons: u32,
     pub pending_released_buttons: u32,
     #[cfg(feature = "lua-mods")]
     pub pending_mod_buttons: u32,
     pub(super) recent_hit_feedback: std::collections::VecDeque<(u32, u32, bool, bool)>,
+    pub(super) used_ultimate_station: bool,
 }
 
 impl PlayerBodyState {
@@ -133,12 +135,14 @@ impl PlayerBodyState {
             hitscan: Vec::new(),
             observer_create,
             respawn_at: None,
+            respawn_total_secs: 0.0,
             last_buttons: 0,
             pending_pressed_buttons: 0,
             pending_released_buttons: 0,
             #[cfg(feature = "lua-mods")]
             pending_mod_buttons: 0,
             recent_hit_feedback: std::collections::VecDeque::new(),
+            used_ultimate_station: false,
         }
     }
 
@@ -351,20 +355,23 @@ impl PlayerBodyState {
         (pulses, expired_tokens, healed)
     }
 
-    fn receive_damage(
+    fn receive_damage_with_options(
         &mut self,
         amount: f64,
         source: Death,
         tags: &crate::script_init::HitTags,
+        options: crate::vitals::DamageOptions,
     ) -> Damage {
         let result = if let Some(runtime) = &mut self.runtime {
-            let result = runtime.receive_damage(amount, source, tags);
+            let result = runtime.receive_damage_with_options(amount, source, tags, options);
             self.mover.set_authored_facing(runtime.authored_facing());
             result
         } else {
             self.halted_vitals
                 .as_mut()
-                .map_or_else(Damage::default, |vitals| vitals.damage(amount, source))
+                .map_or_else(Damage::default, |vitals| {
+                    vitals.damage_with_options(amount, source, tags, options)
+                })
         };
         if result.killed {
             self.mover.clear_pending_motion();
@@ -477,6 +484,16 @@ impl RoomSimulation {
                         id.entity, existing.owner, owner
                     )));
                 }
+            }
+        }
+        let publications = self
+            .timed_body_phase_publications()
+            .unwrap_or_else(|| self.control_body_phase_publications());
+        if !publications.is_empty() {
+            if let Some(runtime) = state.runtime.as_mut() {
+                runtime
+                    .reconcile_mode_publications(publications)
+                    .map_err(io::Error::other)?;
             }
         }
         if let Some(previous) = self
@@ -593,8 +610,8 @@ impl RoomSimulation {
             .collect();
         let ctx = crate::actor_voice::VoiceContext {
             map: self.config().map_guid,
-            target_hero: None,
             ally_heroes: &ally_heroes,
+            ..Default::default()
         };
         let mut seed = (frame as usize)
             .wrapping_add(speaker_id.entity as usize)
@@ -686,8 +703,6 @@ impl RoomSimulation {
         }
         let owner = state.owner;
         let id = state.id;
-        // A replaced or removed body retires the mines it deployed.
-        super::mine_room::retire_body_mines_ecs(&mut self.world, id.entity);
         if self.actors_index().players_by_wire.get(&id.entity).copied() == Some(handle.entity) {
             self.actors_index_mut()
                 .players_by_wire
@@ -699,6 +714,7 @@ impl RoomSimulation {
                 .observer_player_health
                 .retain(|(_, update)| update.entity != id.entity);
         }
+        self.actors_index_mut().entity_registry.remove(id.entity);
         if self
             .actors_index()
             .players_by_owner
@@ -717,8 +733,33 @@ impl RoomSimulation {
         }
         Arc::make_mut(&mut self.actors_index_mut().retired_entity_ids).insert(id.entity);
         if let Some(new_owner) = transfer_pets_to {
+            super::mine_room::transfer_body_mines_ecs(&mut self.world, id.entity, new_owner);
             self.transfer_owner_pets_and_deployables(id.entity, new_owner);
         } else {
+            // A replaced or removed body retires mines, projectile fields, in-flight
+            // projectiles, aura/staff links, soul anchors, and transitive pets/deployables.
+            super::mine_room::retire_body_mines_ecs(&mut self.world, id.entity);
+            self.retire_owner_projectile_fields(id.entity);
+            self.retire_body_flights(id);
+            let stale_entities: Vec<bevy_ecs::entity::Entity> = self
+                .world
+                .iter_entities()
+                .filter_map(|e| {
+                    let aura = e
+                        .get::<super::status_scripts::ActiveAuraStatusComponent>()
+                        .is_some_and(|a| a.key.0 == id.entity || a.key.2 == id.entity);
+                    let staff = e
+                        .get::<super::WitchStaffLinkComponent>()
+                        .is_some_and(|l| l.source_wire == id.entity || l.target_wire == id.entity);
+                    let soul = e
+                        .get::<super::SoulAnchorComponent>()
+                        .is_some_and(|s| s.body == id);
+                    (aura || staff || soul).then_some(e.id())
+                })
+                .collect();
+            for stale in stale_entities {
+                let _ = self.world.despawn(stale);
+            }
             self.retire_owner_pets_and_deployables(id.entity);
         }
         self.world.despawn(handle.entity);
@@ -729,6 +770,55 @@ impl RoomSimulation {
         true
     }
 
+    fn retire_body_flights(&mut self, body: BodyId) {
+        let flights: Vec<bevy_ecs::entity::Entity> = self
+            .world
+            .iter_entities()
+            .filter_map(|e| {
+                e.get::<super::FlightOwnerComponent>()
+                    .is_some_and(|owner| owner.owner == body)
+                    .then_some(e.id())
+            })
+            .collect();
+        for entity in flights {
+            if let Some(wire) = self
+                .world
+                .get::<super::AdmittedFlight>(entity)
+                .and_then(|flight| flight.flight.script_entity)
+            {
+                self.retire_projectile_controller(wire);
+            }
+            self.complete_observed_projectile(entity, 0, false, None);
+            if let Some(wire) = self
+                .world
+                .get::<super::ServerProjectileWireComponent>(entity)
+                .map(|w| w.0)
+            {
+                self.events_mut().retired_enemies.push(wire);
+            }
+            let _ = self.world.despawn(entity);
+        }
+    }
+
+    pub fn clear_owner_duplicate_reverts(&mut self, owner: u32) {
+        let stale: Vec<bevy_ecs::entity::Entity> = self
+            .world
+            .iter_entities()
+            .filter_map(|e| {
+                let pending = e
+                    .get::<super::PendingDuplicateRevertComponent>()
+                    .is_some_and(|p| p.owner == owner);
+                let active = e
+                    .get::<super::DuplicateStateComponent>()
+                    .is_some_and(|d| d.owner == owner);
+                (pending || active).then_some(e.id())
+            })
+            .collect();
+        for entity in stale {
+            let _ = self.world.despawn(entity);
+        }
+    }
+
     pub fn retire_player_body(&mut self, id: BodyId) -> bool {
         let Some(&entity) = self.actors_index().players_by_wire.get(&id.entity) else {
             return false;
@@ -737,6 +827,7 @@ impl RoomSimulation {
     }
 
     pub fn retire_player_owner(&mut self, owner: u32) -> Option<BodyId> {
+        self.clear_owner_duplicate_reverts(owner);
         let handle = self
             .actors_index_mut()
             .players_by_owner
@@ -778,7 +869,7 @@ impl RoomSimulation {
             state.runtime_halted = true;
             state.halted_vitals = runtime.take_vitals();
             if let Some(vitals) = &mut state.halted_vitals {
-                vitals.clear_temporary_shields();
+                vitals.clear_named_pools();
             }
         }
         state.fields.clear();
@@ -902,7 +993,51 @@ impl RoomSimulation {
     pub fn clear_player_respawn(&mut self, body: BodyId) {
         if let Some(state) = self.player_body_mut(body) {
             state.respawn_at = None;
+            state.respawn_total_secs = 0.0;
         }
+    }
+
+    pub fn sync_player_death_hud(&mut self, body: BodyId, now: Duration) -> bool {
+        let Some(state) = self.player_body_mut(body) else {
+            return false;
+        };
+        if state.alive() {
+            return false;
+        }
+        let Some(due) = state.respawn_at else {
+            return false;
+        };
+        let remaining = due.saturating_sub(now).as_secs_f64();
+        if state.respawn_total_secs <= 0.0 {
+            state.respawn_total_secs = remaining.max(0.25);
+        }
+        let total = state.respawn_total_secs;
+        let Some(runtime) = state.runtime.as_mut() else {
+            return false;
+        };
+        runtime.sync_death_hud(remaining, total)
+    }
+
+    pub fn living_allies_for_spectate(&self, team: u8, exclude_wire: u32) -> Vec<(u32, [f64; 3])> {
+        if team >= crate::room_primitives::SPECTATOR_TEAM
+            || team == crate::game_instance::FREE_FOR_ALL_TEAM
+        {
+            return Vec::new();
+        }
+        let mut out: Vec<(u32, [f64; 3])> = self
+            .actors_index()
+            .players_by_wire
+            .values()
+            .filter_map(|&e| self.world.get::<PlayerBodyState>(e))
+            .filter(|state| state.id.entity != exclude_wire && state.team == team && state.alive())
+            .map(|state| (state.id.entity, state.mover.pose().position))
+            .collect();
+        for state in self.states().flatten() {
+            if state.bot.entity != exclude_wire && state.bot.spawn.team == team && !state.bot.dead {
+                out.push((state.bot.entity, state.bot.position));
+            }
+        }
+        out
     }
 
     pub fn set_player_activity(&mut self, id: BodyId, activity: OwnerRoomActivity) {

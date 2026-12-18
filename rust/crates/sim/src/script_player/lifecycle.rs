@@ -1,43 +1,39 @@
-use std::{collections::BTreeMap, io, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::Arc,
+};
 
-use serde_json::Value as Json;
-
-use super::{DeadeyeScene, unsupported};
+use super::unsupported;
 use crate::{
     commands::Command,
-    game_combat::{
-        BIOTIC_CANISTER, BIOTIC_FIELD_ENTITY, PosedBioticField, PosedHitscan, PosedProjectile,
-        PosedShot, Stun, script_eye_position,
-    },
+    game_combat::{PosedShot, script_eye_position},
     game_content::is_junkenstein_mode,
-    game_hitscan::{HitDefinition, aim_direction},
     game_instance::TeamMemberCounts,
     game_parameters::{ClientWheelAction, ClientWheelUse},
-    game_projectiles::{
-        ImpactSpawn, ProjectileLeases, authored_number, local_prediction, predicted_sync,
-    },
+    game_projectiles::ProjectileLeases,
     game_replication::{BodyStep, OwnerBodyRuntime, OwnerRoomActivity},
     mover::Mover,
     mover_modifiers::{Modifier, ModifierKey},
-    projectile_flight::{ProjectileBallistics, authored_gravity, posed_projectile_direction},
     pve_encounter::messages::{DefenderMessage, DefenderSighting, SIGHTING},
     script_codecs::CodecTable,
-    script_control::LEGACY_PROJECTILE_CONTROL,
-    script_expr::to_float,
     script_init::{
-        Component, HostEvent, HostHealthContext, InitFault, MoveToKey, ReportedShot, RoomMessage,
-        ScriptedMotion, Snapshot,
+        Component, HostEvent, HostHealthContext, InitFault, MoveToKey, RoomMessage,
+        RoomPublication, ScriptedMotion, Snapshot,
     },
     script_runtime::FRAME_MS,
-    script_snapshot_wire::{ProjectedSnapshot, SnapshotEncoder, View},
+    script_snapshot_wire::SnapshotEncoder,
     script_wire::Value,
     vitals::{Damage, Death, Vitals},
-    weapon_spread::for_each_authored_hitscan_direction,
     world::Component as EntityComponent,
 };
 
+#[cfg(test)]
+mod body_publications_tests;
+
 pub struct PlayerBodyRuntime {
     pub(super) component: Component,
+    pub(super) room_membership: Option<crate::room_membership::BodyMembership>,
     pub(super) ecs: bevy_ecs::world::World,
     pub(super) subject: bevy_ecs::entity::Entity,
     pub(super) codecs: Arc<CodecTable>,
@@ -46,8 +42,33 @@ pub struct PlayerBodyRuntime {
     pub(super) frame: u32,
     pub(super) wheel_delivery_frame: u32,
     pub(super) charge_binding: Option<super::charge::ChargeBinding>,
+    /// Cached frame-based reconciliation eligibility, recomputed from the VM's
+    /// active state indices on every completed posed step (never a kit-wide
+    /// static veto).
     pub(super) continuous_corrections: bool,
+    /// Mounted `(graph, raw)` mobility blocker sites: the only states whose
+    /// active window blanks `continuous_corrections`.
+    pub(super) movement_blockers: Arc<BTreeSet<(u32, u16)>>,
+    /// Set by the processed step that retired an active owner drive through a
+    /// fresh raw command jump (player cancellation), stamped with that command
+    /// frame; consumed once, and always cleared, by `take_owner_motion_release`.
+    pub(super) drive_jump_cancelled: Option<u32>,
     pub(super) ult_charge_scale: f64,
+    pub(super) ult_charge_inhibited: bool,
+}
+
+/// One-shot cancellation classification for the owner movement drive:
+/// the drive was live when the step began and survived the arrival report,
+/// the VM alone retired it (`pre -> None`, not a replacement), and the jump
+/// bit is pressed by this command only (raw `commands::JUMP`, not held).
+pub(super) fn is_jump_cancellation(
+    drive_before_step: bool,
+    drive_before_vm: bool,
+    drive_after_vm: bool,
+    jump_held: bool,
+    jump_pressed: bool,
+) -> bool {
+    drive_before_step && drive_before_vm && !drive_after_vm && !jump_held && jump_pressed
 }
 
 impl PlayerBodyRuntime {
@@ -68,6 +89,26 @@ impl PlayerBodyRuntime {
         self.ecs
             .resource_mut::<crate::room_script_world::components::ScriptEnvResource>()
             .into_inner()
+    }
+
+    /// Recompute the cached reconciliation eligibility from the VM's active
+    /// state indices, once: skipped entirely for kits without mounted
+    /// blocker sites. Runs at spawn and on completed posed steps.
+    pub(super) fn refresh_movement_eligibility(&mut self) {
+        if self.movement_blockers.is_empty() {
+            return;
+        }
+        let Some(snapshot) = self.snapshot() else {
+            return;
+        };
+        let blockers = &self.movement_blockers;
+        let conflicting = snapshot.instances.iter().any(|(_, instance)| {
+            instance
+                .states
+                .iter()
+                .any(|(raw, state)| state.active && blockers.contains(&(instance.graph, *raw)))
+        });
+        self.continuous_corrections = !conflicting;
     }
 
     pub(super) fn subject_comp(
@@ -216,47 +257,6 @@ impl PlayerBodyRuntime {
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn script_world(&mut self) -> crate::room_script_world::RoomScriptWorld<'_> {
-        crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject)
-    }
-
-    /// Freeze the observer effect independently of the room's projectile flight.
-    fn observer_projectile(
-        &self,
-        cached: &mut Option<Option<ProjectedSnapshot>>,
-        report: ReportedShot,
-        ballistics: &ProjectileBallistics,
-        origin: [f64; 3],
-        direction: [f64; 3],
-        skip_owner: bool,
-    ) -> Option<Arc<crate::game_combat::ObservedShot>> {
-        let snapshot = cached
-            .get_or_insert_with(|| {
-                self.encoder()
-                    .project(self.component.snapshot()?, View::Observer)
-                    .ok()
-            })
-            .as_ref()?;
-        let shot = report.event;
-        let volley = snapshot.freeze_volley_with_states(
-            shot,
-            report.presentation,
-            &report.presentation_states,
-        )?;
-        Some(Arc::new(
-            crate::game_combat::ObservedShot::new(
-                volley,
-                ballistics.definition?,
-                origin,
-                direction,
-                shot.frame,
-                ballistics.lifetime,
-            )
-            .with_skip_owner(skip_owner),
-        ))
-    }
-
     fn sync_body_health_logged(&mut self) {
         if self.component.snapshot().is_some() {
             if let Err(error) = self.component.sync_body_health(
@@ -271,6 +271,88 @@ impl PlayerBodyRuntime {
 impl OwnerBodyRuntime for PlayerBodyRuntime {
     fn into_component(self: Box<Self>) -> Option<Component> {
         Some(self.component)
+    }
+    fn temporary_control(&mut self) -> Option<crate::game_replication::TemporaryControl> {
+        if self.vitals().is_some_and(|v| v.death().is_some()) {
+            return None;
+        }
+        let mut candidates = Vec::new();
+        for (&instance, branch) in &self.component.snapshot()?.instances {
+            for (&raw, state) in branch.states.iter().filter(|(_, state)| state.active) {
+                let Some(node) = self
+                    .env()
+                    .graphs
+                    .graph(branch.graph)
+                    .and_then(|graph| graph.state(usize::from(raw)))
+                else {
+                    continue;
+                };
+                if node.class == "STU_CA861E44" {
+                    candidates.push((
+                        crate::script_init::MoveToKey {
+                            instance,
+                            raw,
+                            activation: state.activation,
+                            start_ms: state.start_ms,
+                        },
+                        node.field("m_C98661CF")
+                            .cloned()
+                            .unwrap_or(serde_json::Value::Null),
+                    ));
+                }
+            }
+        }
+        let mut requests = Vec::new();
+        for (key, config) in candidates {
+            let evaluated = {
+                let mut world =
+                    crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject);
+                self.component
+                    .evaluate_state_config(key.instance, key.raw, &config, &mut world)
+            };
+            if let Ok(crate::script_wire::Value::Entity(target)) = evaluated {
+                let is_controllable_pet = self
+                    .ecs
+                    .get::<crate::room_script_world::components::ScriptTagsAndModsComponent>(
+                        self.subject,
+                    )
+                    .is_some_and(|tags| {
+                        !tags.spawned_possessables.contains_key(&target)
+                            && tags.pet_positions.contains_key(&target)
+                    });
+                if is_controllable_pet {
+                    requests.push(crate::game_replication::TemporaryControl { key, target });
+                }
+            }
+        }
+        (requests.len() == 1).then(|| requests.pop()).flatten()
+    }
+    fn projectile_output(
+        &self,
+        shot: &crate::script_init::ShotEvent,
+    ) -> Option<crate::script_expr::Variable> {
+        let node = self.component.shot_node(shot)?;
+        crate::script_expr::lvalue(node.field("m_505472EF")?)
+            .ok()
+            .flatten()
+    }
+    fn bind_projectile_output(
+        &mut self,
+        instance: u16,
+        var: crate::script_expr::Variable,
+        entity: u32,
+    ) -> bool {
+        let value = crate::script_wire::Value::Entity(entity);
+        let mut world = crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject);
+        match var.scope {
+            crate::script_expr::Scope::Instance => self
+                .component
+                .set_instance_variable(instance, var.id, value, &mut world),
+            crate::script_expr::Scope::Entity => self
+                .component
+                .set_entity_variable(var.id, value, &mut world),
+        }
+        .is_ok()
     }
     fn set_room_activity(&mut self, activity: OwnerRoomActivity) {
         self.env_mut().room_activity = Some(activity);
@@ -341,12 +423,66 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
         )
     }
 
+    fn reconcile_room_membership(
+        &mut self,
+        publications: &[crate::script_init::RoomPublication],
+        frame: u32,
+        healing_allowed: bool,
+    ) -> Result<(), InitFault> {
+        self.advance_room_membership(publications, frame, healing_allowed)
+    }
+
+    fn reconcile_mode_publications(
+        &mut self,
+        publications: &[RoomPublication],
+    ) -> Result<(), InitFault> {
+        self.component.reconcile_room_topics(
+            &crate::pvp_mode::BODY_PUBLICATION_TOPICS,
+            publications,
+            &mut crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject),
+        )
+    }
+
+    fn has_room_membership(&self) -> bool {
+        self.room_membership
+            .as_ref()
+            .is_some_and(|membership| membership.qualified())
+    }
+
     fn receive_room_message(
         &mut self,
         sender: u32,
         message: RoomMessage,
     ) -> Result<usize, InitFault> {
         self.component.queue_room_message_from(sender, message)
+    }
+
+    fn receive_authored_entity_message(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        self.component
+            .queue_authored_entity_message_from(sender, message)
+    }
+
+    fn receive_deployment_message(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        self.component
+            .queue_entity_message_from(sender, message.id, message.parameters)
+    }
+
+    fn receive_authored_room_message(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+        emitted_ms: Option<u64>,
+    ) -> Result<usize, InitFault> {
+        self.component
+            .queue_authored_room_message_from(sender, message, emitted_ms)
     }
 
     fn set_entity_variable(&mut self, variable: u32, value: Value) -> Result<(), InitFault> {
@@ -602,10 +738,37 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
         )
     }
 
+    fn active_critical_profile(&self) -> Option<u64> {
+        self.tags_mods()
+            .combat_mods
+            .values()
+            .rev()
+            .find_map(|entry| entry.critical_profile)
+    }
+
     fn set_ult_charge_scale(&mut self, scale: f64) {
         if scale.is_finite() && scale >= 0.0 {
             self.ult_charge_scale = scale.clamp(0.0, 10.0);
         }
+    }
+
+    fn set_ult_charge_inhibited(&mut self, inhibited: bool) {
+        self.ult_charge_inhibited = inhibited;
+    }
+
+    fn is_ult_active(&self) -> bool {
+        let Some((graph, state)) = self.charge_binding.and_then(|b| b.inhibited_by) else {
+            return false;
+        };
+        self.component.snapshot().is_some_and(|snapshot| {
+            snapshot.instances.values().any(|instance| {
+                instance.graph == graph
+                    && instance
+                        .states
+                        .get(&state)
+                        .is_some_and(crate::script_init::State::ability_running)
+            })
+        })
     }
 
     fn set_cooldown_scale(&mut self, scale: f64) {
@@ -622,6 +785,16 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
 
     fn set_ult_charge_percent(&mut self, percent: f64) -> io::Result<()> {
         PlayerBodyRuntime::set_ult_charge_percent(self, percent)
+    }
+
+    fn refill_ultimate(&mut self) -> io::Result<bool> {
+        let Some((points, cap)) = self.ult_charge_meter() else {
+            return Ok(false);
+        };
+        if points < cap {
+            self.set_ult_charge_percent(100.0)?;
+        }
+        Ok(true)
     }
 
     fn reset_all_cooldowns(&mut self) -> io::Result<usize> {
@@ -659,6 +832,10 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
                 &mut crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject),
             );
         }
+    }
+
+    fn sync_death_hud(&mut self, remaining_secs: f64, total_secs: f64) -> bool {
+        super::death_hud::sync_death_hud(self, remaining_secs, total_secs)
     }
 
     fn vitals(&self) -> Option<&Vitals> {
@@ -748,7 +925,25 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
         source: Death,
         tags: &crate::script_init::HitTags,
     ) -> Damage {
-        let result = self.vitals_comp_mut().vitals.damage(amount, source);
+        self.receive_damage_with_options(
+            amount,
+            source,
+            tags,
+            crate::vitals::DamageOptions::default(),
+        )
+    }
+
+    fn receive_damage_with_options(
+        &mut self,
+        amount: f64,
+        source: Death,
+        tags: &crate::script_init::HitTags,
+        options: crate::vitals::DamageOptions,
+    ) -> Damage {
+        let result = self
+            .vitals_comp_mut()
+            .vitals
+            .damage_with_options(amount, source, tags, options);
         if result.killed {
             self.motion_outbox_mut().scripted_motion = None;
             self.motion_outbox_mut().velocity_changes.clear();
@@ -888,7 +1083,14 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
             ));
         }
         #[cfg(feature = "inspector")]
-        if step != BodyStep::UnposedTimer && crate::owner_trace::enabled() {
+        let trace_charge = (step == BodyStep::Posed
+            && crate::owner_trace::playtest_enabled()
+            && command.buttons != self.component.command_buttons())
+        .then(|| self.ult_charge_percent());
+        #[cfg(feature = "inspector")]
+        if step != BodyStep::UnposedTimer
+            && (crate::owner_trace::enabled() || crate::owner_trace::playtest_enabled())
+        {
             let buttons = self.component.command_buttons();
             let throttle = [command.right, command.forward];
             if step == BodyStep::UnposedBoundary
@@ -905,6 +1107,14 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
                     command.action,
                     command.right,
                     command.forward
+                ));
+                crate::owner_trace::playtest(format_args!(
+                    "ability-input body={:08x} previous={} frame={} step={step:?} buttons={buttons:#x}->{:#x} action={}",
+                    self.subject_comp().entity,
+                    self.frame,
+                    command.frame,
+                    command.buttons,
+                    command.action
                 ));
             }
         }
@@ -924,10 +1134,20 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
             self.pose_mut().collision_category = mover.collision_category();
             self.record_command_view(command.frame);
         }
+        // Cancellation classification reads the raw command jump bit directly
+        // (previous and current command), never a logical-button mask scan.
+        let pre_drive = (step == BodyStep::Posed)
+            .then(|| self.live_move())
+            .flatten();
+        let pre_jump_held = step == BodyStep::Posed
+            && self.component.command_buttons() & crate::commands::JUMP != 0;
+        let mut drive_before_vm = None;
         if step == BodyStep::Posed {
+            self.component.take_delivered_move_result();
             self.pose_mut().throttles = [command.right, command.forward];
             self.report_move(command.frame, mover)
                 .map_err(unsupported)?;
+            drive_before_vm = self.live_move();
             self.component
                 .advance_command(
                     command,
@@ -968,7 +1188,38 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
                 ))
                 .map_err(unsupported)?;
         }
+        if step == BodyStep::Posed {
+            self.refresh_movement_eligibility();
+            let delivered_move_result = self.component.take_delivered_move_result();
+            // A delivered result owns retirement; a stale queued result does
+            // not prevent a fresh jump from releasing the surviving drive.
+            if is_jump_cancellation(
+                pre_drive.is_some(),
+                drive_before_vm.is_some(),
+                self.live_move().is_some(),
+                pre_jump_held,
+                command.buttons & crate::commands::JUMP != 0,
+            ) && !pre_drive.is_some_and(|(key, _, _)| Some(key) == delivered_move_result)
+                && self.vitals_comp().vitals.death().is_none()
+            {
+                self.drive_jump_cancelled = Some(command.frame);
+            }
+        }
         self.frame = command.frame;
+        crate::room_script_world::RoomScriptWorld::step_recall_rewind_on_entity(
+            &mut self.ecs,
+            self.subject,
+            command.frame,
+        );
+        #[cfg(feature = "inspector")]
+        if let Some(before) = trace_charge {
+            crate::owner_trace::playtest(format_args!(
+                "ability-charge body={:08x} frame={} before={before} after={}",
+                self.subject_comp().entity,
+                command.frame,
+                self.ult_charge_percent()
+            ));
+        }
         #[cfg(feature = "inspector")]
         if let Some((before, snapshot)) = before_effects.zip(self.component.snapshot()) {
             for action in snapshot
@@ -1031,6 +1282,15 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
         self.live_move()
     }
 
+    fn take_owner_motion_release(&mut self, at_frame: Option<u32>) -> bool {
+        // A release only counts for the present frame it was stamped with: no
+        // stamp, a stale stamp, or a stamp consumed earlier all return false,
+        // and the stamp is always cleared (never carried).
+        self.drive_jump_cancelled
+            .take()
+            .is_some_and(|frame| Some(frame) == at_frame)
+    }
+
     fn movement_modifiers(&self) -> Option<&BTreeMap<ModifierKey, Modifier>> {
         self.modifiers.as_ref()
     }
@@ -1040,425 +1300,6 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
     }
 
     fn take_shots(&mut self, command: Option<Command>, mover: &Mover) -> Vec<PosedShot> {
-        let shots = self.component.take_reported_shots().unwrap_or_default();
-        #[cfg(feature = "inspector")]
-        if !shots.is_empty() && crate::owner_trace::enabled() {
-            let pose_frame = command.map(|command| command.frame);
-            for report in &shots {
-                let shot = report.event;
-                crate::owner_trace::record(format_args!(
-                    "owner-volley vm-shot body={:08x} shot_frame={} pose_frame={pose_frame:?} instance={} state={} counter={} start_ms={} ordinal={}",
-                    shot.entity,
-                    shot.frame,
-                    shot.instance,
-                    shot.raw_state,
-                    shot.activation,
-                    shot.activation_ms,
-                    shot.ordinal
-                ));
-            }
-        }
-        let Some(command) = command else {
-            return Vec::new();
-        };
-        let [x, y, z] = mover.pose().position;
-        let origin = [
-            x,
-            y + mover.eye_height() + f64::from(mover.spring_offset()),
-            z,
-        ];
-        let mut posed = Vec::with_capacity(shots.len());
-        let mut projected_observer = None;
-        let mut pose = |report: ReportedShot| -> Option<()> {
-            let shot = report.event;
-            let node = self.component.shot_node(&shot)?;
-            let flashbang =
-                LEGACY_PROJECTILE_CONTROL.matches_shot(&self.env().graphs, shot.graph, node.pos);
-            let stun_duration = flashbang
-                .then(|| {
-                    LEGACY_PROJECTILE_CONTROL
-                        .duration(&self.env().graphs)
-                        .cloned()
-                })
-                .flatten();
-            // In retail 104319 data, every non-headshotting weapon explicitly sets
-            // `m_A872C70E = 1`, while headshotting weapons omit it and default to 2.0x.
-            let default_critical = 2.0;
-            let graphs_ref = Arc::clone(&self.env().graphs);
-            let deadeye_has_targets = self.owner_input().deadeye_scene.collision.is_some()
-                || !self.owner_input().deadeye_scene.targets.is_empty();
-            let deadeye_targets_non_empty = !self.owner_input().deadeye_scene.targets.is_empty();
-            let locked_target = self.component.snapshot().and_then(|snapshot| {
-                // Cassidy Deadeye (`536` + `5874`) or Soldier: 76 Tactical Visor (`2337`).
-                if let Some(Value::Entity(entity)) = snapshot
-                    .instances
-                    .get(&shot.instance)
-                    .and_then(|inst| inst.variables.get(&536))
-                {
-                    if let Some(Value::Array(visible)) = snapshot.variables.get(&5874) {
-                        if visible.contains(&Value::Entity(*entity)) {
-                            return Some(*entity);
-                        }
-                    }
-                }
-                match snapshot.variables.get(&2337) {
-                    Some(&Value::Entity(entity))
-                        if crate::script_expr::valid_entity(entity) && entity != shot.entity =>
-                    {
-                        return Some(entity);
-                    }
-                    Some(Value::Array(entities)) => {
-                        if let Some(&Value::Entity(entity)) = entities.first() {
-                            if crate::script_expr::valid_entity(entity) && entity != shot.entity {
-                                return Some(entity);
-                            }
-                        }
-                    }
-                    _ => {}
-                }
-                None
-            });
-            let locked_aim_dir = locked_target.and_then(|entity| {
-                if deadeye_has_targets {
-                    DeadeyeScene::shot_direction(&self.owner_input().deadeye_scene, origin, entity)
-                } else {
-                    self.env()
-                        .spatial_frame
-                        .as_deref()?
-                        .target_aim_direction(origin, entity)
-                }
-            });
-            let mut evaluate = |config: &Json| {
-                self.component.evaluate_shot_config(
-                    &shot,
-                    config,
-                    &mut crate::room_script_world::RoomScriptWorld::new(
-                        &mut self.ecs,
-                        self.subject,
-                    ),
-                )
-            };
-            let impact_spawn = ImpactSpawn::from_volley(node, &mut evaluate).ok().flatten();
-            let mine = impact_spawn.and_then(|spawn| spawn.scripted_handoff(&graphs_ref));
-            if impact_spawn
-                == Some(ImpactSpawn {
-                    definition: BIOTIC_FIELD_ENTITY,
-                    on_spawn_graph: None,
-                })
-                && node
-                    .field("m_projectileEntity.m_entityDef")
-                    .and_then(|config| evaluate(config).ok())
-                    == Some(Value::Asset(BIOTIC_CANISTER))
-                && self.leases.entity(BIOTIC_CANISTER, shot.frame, 0).is_some()
-            {
-                posed.push(PosedShot::BioticField(PosedBioticField {
-                    shot,
-                    feet: [x, y, z],
-                }));
-                return Some(());
-            }
-            let speed = node.field("m_projectileSpeed").unwrap_or(&Json::Null);
-            if !speed.is_null() && to_float(&evaluate(speed).ok()?) != 0.0 {
-                let gravity = authored_gravity(&node.fields, &mut evaluate).ok()?;
-                let count =
-                    authored_number(node.field("m_numProjectilesPerShot"), 1.0, &mut evaluate)
-                        .ok()?;
-                if !count.is_finite() || count < 1.0 || count > 32.0 {
-                    return None;
-                }
-                let mut ballistics = ProjectileBallistics::from_authored_with_critical(
-                    node,
-                    default_critical,
-                    &mut evaluate,
-                )
-                .ok()??;
-                if mine.is_some() {
-                    // The handoff model never rebounds: first contact with the
-                    // solid world is its deploy, like the accepted reference.
-                    ballistics.terrain_rebound = None;
-                }
-                let direct_policy = node
-                    .field("m_6396149F")
-                    .map(crate::game_hitscan::HitTargetPolicy::from_authored);
-                let blast_policy = node
-                    .field("m_D2D11CE9")
-                    .map(crate::game_hitscan::HitTargetPolicy::from_authored);
-                let target_policy = match (
-                    direct_policy.filter(|_| ballistics.direct.is_some_and(|h| h.amount > 0.0)),
-                    blast_policy.filter(|_| {
-                        ballistics
-                            .blast
-                            .as_ref()
-                            .is_some_and(|b| b.hit.amount > 0.0 || b.knockback.is_some())
-                    }),
-                ) {
-                    (Some(d), Some(b)) => d.union(b),
-                    (Some(d), None) => d,
-                    (None, Some(b)) => b,
-                    (None, None) => crate::game_hitscan::HitTargetPolicy::default(),
-                };
-                let piercing = node
-                    .field("m_6396149F.m_0A5ED456")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .is_some_and(|v| crate::script_expr::truthy(&v))
-                    && ballistics
-                        .blast
-                        .as_ref()
-                        .is_none_or(|b| b.hit.amount <= 0.0 && b.knockback.is_none());
-                let post_bounce_fuse = node
-                    .field("m_B752FBAE")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .map(|v| to_float(&v))
-                    .filter(|v| v.is_finite() && *v > 0.0);
-                let sticky_delay = node
-                    .field("m_55E8761C.m_12654E6E")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .is_some_and(|v| crate::script_expr::truthy(&v))
-                    .then_some(1.0);
-                let persist_entity = node
-                    .field("m_55E8761C.m_147777B3")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .is_some_and(|v| crate::script_expr::truthy(&v));
-                let direct_effect = node
-                    .field("m_6396149F.m_modifyHealth.m_277A4ECA")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .and_then(|v| match v {
-                        Value::Asset(guid) if guid != 0 => Some(guid),
-                        _ => None,
-                    });
-                let blast_effect = node
-                    .field("m_D2D11CE9.m_modifyHealth.m_277A4ECA")
-                    .filter(|v| !v.is_null())
-                    .and_then(|v| evaluate(v).ok())
-                    .and_then(|v| match v {
-                        Value::Asset(guid) if guid != 0 => Some(guid),
-                        _ => None,
-                    });
-                // If the volley specifies a persistent projectile entity (`m_147777B3 = true`)
-                // without an explicit `m_49CBA3BC` impact spawn (e.g. Concussion Mine,
-                // Dynamite, Translocator, Sentry Turret, Pulse Bomb), promote its authored
-                // entity definition and primary graph from the retail entity catalog.
-                let impact_spawn = impact_spawn.or_else(|| {
-                    if !persist_entity {
-                        return None;
-                    }
-                    let definition = ballistics.definition?;
-                    let on_spawn_graph = graphs_ref.entity_body(definition).and_then(|b| {
-                        b.graphs
-                            .iter()
-                            .filter_map(|binding| binding.graph)
-                            .find(|&g| !graphs_ref.is_shared_hero_base_graph(g))
-                            .map(|idx| 0x0580_0000_0000_0000 | u64::from(idx))
-                    });
-                    Some(ImpactSpawn {
-                        definition,
-                        on_spawn_graph,
-                    })
-                });
-                if ballistics.direct.is_some_and(|hit| hit.amount < 0.0)
-                    || ballistics
-                        .blast
-                        .as_ref()
-                        .is_some_and(|blast| blast.hit.amount < 0.0)
-                {
-                    return None;
-                }
-                if impact_spawn.is_none()
-                    && ballistics.definition.is_none()
-                    && !ballistics.direct.is_some_and(|hit| hit.amount > 0.0)
-                    && !ballistics
-                        .blast
-                        .as_ref()
-                        .is_some_and(|blast| blast.hit.amount > 0.0 || blast.knockback.is_some())
-                {
-                    return None;
-                }
-                let predicted = node.is_networked()
-                    && local_prediction(node)
-                    && predicted_sync(node, &mut evaluate).ok()?
-                    && count == 1.0
-                    && ballistics
-                        .definition
-                        .is_some_and(|def| self.leases.entity(def, shot.frame, 0).is_some());
-                let stun = if flashbang {
-                    let effect = node.field("m_D2D11CE9.m_modifyHealth.m_277A4ECA")?;
-                    if !LEGACY_PROJECTILE_CONTROL.has_effect_marker(&evaluate(effect).ok()?) {
-                        return None;
-                    }
-                    Some(Stun::from_seconds(to_float(
-                        &evaluate(stun_duration.as_ref()?).ok()?,
-                    ))?)
-                } else {
-                    None
-                };
-                let skip_owner = local_prediction(node);
-                let can_present_volley = (!predicted || mine.is_some())
-                    && node.is_networked()
-                    && ballistics.definition.is_some()
-                    && ballistics.speed.is_finite()
-                    && ballistics.speed > 0.0
-                    && ballistics.lifetime.is_finite()
-                    && ballistics.lifetime > 0.0
-                    && (mine.is_some()
-                        || node.field("m_49CBA3BC").is_none_or(|value| {
-                            value.is_null() || value.as_array().is_some_and(Vec::is_empty)
-                        }));
-                if count == 1.0 {
-                    let base_aim = locked_aim_dir.unwrap_or_else(|| aim_direction(&command));
-                    let direction = posed_projectile_direction(node, base_aim, &mut evaluate)?;
-                    let presentation = if can_present_volley {
-                        self.observer_projectile(
-                            &mut projected_observer,
-                            report,
-                            &ballistics,
-                            origin,
-                            direction,
-                            skip_owner,
-                        )
-                    } else {
-                        None
-                    };
-                    let hit_effect = stun.map(|_| crate::script_init::Site {
-                        entity: shot.entity,
-                        instance: shot.instance,
-                        graph: shot.graph,
-                        node: Some(node.pos),
-                    });
-                    posed.push(PosedShot::Projectile(Box::new(PosedProjectile {
-                        stun,
-                        hit_effect,
-                        shot,
-                        ballistics,
-                        origin,
-                        direction,
-                        gravity,
-                        predicted,
-                        target_policy,
-                        piercing,
-                        impact_spawn,
-                        mine,
-                        post_bounce_fuse,
-                        sticky_delay,
-                        direct_effect,
-                        blast_effect,
-                        presentation,
-                    })));
-                } else {
-                    if !node.field("m_5EC1EB38").is_some_and(Json::is_object) {
-                        return None;
-                    }
-                    let base_dir =
-                        posed_projectile_direction(node, aim_direction(&command), &mut evaluate)
-                            .unwrap_or_else(|| aim_direction(&command));
-                    let mut directions = Vec::new();
-                    for_each_authored_hitscan_direction(
-                        node,
-                        &report,
-                        base_dir,
-                        &mut evaluate,
-                        |direction| directions.push(direction),
-                    );
-                    let presentation = if can_present_volley {
-                        self.observer_projectile(
-                            &mut projected_observer,
-                            report,
-                            &ballistics,
-                            origin,
-                            aim_direction(&command),
-                            skip_owner,
-                        )
-                    } else {
-                        None
-                    };
-                    let hit_effect = stun.map(|_| crate::script_init::Site {
-                        entity: shot.entity,
-                        instance: shot.instance,
-                        graph: shot.graph,
-                        node: Some(node.pos),
-                    });
-                    for direction in directions {
-                        posed.push(PosedShot::Projectile(Box::new(PosedProjectile {
-                            stun,
-                            hit_effect,
-                            shot,
-                            ballistics: ballistics.clone(),
-                            origin,
-                            direction,
-                            gravity,
-                            predicted: false,
-                            target_policy,
-                            piercing,
-                            impact_spawn,
-                            mine,
-                            post_bounce_fuse,
-                            sticky_delay,
-                            direct_effect,
-                            blast_effect,
-                            presentation: presentation.clone(),
-                        })));
-                    }
-                }
-                return Some(());
-            }
-            let hit_config = node.field("m_6396149F")?;
-            let hit = HitDefinition::from_authored_with_critical(
-                hit_config,
-                default_critical,
-                &mut evaluate,
-            )
-            .ok()??;
-            if hit.amount <= 0.0 {
-                return None;
-            }
-            let hit_policy = crate::game_hitscan::HitTargetPolicy::from_authored(hit_config);
-            let reach = node.field("m_FEC435C6").unwrap_or(&Json::Null);
-            let reach = if reach.is_null() {
-                0.0
-            } else {
-                to_float(&evaluate(reach).ok()?)
-            };
-            let mut push_hitscan = |direction| {
-                let shot_box = Box::new(PosedHitscan {
-                    source: shot.entity,
-                    origin,
-                    direction,
-                    command,
-                    shot_frame: shot.frame,
-                    reach,
-                    hit,
-                });
-                if hit_policy.affects_allies
-                    || hit_policy.healing
-                    || hit_policy.status_effect.is_some()
-                {
-                    posed.push(PosedShot::AllyHitscan(shot_box, hit_policy));
-                } else {
-                    posed.push(PosedShot::Hitscan(shot_box));
-                }
-            };
-            if let Some(direction) = locked_aim_dir {
-                push_hitscan(direction);
-            } else if locked_target.is_some() && deadeye_targets_non_empty {
-                return None;
-            } else {
-                for_each_authored_hitscan_direction(
-                    node,
-                    &report,
-                    aim_direction(&command),
-                    &mut evaluate,
-                    push_hitscan,
-                );
-            }
-            Some(())
-        };
-        for report in shots {
-            pose(report);
-        }
-        posed
+        self.take_posed_shots(command, mover)
     }
 }

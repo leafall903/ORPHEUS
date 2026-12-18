@@ -1,6 +1,67 @@
 # Shared Behavior Contracts (`rust`)
 
+The [assembly broadcast contract](../fixtures/behavior/custom-assembly-broadcasts-v1.json) checks controller and placement message order. In two payload rooms and six assault rooms it injects opening commands and verifies immediate pose and collision reset. The [door binding contract](../fixtures/behavior/assembly-room-door-bindings-v1.json) checks placement overrides, missing entities and the authored reset receiver.
+
+The [arena supply regression](../fixtures/behavior/room-directed-definition-v1.json) sends one external supply message after the regular quota is met. The original mode graph spends the credit and assigns the weight through the body listener. The phase timer is outside this scope.
+
+The [definition inbox contract](../fixtures/behavior/room-definition-inbox-v1.json) checks both directions of ordinary message delivery. A passive mode entry reads the sending entity’s binding written after the broadcast. The test excludes retired senders and checks FIFO payload order.
+
+The [area creation contract](../fixtures/behavior/room-area-first-create-v1.json) checks the first timed spawn and its count guard. The [live stack contract](../fixtures/behavior/statescript-live-stack-v1.json) covers native observations across samples. The rigid teleport fixture also checks when a declared self tag gains its first member.
+
+The [loaded seat contract](../fixtures/behavior/statescript-loaded-seats-v1.json) checks the loading and team capacity queries used by opening scripts. The room supplies the latest loaded playing seats independently of live body counts.
+
+The [area entry contract](../fixtures/behavior/room-area-entry-v1.json) starts the scoped mode entry on two arenas with default and custom settings. It checks ordered anchor collection and removal of the preplaced body before the next states run.
+
+The [area mode rule contract](../fixtures/behavior/statescript-area-mode-rules-v1.json) checks shared defaults, mode variables, preset precedence and missing sources. Prepared rooms run the scoped opening assignment with the effective settings.
+
+The [rigid teleport contract](../fixtures/behavior/room-rigid-teleport-v1.json) checks the control state begin plug, self-targeting, destination bounds, velocity reset and exclusion from later impulses. A prepared test activates the original state directly on both rigid definitions. Goal delivery remains separate.
+
+The [five-round Control contract](../fixtures/behavior/control-five-rounds-v1.json) tracks two ECS bodies across a deciding round, checking point rotation, HUD publications and one match result. The mounted time-scale state drives movement and presentation during the authored intermission waits. The test checks release at summary and bypass on the deciding round. Positions are supplied by the test. Stage selection and scoring still use the compatibility round.
+
+The [rigid impulse cases](../fixtures/behavior/room-rigid-impulse-v1.json) cover velocity changes from a scripted listener, invalid operands and retirement. The same fixture checks controlled-body flags for dynamic listeners, missing samples, mismatched subjects and retired bodies. Motion integration remains separate.
+
+The [contact pair](../fixtures/behavior/physics-contact-v1.json) checks both recipients, the shared position and opposite normals. Invalid pairs and non-finite samples are rejected.
+
+The [definition inbox](../fixtures/behavior/room-definition-inbox-v1.json) covers ordered delivery and retirement. The [directed definition case](../fixtures/behavior/room-directed-definition-v1.json) follows a mode action into an authored body listener.
+
+The [Control room roster](../fixtures/behavior/control-live-roster-v1.json) samples occupants from ECS bodies. The [recapture delivery cases](../fixtures/behavior/control-recapture-delivery-v1.json) reuse the [Control timeline](../fixtures/behavior/control-round-v1.json) to check point and mode retransmission and late observers.
+
+The [rigid lifecycle contract](../fixtures/behavior/room-dynamic-definition-lifecycle-v1.json) covers placed and allocated identities, shared and placement-only tags, tag mutation, retirement and recreation. The [placement contract](../fixtures/behavior/tagged-placement-pose-v1.json) checks that the generator preserves the source definition when available.
+
 ORPHEUS stores language-neutral JSON contracts under `fixtures/behavior/`. Cross-language consumers compare Python (`main`) and Rust (`rust`) through production code paths. Rust-only regression contracts identify their narrower scope explicitly. Public fixtures use synthetic inputs.
+
+The Rust-only owner jump-cancel fixture also pins a fresh jump on the same frame as an accepted natural arrival: the drive velocity retires normally. A scope cancelled before result delivery still discards the stale result and follows the jump release path.
+
+The Rust-only [owner locomotion reconciliation fixture](../fixtures/behavior/owner-locomotion-reconciliation-v1.json)
+pins frame-based correction eligibility. Mounted mobility blocker classes contribute their state sites once
+at mount (never a kit-wide static veto); eligibility is recomputed from the VM's active state indices on
+completed posed steps, so dormant mobility, plain locomotion and camera-only states (aim-down-sights) keep
+the owner reconciliation channel open, while an actually active movement drive blanks it. The synthetic phase
+sequence pins the transitions: an ineligible span opens no voluntary history, a mandatory motion window inside
+the span opens and preserves it, the pending mandatory candidate survives the span, and re-eligibility resumes
+recording from the current pose. Frame ACK and the stale-correction guard keep their previous behavior. The
+mount-site extraction is pinned by the `mounted_blockers_pin_only_active_capable_state_sites` unit test and
+the end-to-end dormant-ADS channel by the prepared Practice Range movement probe.
+
+The Rust-only [owner jump-cancel fixture](../fixtures/behavior/owner-jump-cancel-v1.json)
+pins the airborne jump cancellation of an active fixed-target drive: one processed
+command step whose only jump transition is a fresh press retires the drive without
+the withdrawal subtraction and without an added impulse, keeping the pinned measured
+velocity for exactly one retirement step; the body flies on under gravity alone.
+Natural completion still retires through the ordinary subtraction path, and a
+held jump, a command gap, or an earlier retirement never consume the release. The
+synthetic lane is pinned by the `airborne_jump_cancel_release_keeps_the_pose_velocity_once`
+unit test and the authored-graph case by the prepared hook lane.
+
+The Rust-only [localized roster budget fixture](../fixtures/behavior/localized-roster-budget-v1.json)
+pins the shared match-roster datagram contract with synthetic localized display names:
+a roster that fits is returned byte-identical; an over-budget roster is returned with
+the largest common display-name byte ceiling (cut on UTF-8 boundaries) that fits,
+with every slot, team, controller and human name untouched and the pinned framed
+sizes on both sides so the ceiling cannot drift smaller unnoticed. An irreducible
+roster (empty names still over budget) keeps its existing hard failure. The contract
+runs through the production builder used by validation, the initial send and every
+retry in one place.
 
 The Rust [Venom Mine handoff fixture](../fixtures/behavior/venom-mine-handoff-v1.json)
 pins the supported hostile scan and instance-local result bindings across
@@ -8,7 +69,21 @@ renumbered graphs. The server rejects different filters or mismatched scopes
 instead of replacing them with its own targeting policy. The room regression
 checks second-peer poison feedback and adjacent-tick damage settlement.
 
+The Rust-only [Venom Mine ECS presentation fixture](../fixtures/behavior/venom-mine-ecs-presentation-v1.json)
+pins how the deployed actor composes its presentation from authored records:
+the definition's entity record supplies the idle graph, the volley on-spawn
+script carries the producer `STUStatescriptActionSendGameMessage` addressed
+through a renumbered dynamic variable, and the room seeds only the creator
+body wire into that variable. The tests check one producer message per deploy
+sent by the actor's own wire through the script outbox, the frozen shared
+idle baseline (the host never advances after deploy), the pre-acknowledgement
+collapse of an unseen actor reference, the per-viewer re-key onto the handoff
+wire a viewer actually saw, replacement, retirement and the plain-gameplay
+degradation of a definition without an entity record.
+
 The Rust [custom-room creation contract](../fixtures/behavior/custom-room-create-v1.json) compares 104319 default room settings, roster, and leave message bodies against the Python reference using a synthetic player and room.
+
+The Rust-only [custom preset availability contract](../fixtures/behavior/custom-preset-availability-v1.json) checks the login celebration used by the 104319 client to admit seasonal custom presets. It covers an empty event list, Halloween, Anniversary, the raw Anniversary GUID, and an Anniversary Remix. The fallback record uses the lobby date range with empty rewards and map swaps. A matching configured record keeps its existing fields and dates.
 
 The Rust-only [custom-room edit contract](../fixtures/behavior/custom-room-edits-v1.json) exercises the encrypted 104319 lobby connection. It checks account and slot validation, automatic seating, room and team names, and a multipart save with an ordered hero override. It verifies the previous settings remain visible during upload and checks both a preset refresh and an update within the same preset.
 
@@ -28,11 +103,101 @@ The [Assault round fixture](../fixtures/behavior/assault-round-v1.json) covers o
 
 The [Hybrid round fixture](../fixtures/behavior/hybrid-round-v1.json) checks the capture and payload stage sequence, overtime expiry at A, the unlock gate, and the shared round clock. The prepared replay covers all ten 104319 Hybrid map variants, retransmission of the completed point, the late viewer's unlock snapshot, and the two payload checkpoints.
 
+The [Hybrid handoff feedback fixture](../fixtures/behavior/hybrid-handoff-feedback-v1.json) drives a prepared King's Row room through point A capture. It checks the original mode timer, suppression when battle ends before the timer, ordered Queue 1 actions with the attack-team input, retries for both teams, and a late baseline that skips the actions. Original-client playback remains pending.
+
+The [timed point guidance fixture](../fixtures/behavior/timed-point-guidance-v1.json) covers the mode's local message and its nested announcer. The mode uses the selected point and its section to send the ordinal. The announcer waits 100 milliseconds and emits the corresponding client pulse. Prepared King's Row and Hanamura coverage checks the first eligible tick, both teams' reliable retry, the late baseline, and the absence of the retired direct cues. Hybrid's handoff to the payload leaves the second-point pulse absent. Original-client voice playback remains pending.
+
+The [match audio fixture](../fixtures/behavior/match-audio-v1.json) covers the authored battle-opening message and the announcer pulse in prepared Dorado, King's Row, and Hanamura rooms. It checks the preparation boundary, one room pulse, the attacker-team input, both teams' reliable deltas and retries, and a late baseline with playback disabled. Original-client playback remains pending.
+
+The [battle-opening body voice fixture](../fixtures/behavior/timed-body-opening-voice-v1.json) exercises the server-side receiver on both teams in Dorado. Bodies present at battle start run the authored five-to-six-second wait and request their actor voice. Bodies spawned after the broadcast have no pending wait. The test checks the room's voice notices and speaker identity.
+
+The [payload checkpoint baseline fixture](../fixtures/behavior/payload-checkpoint-baseline-v1.json) pins the type, section, and configured checkpoint time sent by the placed objective script. The prepared Escort and Hybrid replays check Queue 1 baseline bytes, the live cart reference, mode baseline ordering, retries, and late join. Hybrid also checks its separate casual round clock.
+
+The [payload cart progress fixture](../fixtures/behavior/payload-cart-progress-v1.json) pins the cart stack, its rail input, and its shared output. The prepared Escort and Hybrid replays check the locked cart, progress within a checkpoint section, checkpoint transitions, reliable retry, and the current value on late join.
+
+The fixture also checks the prepared placement contract. The cart VM takes its root graph and instance overrides from the selected objective. The observer projection uses that same graph. A graph loaded in the catalog still requires an attachment on the selected placement.
+
+Its activation scenario runs a prepared room through setup, battle, and completion with both stock and out-of-range placement settings. It checks the original mode publication, cart parameter bindings, activation stack, and target tracking teardown. Escort and Hybrid delivery exercises check the shared activation value and stack, reliable retries, and late join.
+
+The [cart activation callout fixture](../fixtures/behavior/payload-cart-activation-v1.json) checks the original cart action at the Escort battle start and the Hybrid handoff. Both teams receive the action through the cart's acknowledged stream. The replay compares the delta bytes, retries a lost acknowledgement, and checks that a late viewer skips the past action. The 104319 client's announcer script selects the line for each team.
+
+The [cart checkpoint feedback fixture](../fixtures/behavior/payload-checkpoint-feedback-v1.json) drives a prepared Dorado cart across its first checkpoint. The waypoint's authored flag controls the cart effect and callout, including when a placement override mutes them while still awarding the checkpoint. Both teams check the VM action order, the effect's attack-team input, reliable retries, and late join. The client evaluates the effect condition and parameter.
+
+The [match audio fixture](../fixtures/behavior/match-audio-v1.json) checks the exact server-scheduled cues for both Escort teams and the mode's short actions. Both checkpoint transitions leave the scheduler's cue list empty, while the cart checkpoint feedback regression checks the authored effect and callout.
+
+The [unattended rail fixture](../fixtures/behavior/payload-unattended-rail-v1.json) takes attackers off the cart while a defender remains nearby. It checks the cart VM's default wait and a placement override, cancellation when an attacker returns, integration at and after expiry, the rollback floor, and the distance seen by an existing viewer and a late joiner.
+
+The [cart attachment fixture](../fixtures/behavior/payload-cart-unlock-effects-v1.json) covers the placement receivers for cart activation and unlock. It checks that progress mappings start on activation, preserve their start time through the unlock effect, and receive whole-route samples on both sides of the authored threshold. Gibraltar exercises the effect-only attachment. The prepared room checks both teams' cart streams, reliable retry, and the current mappings, progress, and effect in a late viewer's baseline.
+
+The [cart finish warning fixture](../fixtures/behavior/payload-finish-warning-v1.json) supplies rail samples to a prepared Dorado room. It checks immediate music publication, cancellation on leaving range, a fresh four-second wait on re-entry, and the authored callout in the acknowledged cart delta. Both teams retry that delta after a lost acknowledgement. A late viewer receives the current music state and skips the historical callout. Original-client audio acceptance is pending.
+
+The [timed mode final music fixture](../fixtures/behavior/timed-mode-final-music-v1.json) samples the room clock at 30.001 seconds, 30 seconds, and expiry. The authored mode stack rounds the clock and its timed branch publishes the music state. The prepared room regression covers Escort, Hybrid at point A, and Assault. It checks both teams, retries of the mode delta, and the active publication on late join. The original client owns playback and mixing.
+
+The [payload push block fixture](../fixtures/behavior/payload-push-block-v1.json) exercises a defender leaving, returning before the authored wait expires, and leaving again. The prepared Dorado room checks that the original cart stack remains active through the second wait, that player-driven travel starts at the VM timer boundary, and that the cart stream retries the release and gives late joiners the current stack and variable.
+
+The same Dorado replay checks that the authored rail branch starts and stops its direction stack, animation and data flow mapping as defenders come and go. The animation counter advances when the branch restarts at the wait deadline, before the next step moves the cart.
+
+The [rail speed fixture](../fixtures/behavior/statescript-rail-speed-v1.json) covers the VM-to-host command lifetime. It exercises signed speeds, a zero-speed hold, withdrawal on an invalid input, recovery, and withdrawal when the authored parent exits. A host without a rail binding runs the base state lifecycle. The prepared 104319 VM probe exercises the retail cart's occupancy and eligibility switches, the speed expression's live variable and native inputs, and withdrawal on blocking and parent exit. Room rail integration has a separate acceptance boundary.
+
+The Rust-only [rail arrival fixture](../fixtures/behavior/statescript-rail-arrival-v1.json) pins feedback to the active command site. The arrival branch reads the newly written target and route fraction. A terminal sample traverses the arrival branch before finishing the state and withdrawing its speed. The 104319 probe scopes the player and automatic drive branches and forwards their messages to the authored waypoint graph. Prepared room routing and client acceptance are separate gates.
+
+The [payload waypoint placement fixture](../fixtures/behavior/payload-waypoint-placement-v1.json) checks that the route preserves authored placement IDs and script attachments at the corresponding spline indices. It covers a geometry-only segment, a scripted route stop, a checkpoint, and conflicting placement IDs. The prepared 104319 catalog probe checks the Dorado and King's Row routes and their wait, gate and automatic-drive overrides. The room probe checks one subscriber per attached placement, the live cart source and its authored section bounds, inclusive rebinding after a narrower range, and rejection of a detached subscriber graph.
+
+The [route gate door fixture](../fixtures/behavior/route-gate-door-v1.json) pins the prepared Dorado opening after the first checkpoint. The room checks the attached graph and animation, the collision boundary supplied by its wait, acknowledgement of the placement identity before Queue 1, reliable retry for both teams, and the current pose on late join. A second replay exercises addressed open, close, reopen and withdrawal on the same placement. The Escort startup replay checks the exact set of checkpoint, health pack and authored door views after placement acknowledgement across all six maps. Retail animation and traversal are pending.
+
+The prepared arrival replays check the directed gate-tag message and the cart VM's gate lists published to the mode entity. The player-driven arrival covers an authored open tag, an unset close tag, and non-scoring arrivals with matching and unmatched tags. The automatic segment adds a tagged placement to the open list at its start and moves that placement to the close list at its end. The replays sample the cart provider and the mode VM’s directed door requests and open/close notifications. They check the recipients, open value, startup inputs, and withdrawal of the former open publication. The separately registered door replay checks the mounted receiving placement.
+
+The [route gate notification placement fixture](../fixtures/behavior/route-gate-notification-placements-v1.json) checks that the runtime generator admits a placement once per mode when its tag appears on the rail and its attached graph has a server subscription to a route gate notification. Untagged routes, disallowed placement identifiers, and graphs without a matching subscription contribute no roots. The prepared 104319 catalog probe checks the King's Row effect overrides, the separate winter placements, the Junkertown voice stimulus overrides, and empty tag matches. Room delivery to these graphs is a separate acceptance step.
+
+The [route gate effect fixture](../fixtures/behavior/route-gate-effect-delivery-v1.json) uses the final King's Row Hybrid waypoint to send the mode's addressed notification to the placed effect receivers. The prepared room replay checks the short action's effect override, five sustained states, and that crossing the final waypoint leaves the unrelated placement's earlier action history unchanged. It also checks the Queue 4 identity prerequisite, both teams' Queue 1 retries, and a late observer's current effect state and action cursor. A receiver replay checks targeted open, close, reopen and withdrawal.
+
+The [route gate tracking receiver contract](../fixtures/behavior/route-gate-tracking-receiver-v1.json) uses a Junkertown Escort checkpoint to exercise the authored section notice and addressed gate notification through the prepared room. Both placements bind the authored section, and the addressed placement starts its tracker and updates its own team through the room host. Withdrawing the provider ends the tracker while the section is outside both placements' scope. The tracking roots execute on the server. Positional voice, downstream effects, and original-client checks have separate acceptance.
+
+The commanded-arrival case moves a room cart over a physical checkpoint with an active player rail command. It checks the cart's arrival target, the placed recipient's cart parameter, checkpoint credit and its rollback limit. The same geometry with a non-scoring section from the waypoint retains the current round section. A subsequent sample leaves the committed section unchanged. The later automatic case uses Dorado's authored route segment and checks that its end placement receives the cart, supplies the wait, and leaves the score unchanged. The physical rollback limit still applies at the end of the segment.
+
+The [payload waypoint dwell fixture](../fixtures/behavior/payload-waypoint-dwell-v1.json) gives the placed script two wait overrides while the track's compatibility wait stays fixed. The prepared room replay checks uninterrupted travel for a zero wait and stops at the waypoint for a positive wait. It checks the active cart hold in the reliable stream, retries of the hold and release, and the current hold on late join. The first movement after expiry integrates only the time beyond the VM deadline.
+
+The [cart tracking fixture](../fixtures/behavior/payload-room-tracking-v1.json) exercises the mounted cart graph in prepared Dorado and King's Row rooms. A defender inside the legacy cylinder and outside the authored sphere stays out of the roster. A visible attacker can count as present while the separate eligibility filter prevents movement. The player rail command combines the ruleset and placement multipliers with the authored roster expression. The mover takes that speed after the hybrid unlock and initial automatic segment. The cart stream delivers the rosters, retries the eligibility delta, and gives a late joiner the current roster. The [push-block fixture](../fixtures/behavior/payload-push-block-v1.json) checks that the real timer release clips the interval integrated at the commanded speed.
+
+The King's Row replay supplies a different compatibility speed and ruleset multiplier. It checks that the cart stays still through unlock, advances at the graph's automatic speed without attackers, and stops at the route bound. A wait override on the end placement holds the cart even when an eligible attacker returns. The player command then uses only the portion of the step after the waypoint VM's deadline.
+
+The [cart healing fixture](../fixtures/behavior/payload-cart-healing-v1.json) checks both attacker lists in a prepared Dorado room. The healing-only attacker gains the same health as the eligible attacker and stays out of the push list. Preparation, opposing players, and players outside the radius exercise the exclusion boundaries. Health changes enter the existing player health stream.
+
+The [timed objective registration fixture](../fixtures/behavior/timed-objective-registration-v1.json) mounts placements out of section order and uses the sender and section from each authored registration. It exercises the current objective stack across section changes, an unchanged section, and a return to the opening section. It also checks the active HUD publisher, a zero cart reference on a capture course, and the requirement for placement bindings on an active course. The prepared Escort, Hybrid, and Assault room replays check the registered list, selected reference, HUD states, and cart reference at entry, after a checkpoint or point transition, and on late join. Escort also exercises reliable retry.
+
+The same contract pins the cart HUD short action. The prepared Escort replay checks one VM dispatch on startup and no additional action when advancing to the next checkpoint. Hybrid checks zero dispatches during capture and one at handoff. Both teams check the actual mode delta bytes and the retry of that delta before acknowledging it. Late joins seed the action cursor from the room and receive the current cart reference. Assault checks zero cart actions across the point switch.
+
+The prepared timed point reset checks that the mode's authored initial reset reaches every active-course point placement, including the inactive second point in Assault. Each receiver publishes zero progress and peak and the defending team as initial owner. The mode HUD reads the selected point's initialized progress.
+
+The prepared capture placement check covers the selected point's attached presenter in Assault and Hybrid. Room preparation resolves the attachment and the acknowledged point stream uses that graph. A missing attachment rejects room preparation. The replay verifies the reset receiver, capture area, and distinct capture and decay overrides.
+
+The timed objective fixture also exercises the mode's HUD progress stack with shared samples from capture placements. It changes progress without switching points, then switches to a point with zero progress. The prepared Assault and Hybrid replays assert the same shared scope used by the cart branch. The mode stream must retry point progress and use the newly selected source after a point switch or cart handoff, including for late joins.
+
+The same fixture checks the standard HUD goal in the mode instance. The prepared room replays check that the goal is absent before battle and equals the authored threshold during progress, after a point switch or cart handoff, and on late join. The shared progress continues to track the active objective.
+
+The same fixture checks the standard timed-mode live score in the mode's instance and shared scopes. The original startup entry activates the publishing stack. Prepared room replays check the starting score, an Escort checkpoint, the Hybrid capture and next checkpoint, the Assault point switch and final capture, reliable retry, and late join.
+
+The [timed point completion fixture](../fixtures/behavior/timed-point-completion-credit-v1.json) drives real player bodies through point completion in prepared Hybrid and Assault rooms. The mode action reads the completed point's participant sample. Only those bodies receive the credit on their next VM frame. The Assault case changes the participants at B and checks that late arrivals and the bodies from A are excluded.
+
 The Rust-only [objective overtime fixture](../fixtures/behavior/objective-overtime-v1.json) checks the three-second boundary, default Control score window, and fuse decay. The prepared replay checks native HUD inputs and states on both teams, retries, the late-viewer baseline, and overtime exit.
+
+Its first automatic payload scenario runs a King's Row room through capture and unlock, moves the attacker away, and expires the clock while the cart drives itself. It checks the cart's authored hold and route arrival count, the full fuse and subsequent release, reliable cart and mode retries, and late-join state. The Dorado automatic arrival replay checks that a later automatic segment does not hold overtime.
+
+The King's Row replay also checks the automatic branch's direction stack, animation, and data flow mapping on the reliable cart stream. The branch states retire in the arrival update.
+
+A second King's Row scenario expires the round clock before the cart unlocks. The original delay and animation wait stacks hold the fuse without moving the cart. The automatic hold takes over when the waits finish. The replay checks the acknowledged cart states and a defender joining during the wait.
+
+The [cart unlock fixture](../fixtures/behavior/payload-cart-unlock-v1.json) covers the authored lock switch and animation handoff. Standard Escort placements with zero unlock duration omit the locked clip. The prepared King's Row room checks the locked clip during the delay, the latch write and unlock clip on the timer boundary, retry from the acknowledged cart snapshot, the elapsed time given to a late viewer, and withdrawal after the animation wait.
+
+The [cart settlement fixture](../fixtures/behavior/payload-cart-settlement-v1.json) checks the animation and latch from the mode's cart exit message. The prepared Escort replay crosses the terminal marker, checks the authored clip and its activation count, retries the first cart delta from the acknowledged baseline, and checks the elapsed offset for a late defender. The six standard Escort variants also check that a defending timeout withdraws the cart activation without starting the settlement animation.
+
+The same fixture checks the body credit produced by the authored completion message. A normal room step across the terminal marker routes the cart's message to the tracked attacker's current body. The next receiver VM frame writes the points and description. An out-of-range attacker, a defender and an attacker added after settlement retain their prior values.
+
+The [cart advance body fixture](../fixtures/behavior/payload-body-advance-v1.json) checks the message sent as the player rail command starts. The qualified attacker's body runs the mode's private wait on its next VM frame. A distant attacker, a defender and an attacker who arrives during the same continuous push keep their prior state.
 
 The [hero picker variables fixture](../fixtures/behavior/hero-picker-variables-v1.json) compares owner deltas with Python's 104319 writer. It checks the existing screen instance, the selector flags and an unchanged assembly input omitted from the frame. The prepared Hybrid replay also checks the locked cart's initial pose and the defender-only sign state on both Eichenwalde variants.
 
-The prepared Hybrid replay follows one connection through the switch from offense to defense in Eichenwalde's last attacker spawn and back. It checks the seat acknowledgement, retry of the sign creation, and `00F6`'s visible state and viewer flags from the [Hybrid round fixture](../fixtures/behavior/hybrid-round-v1.json).
+The prepared Hybrid replay follows one connection through the switch from offense to defense in Eichenwalde's last attacker spawn and back. It checks the seat acknowledgement, placement creation retry, and the original viewer flags. On both Eichenwalde variants, the room tick samples a live attacker and drives the cart through its placed waypoint. The sign VMs begin with no received section. The first checkpoint delivers the authored section to all three signs and leaves them visible. A separate matching input activates suppression, retries its reliable delta, and gives a late defender the current model state. The room message replay also checks the authored reset receiver. [Hybrid round fixture](../fixtures/behavior/hybrid-round-v1.json)
 
 The Rust-only [Python profile import fixture](../fixtures/behavior/python-profile-import-v1.json) checks that the native account registry keeps numeric and string event greetings and legacy inventory after import. A second import preserves the updated Rust save.
 
@@ -152,6 +317,8 @@ The prepared Practice Range return probe applies a room impulse and steps the re
 
 The Rust-only [combat ray geometry fixture](../fixtures/behavior/map-combat-ray-geometry-v1.json) compares a closed movement proxy with detailed geometry that has an opening. Hitscan and narrow projectiles pass through the opening. Wide projectiles and shots aimed at solid bars still collide. The layered case includes a solid mover face and a separate weapon mesh with a gap. Hitscan and projectile sweeps share the category declared in the expanded cache, while the mover probe still hits the solid face.
 
+The same fixture supplies separate movement and expanded-ray model indexes. Runtime generation classifies the authored static roots of client placements by their shape categories and records a shared placement ordinal before filtering. The prepared Kanezaka Deathmatch regression checks a ray-only breakable, the movement view, and the placement's authored fracture bit.
+
 The Rust-only [combat hurt volumes fixture](../fixtures/behavior/combat-hurt-volumes-v1.json) checks head and body classification, lateral contact, open space, and wall occlusion. Hitscan and projectiles use the same combat shape. Projectile direct hits carry the head result into damage settlement when the hit definition supplies a critical multiplier above one. Bodies without an optional hurt profile keep the compatibility proxy.
 
 The hitscan contact, projectile falloff and glancing blast tests verify the geometry kept with the settled damage. Direct contacts carry the point and incoming direction from the collision query. Blast damage carries the explosion origin.
@@ -230,6 +397,26 @@ The Rust-only [stack claim fixture](../fixtures/behavior/script-stack-claim-v1.j
 The [hardpoint membership fixture](../fixtures/behavior/statescript-hardpoint-membership-v1.json) checks a true or false model fact, an unavailable model, and malformed operands through the StateScript condition. The [owner model fixture](../fixtures/behavior/owner-model-hardpoints-v1.json) checks the same condition on queued selection and skin replacement through the native owner factory. An unavailable model leaves the preceding body and runtime active.
 
 The [tagged target pair fixture](../fixtures/behavior/script-tagged-target-pair-v1.json) exercises literal include and exclude tags, output ordering, and a missing scene query at a synthetic placement.
+
+The paired required-tag case in the [placement collection fixture](../fixtures/behavior/script-tagged-placement-collection-v1.json) runs an active selector through primary and required tag changes. It checks the ordered intersection, null inputs, an available empty inventory, and preservation of the previous result when an inventory query is unavailable.
+
+The [room spawn placement tags fixture](../fixtures/behavior/room-spawn-placement-tags-v1.json) checks that the room host exposes tagged spawn markers admitted by the selected mode. Collection queries return stable placement identities, while the area query continues to return its original targets. A prepared-room test runs the authored respawn selector with the original 104319 tags in Control and Escort. Live respawn and client acceptance are tracked separately.
+
+The [tagged placement radius fixture](../fixtures/behavior/statescript-tagged-placement-radius-v1.json) checks an owner-centred radius query against the static room index, including the boundary and an empty result. The isolated subscription test checks the point's publication source, recipient, lock input, and withdrawal. The normal room test advances Hanamura and King's Row into setup, checks the selected outline VM and its source point, then verifies placement acknowledgement, first frame retry, late join, and withdrawal when battle starts. Original-client rendering is pending.
+
+Timed capture rooms bind each outline presenter from the outline placement's own script attachments. The [timed objective fixture](../fixtures/behavior/timed-objective-registration-v1.json) identifies the provider subscription and lock field used by the prepared room checks. These checks cover rejection of a mismatched attachment, the acknowledged outline frame at setup, and the new point's outline after a switch or late join.
+
+The [timed body phase fixture](../fixtures/behavior/timed-body-phase-v1.json) covers the mode publication and the private body subscription in Escort, Hybrid, and Assault. Waiting, initial preparation, and battle each have an authored provider. The original section guard controls the preparation branch. Assembly and results withdraw the provider. The prepared room checks cover both teams, a body created during battle, and the reliable mode baseline, delta, retry, and late join.
+
+The same fixture checks the final result's separate authored publication at timeout. Both teams and a body created in the result phase bind the same mode source. The mode stream carries the active result state for each team's retry and for a late full frame. In these rooms the result parameter reads the VM's unset instance input.
+
+The [Control respawn candidate contract](../fixtures/behavior/control-spawn-candidates-v1.json) checks the mode's shared two-team result in a prepared Control room. It covers the placement acknowledgement barrier, submap rotation, reliable retry, and the current baseline for a late spectator.
+
+The [timed respawn candidate contract](../fixtures/behavior/timed-respawn-candidates-v1.json) checks the shared two-team output in prepared Assault, Escort, and Hybrid rooms. It covers the authored ordered tag intersection, placement acknowledgement before the initial and updated lists, reliable retry, and a late spectator's current list.
+
+The same contract exercises ordinary deaths after an objective change. At the existing respawn deadline, the room asks its mode VM to select a placement for the dead player's controller. The replacement pose must match a current marker for that team. Where the pose identifies a single marker, two same-slot requests per team must use different markers within the recent-spawn window. The body lifecycle retires the corpse once and preserves the existing deadline. Prepared Playtest and original-client acceptance for the death path are pending.
+
+The [directed spawn selection contract](../fixtures/behavior/statescript-directed-spawn-selection-v1.json) gives the authored selector synthetic placement lists and interleaves requests for both teams. The subgraph must return one reply to each requested controller, preserve the transition parameter, and choose distinct placements per team within the authored history window.
 
 The [voice projection fixture](../fixtures/behavior/statescript-voice-empty-projection-v1.json) checks lifecycle, owner and observer projection, and rejection of missing host facts or an incompatible codec.
 
@@ -365,7 +552,25 @@ Public synthetic fixtures must never contain game binaries, raw captures, signin
 
 For the proposed private, per-tick Python/Rust gameplay comparison and its evidence limits, see [Golden gameplay traces](GOLDEN_TRACE.md).
 
-The Rust [Control round fixture](../fixtures/behavior/control-round-v1.json) covers the unlock clock, contest and ownership, stage settings, and the authored overtime fuse. The opt-in prepared Control test exercises six local map variants through acknowledged point and mode streams, slow-motion release, and the final HUD.
+The Rust [Control round fixture](../fixtures/behavior/control-round-v1.json) covers the unlock clock, contest and ownership, stage settings, and the authored overtime fuse. The point registration case mounts placements out of order and checks the authored mode table before the acknowledged mode baseline. Removing a sender's submap tag makes the room reject the incomplete table. The score cases check all four authored publishers, variable scopes, fractional scores and overtime, and the final 100 percent value. Both playing teams get their own win ordering and spectators use the authored default ordering. Rotation clears the percentages and preserves the wins across a reliable retry and late join. The other prepared Control cases exercise six map variants and slow-motion release.
+
+The prepared Control phase replay checks the original mode phase stack and its instance and shared values throughout the round. The locked point and open battle share phase 3. The continuing-round result uses phase 4 while the active HUD flag remains set. The match result uses phase 5. Both teams and late observers read the same phase from the reliable mode stream.
+
+The [Control body phase fixture](../fixtures/behavior/control-body-phase-v1.json) checks the source, lifetime and parameter of the authored registration in the prepared Nepal room. Both teams and a body created during battle run the original server-capable receiver. The mode stream carries the corresponding registration at entry, during the point lock and battle, and withdraws it at the ordinary or final result.
+
+The fixture also checks the round-ended registration at intermission and match completion. The mode reads the parameter from its startup assignment. Existing and newly spawned bodies bind the actual mode entity through the private listener. The next submap's setup withdraws the source and runs the receiver's absent branch. The mode stream carries the authored publisher across retry and observer entry at intermission, setup and match completion.
+
+The same fixture checks the authored phase publisher and the active receiver's flag stack. The prepared room replays distinguish the battle and round-result sources, verify the phase change on the retried submap frame, and exercise the current setup and final results for late spectators.
+
+The same fixture checks the mode's zero-based round number and its synchronized stack against the prepared 104319 graph. The round-end wait increments the number before submap rotation. The replay checks the millisecond before the deadline, the resulting reliable delta and retry, and the current value for a late spectator. The six-map result case keeps the last played round number when the match ends.
+
+The ownership case checks the instance and shared owner, the authored stack, and the effect action's team input in both directions. The normal mode stream acknowledges the point state before a live owner change, retries the same mode record after loss, and starts late spectators at the current owner. The six-map case checks that both round and match results withdraw the point's contribution.
+
+The [alternate body fixture](../fixtures/behavior/alternate-body-mover-v1.json)
+checks the prepared Practice Range room's movement capsule after the owner
+acknowledges possession. A separate catalog test checks the tutorial body's
+authored mover, a critical head ray, and a ray outside its model that would
+intersect the generic mover capsule.
 
 ## Opt-in Soldier wire reader check
 
@@ -438,6 +643,162 @@ cargo test --locked -p orpheus --test profile_settings
 
 ## Contract Inventory
 
+The [GM event publication contract](../fixtures/behavior/gm-event-publication-v1.json)
+covers same-origin HTTP publishing, durable single-event storage, and the leading
+Arcade slot for a published event. It also identifies the 104319 celebration and
+cards to check in encrypted login before publishing, after publishing, and after
+a server restart. Original-client Arcade acceptance is tracked separately.
+
+The [lobby subtitle config contract](../fixtures/behavior/lobby-subtitle-config-v1.json)
+checks that the generated login config includes the supported build and the
+subtitle visibility switch once each, as text values. The prepared runtime
+test reads the derived template. The encrypted login regression checks delivery.
+
+The [placed voice binding contract](../fixtures/behavior/placed-voice-binding-v1.json)
+checks that the catalog selects a voice placement by mode and preserves its index,
+position, voice set, graph and variable overrides. The prepared Paris Assault
+regression checks the corresponding 104319 fields and one speaker create in the
+initial world. The [placed voice playback contract](../fixtures/behavior/placed-voice-playback-v1.json)
+uses the prepared Paris Assault room to check assembly withdrawal, the authored
+opening delay, a distant player's silence, and reliable replay of the same
+speaker, stimulus, line and ordinal.
+
+The local Rust fixtures for [scene placement pose](../fixtures/behavior/scene-placement-pose-v1.json),
+[fixed scenery collision](../fixtures/behavior/fixed-scene-collision-v1.json),
+[spawn-room AREA bindings](../fixtures/behavior/spawn-room-area-bindings-v1.json),
+and [StateScript AREA membership](../fixtures/behavior/statescript-placement-area-v1.json)
+exercise synthetic inputs in `orpheus-sim`. The placement AREA case checks
+an oriented boundary, an outside point, a second box, and an unavailable
+placement through the production VM and room host. Prepared 104319 rooms
+exercise the authored input catalog separately. Original-client results
+remain pending.
+
+The [placed actor radius contract](../fixtures/behavior/statescript-placed-radius-v1.json)
+exercises a synthetic `TrackTargets` graph through the live room host.
+It checks the target list and count on entry, exit and re-entry, with
+sight enabled and disabled against the same wall. The VM can poll the capture
+through the end of its frame. Earlier evaluations cannot read a future capture,
+and the next frame preserves the previous result until it receives a new capture.
+A 104319 probe executes both original
+route notification tracking states with the same two actors. The unfiltered
+state includes both, and the state with an authored team mask selects the
+matching actor. The prepared Paris test supplies a test graph and checks an
+attacker at the authored spawn against the map's collision. The route
+notification placement lifecycle and voice playback have separate acceptance
+criteria.
+
+The [profiled actor radius contract](../fixtures/behavior/statescript-profiled-radius-v1.json)
+exercises the original omnidirectional `TrackTargets` field layout with a
+test host. The VM evaluates the authored center and radius, forwards the
+sight profile, and applies the entity masks and candidate condition. A
+missing sample retains the prior list. An available empty sample clears it.
+The same contract verifies that CASC derivation reads the static category
+of each referenced server sight profile. Non-default flag rows remain
+unavailable pending confirmation of the native bit order. The prepared
+Escort and Hybrid regression checks both the authored cart masks and the
+contact sweep category for a profile referenced by both queries. Those
+catalog checks passed against a freshly derived 104319 pack.
+
+The [ray receiver contract](../fixtures/behavior/statescript-ray-receiver-v1.json)
+checks that the graph catalog follows an entity's receiver component and
+resolves both authored result fields for each sight profile. An empty
+override supplies zero flags. A profile with no override uses the default
+result. The prepared room regression checks the catalog against the authored
+payload sight profile and three deployed entity definitions.
+
+The [room sight contract](../fixtures/behavior/statescript-room-profiled-sight-v1.json)
+runs an omnidirectional tracker through `RoomScriptWorld`. A neutral
+placement uses the sampled actor positions, the authored static mask and the
+external-source receiver result on living pets and deployables. The fixture
+checks the spherical range, a breakable panel, a default dynamic blocker and an
+explicit empty override. When a sample has already been captured, damage to
+the panel or retirement of a receiver applies to the next sample. An
+unavailable sample preserves the VM output. Playtest and live payload graph
+mounting are pending.
+
+The [breakable scenery contract](../fixtures/behavior/map-breakable-placement-v1.json)
+uses different cache rows for the same map placement. It checks that weapon
+hits clear the matching movement shape, that both ground probe paths fall
+through to intact terrain, and that fracture bits preserve other zones even
+across a byte boundary. The egress regression checks world channel 5, transport
+failure, retry, acknowledgement and a new connection's current mask. A prepared
+Paris Assault regression uses the same queries and projection for a retail fence.
+
+The [ground support contract](../fixtures/behavior/ground-support-v1.json)
+compares the centre ray and mesh edge sweep on one sloped face. It checks
+stable standing, rejection of a raised surface and recovery from actual
+capsule support. The prepared Practice Range regression pins the height,
+normal and plane offset across 1,536 probe poses.
+
+The [room layer support contract](../fixtures/behavior/room-layer-support-v1.json)
+checks support from a pitched room layer over static terrain, category and
+surface filtering, and agreement between the centre ray and an edge sweep
+on the authored convex face. It also checks accumulated platform carry
+through movement quantisation. The prepared Dorado room replay requires
+both a centre rider and an edge rider to stay grounded within 3 mm of their
+cart-local anchors for 240 frames as the cart moves more than 5 m.
+
+The Rust [health-pack placement fixture](../fixtures/behavior/health-pack-placement-v1.json)
+checks that mirrored identity, position and script bindings travel together
+when placement order differs from mirror order. Duplicate placement IDs are
+invalid. Prepared 104319 rooms exercise contact and health settlement at the
+selected placement in Practice Range and Hybrid. The direct Practice Range
+loopback checks the placeable acknowledgement before its script baseline.
+The [pickup fixture](../fixtures/behavior/health-pack-pickup-v1.json) drives
+synthetic damage, Hack targeting and delivery loss against the prepared room.
+The pending Playtest checks healing, active chase, authored remote actions,
+recovery, retry of the original delta and a cooling pack's late-join baseline.
+
+The [persistent room publication](../fixtures/behavior/statescript-room-publication-v1.json)
+contract exercises `orpheus-statescript` with a synthetic source, a
+changing directed set and a room-wide selector. It checks active
+payload sampling, duplicate recipients, an empty recipient set and
+state exit, including a directed state with subscriber notification.
+Repeated writes of the same literal float bind a single room-publication
+parameter. Conflicting literals and duplicate dynamic operands are rejected by
+the publication shape check. The prepared Assault and Hybrid probe runs the
+original setup publisher with its duplicate slot and checks the addressed point's
+locked outline publication and withdrawal.
+
+The [room subscription contract](../fixtures/behavior/statescript-room-subscription-v1.json)
+covers competing sources, target changes, omitted parameters, and cleanup
+on withdrawal or receiver exit. The [filtered subscription contract](../fixtures/behavior/statescript-filtered-room-subscription-v1.json)
+checks receiver-local predicates on message parameters before provider
+selection, fallback to the next eligible provider, and restoration of the
+receiver's defaults. The prepared cart activation probe exercises the authored
+publisher and receiver with both timed mode bindings.
+
+The [sender-change subscription contract](../fixtures/behavior/statescript-room-subscription-sender-v1.json)
+checks that a flagged receiver updates its bindings while preserving the active
+branch across parameter and publisher-state changes by the same sender.
+A different sender entity re-enters the branch, and withdrawal restores the
+receiver's defaults. Route doors author this flag on their command subscription.
+
+The prepared [spawn-room membership contract](../fixtures/behavior/spawn-room-membership-v1.json)
+runs through five normal room preparations, real owned body health,
+entry and departure, and reliable picker deltas. Control also checks
+opposing bodies, late entry and withdrawal on submap rotation.
+
+The [Control round contract](../fixtures/behavior/control-round-v1.json)
+also supplies scores and owner changes for the authored HUD stack. The
+prepared room checks whole-percent progress, the fixed goal, mode state on
+entry, and the overtime value through retry and late join.
+
+The same contract specifies current-point publication from the mode's
+authored selection stack. Prepared-room coverage checks the instance inputs
+and shared entity reference on first entry and after submap rotation, with
+descriptor admission, reliable retry, and a late observer.
+
+The Control stage HUD case checks the display names registered by the point
+placements and the active mode stack that selects the current name. It also
+checks the authored label and lock expressions across opening phases and
+submap rotation, including a retried mode delta and a late spectator's baseline.
+
+The Control phase case also checks the scoreboard publication nested in each
+authored branch. It expects one active publisher through waiting, assembly,
+setup, battle, and intermission, and withdrawal at match completion. Mode
+retries and late viewers use the same publication lifecycle.
+
 ### 1. Cross-Language Contracts Executed in Hosted CI
 
 | Fixture | Scope | Consumers |
@@ -467,6 +828,12 @@ Mirrored under `fixtures/behavior/` so `rust` maintains a strict superset of `ma
 | `junkenstein-validation-v1.json` | Normal Cassidy validation overrides (`--junkenstein-validation`) & post-AI immunity damage routing |
 
 ### 4. StateScript VM, Combat & Junkenstein Contracts
+
+The [custom encounter fixture](../fixtures/behavior/custom-encounter-start-v1.json)
+pins the ordinary and Endless presets, a saved difficulty override, and the
+two-defender ready roster. The prepared worker test exercises the authored
+gate and encounter, both encrypted mode baselines, and the countdown
+after both defenders select a hero.
 
 `native-owner-move-to-v1.json` exercises an input-authored point destination and a networked grapple trace through the authored filter, launch hardpoint, hit flag, distance gate, and ternary destination into the player command path and capsule sweep, ending at ordinary StateScript finish/abort plugs. It does not validate the retail airborne landing selector or original-client behavior.
 

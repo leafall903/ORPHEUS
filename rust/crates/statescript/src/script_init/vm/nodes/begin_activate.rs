@@ -12,6 +12,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         node: &Node,
         kind: StateKind,
         depth: usize,
+        start_subgraph: bool,
         wave_bonus: bool,
         button_lock: Option<(u8, Option<NonZeroU32>)>,
         movement_scale: Option<(f64, Option<NonZeroU32>)>,
@@ -92,8 +93,16 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.tick_constant_accel(key, node, 16)?;
                 self.register_tick(key, self.machine.now_ms);
             }
+            StateKind::RailDrive => self.refresh_rail_speed(key, node),
             StateKind::WallClimb => {
-                self.tick_wall_climb(key, node, 16)?;
+                if node.class == "STU_798B41F4"
+                    && configured(node, "m_BA4F8248")
+                    && configured(node, "m_24680BA9")
+                {
+                    self.tick_wall_ride_legacy(key, node, 16)?;
+                } else {
+                    self.tick_wall_climb(key, node)?;
+                }
                 self.register_tick(key, self.machine.now_ms);
             }
             StateKind::Grapple => self.begin_grapple(key, node)?,
@@ -127,6 +136,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             StateKind::KinematicsControl { mode } => {
                 self.begin_kinematics_control(key, node, mode)?
             }
+            StateKind::CameraOrbit(_) => self.begin_camera_orbit(key, node)?,
             StateKind::PlacementCast { .. } => {
                 self.refresh_placement_cast(key, node)?;
                 self.register_tick(key, self.machine.now_ms);
@@ -277,6 +287,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.state_mut(key).expect("active subscript").kind =
                     StateKind::SubScript { child };
             }
+            StateKind::PersistentMessageSend => self.begin_persistent_sender(key, node)?,
+            StateKind::PersistentReceive { .. } => {
+                self.refresh_persistent_receiver(key, node, true, depth)?;
+                self.register_tick(key, self.machine.now_ms);
+            }
             StateKind::MessageIdle | StateKind::BossPauseReceiver { .. } => {
                 self.follow(id, node, "m_33DA5163", Some(key), depth)?;
             }
@@ -328,20 +343,18 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .map(|(button, _)| button)
                     .or_else(|| self.logical_button_id(id, node, None));
                 if let Some(button) = button {
-                    if let Some((_, duration)) = button_lock {
+                    if let Some((_, Some(frames))) = button_lock {
                         // Resynchronizing logical buttons can synchronously end this lock.
-                        if let Some(frames) = duration {
-                            self.post_after(
-                                id,
-                                u64::from(frames.get()) * FRAME_MS,
-                                Event::Finish(key.raw),
-                            )?;
-                        }
-                        self.machine.ability_presses.retain(|_, presses| {
-                            presses.retain(|press| press.button != button);
-                            !presses.is_empty()
-                        });
+                        self.post_after(
+                            id,
+                            u64::from(frames.get()) * FRAME_MS,
+                            Event::Finish(key.raw),
+                        )?;
                     }
+                    self.machine.ability_presses.retain(|_, presses| {
+                        presses.retain(|press| press.button != button);
+                        !presses.is_empty()
+                    });
                     self.state_mut(key).expect("active button block").kind =
                         StateKind::ButtonBlock(Some(button));
                     self.machine.button_blocks[usize::from(button)] += 1;
@@ -528,7 +541,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         {
             if node.class == "STU_54FEB21C"
                 && timed_graph_duration.is_none()
-                && field(&node.fields, "m_0B1AA8CA").is_null()
+                && (node.links("m_onFinishedPlug").next().is_some()
+                    || node.links("m_onEndPlug").next().is_some()
+                    || field(&node.fields, "m_0B1AA8CA").is_null())
             {
                 self.post(id, Event::Finish(key.raw))?;
             } else if node.class == "STU_CA861E44" {
@@ -543,7 +558,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             }
         }
         self.follow(id, node, "m_onBeginPlug", Some(key), depth)?;
-        self.follow(id, node, "m_subgraphPlug", Some(key), depth)?;
+        if start_subgraph {
+            self.follow(id, node, "m_subgraphPlug", Some(key), depth)?;
+        }
         if matches!(kind, StateKind::GenericTrackedTargets)
             && !self.should_try_tracked_targets_transition(key, node)
         {

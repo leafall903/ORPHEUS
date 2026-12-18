@@ -213,3 +213,49 @@ fn entity_ray_queries_frozen_candidates_and_distinguishes_an_unavailable_service
     );
     assert_eq!(host.query, None);
 }
+
+#[test]
+fn ray_clearance_distance_returns_unobstructed_or_hit_distance() {
+    struct RayHost(Option<Option<SpatialRayHit>>);
+    impl Context for RayHost {
+        fn variable(&mut self, _: Variable) -> Value {
+            Value::Null
+        }
+        fn spatial_ray_cast(
+            &mut self,
+            _: [f64; 3],
+            _: [f64; 3],
+            _: f64,
+        ) -> Option<Option<SpatialRayHit>> {
+            self.0
+        }
+    }
+
+    let query = serde_json::json!({
+        "$": "STU_CB3CA9A2",
+        "m_B4FC39B6": { "$": "STUConfigVarVec3", "m_value": { "x": 0.0, "y": 0.8, "z": 0.0 } },
+        "m_FCC616FC": { "$": "STUConfigVarVec3", "m_value": { "x": 0.0, "y": 1.6, "z": 0.0 } }
+    });
+    let mut clear_host = RayHost(Some(None));
+    let Value::Float(clear) = evaluate(&query, &mut clear_host).unwrap() else {
+        panic!("expected float");
+    };
+    assert!((clear - 0.8).abs() < 1e-6);
+
+    let mut hit_host = RayHost(Some(Some(SpatialRayHit {
+        distance: 0.35,
+        point: [0.0, 1.15, 0.0],
+        normal: [0.0, -1.0, 0.0],
+    })));
+    assert_eq!(evaluate(&query, &mut hit_host), Ok(Value::Float(0.35)));
+
+    let zero_query = serde_json::json!({
+        "$": "STU_CB3CA9A2",
+        "m_B4FC39B6": { "$": "STUConfigVarVec3", "m_value": { "x": 1.0, "y": 1.0, "z": 1.0 } },
+        "m_FCC616FC": { "$": "STUConfigVarVec3", "m_value": { "x": 1.0, "y": 1.0, "z": 1.0 } }
+    });
+    assert_eq!(
+        evaluate(&zero_query, &mut clear_host),
+        Ok(Value::Float(0.0))
+    );
+}

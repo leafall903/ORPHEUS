@@ -4,7 +4,7 @@
 //! handling from `ow174/bnet/rpc_server.py`. RPC content lives in `bnet_rpc`.
 
 use std::io::{self, Read};
-use std::net::{SocketAddr, SocketAddrV4, TcpListener};
+use std::net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener};
 use std::sync::{Arc, mpsc};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -233,11 +233,28 @@ fn serve_rpc(mut socket: PeerStream, address: SocketAddr, endpoint: &RpcEndpoint
     let _ = run_rpc(&mut websocket, address, endpoint);
 }
 
+fn resolve_lobby_for_peer(lobby: SocketAddrV4, local_addr: Option<SocketAddr>) -> SocketAddrV4 {
+    if !lobby.ip().is_unspecified() {
+        return lobby;
+    }
+    let ip = match local_addr {
+        Some(SocketAddr::V4(v4)) if !v4.ip().is_unspecified() => *v4.ip(),
+        Some(SocketAddr::V6(v6)) => v6
+            .ip()
+            .to_ipv4_mapped()
+            .filter(|ip| !ip.is_unspecified())
+            .unwrap_or(Ipv4Addr::LOCALHOST),
+        _ => Ipv4Addr::LOCALHOST,
+    };
+    SocketAddrV4::new(ip, lobby.port())
+}
+
 fn run_rpc(
     websocket: &mut WebSocket<PeerStream>,
     address: SocketAddr,
     endpoint: &RpcEndpoint,
 ) -> Result<(), Error> {
+    let lobby = resolve_lobby_for_peer(endpoint.lobby, websocket.get_ref().local_addr().ok());
     let mut session = RpcSession::new();
     let mut next_ping = Instant::now() + PING_INTERVAL;
     let mut ping_number = 0u32;
@@ -262,7 +279,7 @@ fn run_rpc(
                 if let Ok(responses) = session.dispatch(
                     &endpoint.protocol,
                     &request,
-                    endpoint.lobby,
+                    lobby,
                     endpoint.clock(),
                     || (endpoint.player)(address),
                 ) {
@@ -451,5 +468,31 @@ mod tests {
         drop(probe);
         assert!(start(stall, rpc, protocol).is_err());
         assert!(TcpListener::bind(stall).is_ok());
+    }
+
+    #[test]
+    fn resolves_wildcard_lobby_bind_to_peer_interface_ip() {
+        let wildcard = SocketAddrV4::new(Ipv4Addr::UNSPECIFIED, 3724);
+        assert_eq!(
+            resolve_lobby_for_peer(
+                wildcard,
+                Some(SocketAddr::V4(SocketAddrV4::new(
+                    Ipv4Addr::new(192, 168, 1, 5),
+                    21119
+                )))
+            ),
+            SocketAddrV4::new(Ipv4Addr::new(192, 168, 1, 5), 3724)
+        );
+        let concrete = SocketAddrV4::new(Ipv4Addr::new(127, 0, 0, 1), 3724);
+        assert_eq!(
+            resolve_lobby_for_peer(
+                concrete,
+                Some(SocketAddr::V4(SocketAddrV4::new(
+                    Ipv4Addr::new(192, 168, 1, 5),
+                    21119
+                )))
+            ),
+            concrete
+        );
     }
 }

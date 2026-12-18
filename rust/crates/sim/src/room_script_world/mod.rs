@@ -20,14 +20,17 @@ mod spatial_targeting;
 mod vitals_and_tags;
 mod voice_and_messages;
 
-use std::collections::BTreeMap;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 use bevy_ecs::{entity::Entity, world::World as EcsWorld};
 use serde_json::Value as Json;
 
 use self::components::*;
 use crate::{
-    game_combat::RoomSpatialFrame,
+    game_combat::{RoomSpatialFrame, dynamic_definitions},
     script_expr::{
         AngleQuery, EngineSetting, EntityRelation, EquippedCosmetic, HealthQuery, OnFire,
         RoomEntityFacts, SceneFilterPolicy, SpatialActorRayHit, SpatialCandidate, SpatialRayHit,
@@ -35,6 +38,7 @@ use crate::{
     },
     script_graph::{GraphStore, Node},
     script_init::*,
+    script_runtime::FRAME_MS,
     script_voice::{IntroCue, Stimulus},
     script_wire::{Value, Variables},
     vitals::PoolKind,
@@ -44,11 +48,61 @@ use crate::{
 pub(crate) struct RoomScriptWorld<'w> {
     pub(crate) world: &'w mut EcsWorld,
     pub(crate) subject: Entity,
+    healing_allowed: bool,
+    synchronized_publication: Option<u64>,
+    viewer_team: Option<i8>,
+    placement_dispatches: Option<&'w mut Vec<PlacementDispatch>>,
+    nested_graph_scopes: Option<&'w BTreeMap<u32, Arc<BTreeSet<u16>>>>,
+}
+
+pub(crate) struct PlacementDispatch {
+    pub(crate) source: Site,
+    pub(crate) target: Option<u32>,
+    pub(crate) message: RoomMessage,
 }
 
 impl<'w> RoomScriptWorld<'w> {
     pub(crate) fn new(world: &'w mut EcsWorld, subject: Entity) -> Self {
-        Self { world, subject }
+        Self {
+            world,
+            subject,
+            healing_allowed: true,
+            synchronized_publication: None,
+            viewer_team: None,
+            placement_dispatches: None,
+            nested_graph_scopes: None,
+        }
+    }
+
+    pub(crate) fn with_nested_graph_scopes(
+        mut self,
+        scopes: Option<&'w BTreeMap<u32, Arc<BTreeSet<u16>>>>,
+    ) -> Self {
+        self.nested_graph_scopes = scopes;
+        self
+    }
+
+    pub(crate) fn with_placement_dispatches(
+        mut self,
+        dispatches: &'w mut Vec<PlacementDispatch>,
+    ) -> Self {
+        self.placement_dispatches = Some(dispatches);
+        self
+    }
+
+    pub(crate) fn with_healing_allowed(mut self, allowed: bool) -> Self {
+        self.healing_allowed = allowed;
+        self
+    }
+
+    pub(crate) fn with_synchronized_publication(mut self, topic: u64) -> Self {
+        self.synchronized_publication = Some(topic);
+        self
+    }
+
+    pub(crate) fn with_viewer_team(mut self, team: i8) -> Self {
+        self.viewer_team = Some(team);
+        self
     }
 
     pub(super) fn env(&self) -> &ScriptEnvResource {
@@ -64,7 +118,14 @@ impl<'w> RoomScriptWorld<'w> {
     }
 
     pub(super) fn spatial_frame(&self) -> Option<&RoomSpatialFrame> {
-        self.env().spatial_frame.as_deref()
+        self.world
+            .get::<components::RoomPublicationSample>(self.subject)
+            .map(|sample| sample.spatial.as_ref())
+            .or_else(|| self.env().spatial_frame.as_deref())
+    }
+
+    pub(super) fn publication_subject(&self) -> Option<&RoomPublicationSubject> {
+        self.world.get::<RoomPublicationSubject>(self.subject)
     }
 
     pub(super) fn subject_comp(&self) -> Option<&ScriptSubjectComponent> {
@@ -171,6 +232,36 @@ impl<'w> RoomScriptWorld<'w> {
 }
 
 impl World for RoomScriptWorld<'_> {
+    fn admits_rail_speed(&self, site: Site) -> bool {
+        self.world
+            .get::<RoomRailDrive>(self.subject)
+            .is_some_and(|drive| {
+                [&drive.player, &drive.automatic, &drive.hold, &drive.retreat]
+                    .into_iter()
+                    .any(|source| source.source == site)
+            })
+    }
+
+    fn set_rail_speed(&mut self, site: Site, now_ms: u64, speed: Option<f64>) -> bool {
+        let Some(mut drive) = self.world.get_mut::<RoomRailDrive>(self.subject) else {
+            return false;
+        };
+        let drive = &mut *drive;
+        let Some(source) = [
+            &mut drive.player,
+            &mut drive.automatic,
+            &mut drive.hold,
+            &mut drive.retreat,
+        ]
+        .into_iter()
+        .find(|source| source.source == site) else {
+            return false;
+        };
+        let since = source.command.map_or(now_ms, |(since, _)| since);
+        source.command = speed.map(|speed| (since, speed));
+        true
+    }
+
     fn edit_velocity(&mut self, site: Site, frame: u32, value: Value, cap: bool) -> bool {
         self.ecs_edit_velocity(site, frame, value, cap)
     }
@@ -221,6 +312,19 @@ impl World for RoomScriptWorld<'_> {
     fn spawn_pet(&mut self, site: Site, spawn: PetSpawn) -> Option<u32> {
         self.ecs_spawn_pet(site, spawn)
     }
+    fn creation_primary_possessor(&mut self, site: Site, entity: u32) -> Option<u32> {
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity {
+            return None;
+        }
+        if entity == 0 {
+            return Some(0);
+        }
+        if sub.controller != 0 && (entity == sub.entity || entity == sub.controller) {
+            return Some(sub.controller);
+        }
+        self.spatial_frame()?.primary_possessor(entity)
+    }
     fn despawn_pet(&mut self, site: Site, entity: u32) -> bool {
         self.ecs_despawn_pet(site, entity)
     }
@@ -245,9 +349,10 @@ impl World for RoomScriptWorld<'_> {
         targets: &[u32],
         effect: u64,
         param: Option<f64>,
+        parameters: &Variables,
         elapsed_ms: u64,
     ) -> bool {
-        self.ecs_set_target_aura(site, targets, effect, param, elapsed_ms)
+        self.ecs_set_target_aura(site, targets, effect, param, parameters, elapsed_ms)
     }
     fn record_recall_sample(&mut self, site: Site, window_secs: f64) -> bool {
         self.ecs_record_recall_sample(site, window_secs)
@@ -265,16 +370,41 @@ impl World for RoomScriptWorld<'_> {
         self.ecs_body_display_name(site, entity)
     }
     fn has_dynamic_map_rigid_bodies(&self, site: Site) -> Option<bool> {
+        if self.admits_dynamic_definition_source(site) {
+            return dynamic_definitions::has_live_bodies(self.world);
+        }
         self.ecs_has_dynamic_map_rigid_bodies(site)
+    }
+    fn admits_dynamic_physics_explosion(&self, site: Site) -> bool {
+        self.admits_dynamic_definition_source(site)
+            && dynamic_definitions::has_live_bodies(self.world) == Some(true)
+    }
+    fn apply_physics_explosion(&mut self, site: Site, request: PhysicsExplosion) -> bool {
+        self.admits_dynamic_physics_explosion(site)
+            && dynamic_definitions::apply_explosion(self.world, request)
     }
     fn objective_route_active(&self, site: Site) -> Option<bool> {
         self.ecs_objective_route_active(site)
+    }
+    fn admits_definition_retirement(&self, site: Site) -> bool {
+        self.admits_dynamic_definition_source(site)
+    }
+    fn retire_definition(&mut self, site: Site, entity: u32) {
+        if self.admits_dynamic_definition_source(site) {
+            dynamic_definitions::retire(self.world, entity);
+        }
     }
     fn request_corpse_retirement(&mut self, site: Site, entity: u32, phase_exit: bool) -> bool {
         self.ecs_request_corpse_retirement(site, entity, phase_exit)
     }
     fn entity_velocity(&self, entity: u32) -> VelocityQuery {
-        self.ecs_entity_velocity(entity)
+        match dynamic_definitions::exists(self.world, entity) {
+            Some(_) => dynamic_definitions::get(self.world, entity)
+                .map_or(VelocityQuery::Unbound, |body| {
+                    VelocityQuery::Present(body.velocity)
+                }),
+            None => self.ecs_entity_velocity(entity),
+        }
     }
     fn body_angle(&self, entity: u32, axis: crate::script_expr::BodyAngle) -> AngleQuery {
         self.ecs_body_angle(entity, axis)
@@ -357,6 +487,43 @@ impl World for RoomScriptWorld<'_> {
             filter,
         )
     }
+    #[allow(clippy::too_many_arguments)]
+    fn cone_targets_with_sight_origin(
+        &self,
+        site: Site,
+        origin: u32,
+        offset: [f64; 3],
+        radius: f64,
+        angle: f64,
+        cylinder_radius: f64,
+        yaw_deg: Option<f64>,
+        pitch_deg: Option<f64>,
+        sight_origin: Option<[f64; 3]>,
+        visible: bool,
+        filter: &Json,
+    ) -> Option<Vec<TrackedTarget>> {
+        self.ecs_cone_targets_with_sight_origin(
+            site,
+            origin,
+            offset,
+            radius,
+            angle,
+            cylinder_radius,
+            yaw_deg,
+            pitch_deg,
+            sight_origin,
+            visible,
+            filter,
+        )
+    }
+    fn capsule_placement(
+        &self,
+        site: Site,
+        request: crate::script_init::CapsulePlacement,
+    ) -> Option<Option<[f64; 3]>> {
+        self.spatial_frame()?
+            .capsule_placement(site.entity, request)
+    }
     fn entity_alive(&self, site: Site, entity: u32) -> bool {
         self.ecs_entity_alive(site, entity)
     }
@@ -430,6 +597,27 @@ impl World for RoomScriptWorld<'_> {
     ) -> bool {
         self.ecs_queue_contact_damage(site, source_frame, damage, changes)
     }
+    fn is_live_rigid_subject(&self, site: Site) -> bool {
+        dynamic_definitions::subject_matches(self.world, site.entity, self.subject)
+    }
+
+    fn apply_rigid_teleport(&mut self, site: Site, relocation: Relocation) -> bool {
+        if !self.is_live_rigid_subject(site) {
+            return false;
+        }
+        let Some(destination) = relocation.teleport_destination() else {
+            return false;
+        };
+        let Some(mut body) = self
+            .world
+            .get_mut::<dynamic_definitions::DynamicDefinition>(self.subject)
+        else {
+            return false;
+        };
+        body.teleport(destination);
+        true
+    }
+
     fn queue_scripted_motion(
         &mut self,
         site: Site,
@@ -444,6 +632,10 @@ impl World for RoomScriptWorld<'_> {
     fn explosion_damage(&mut self, site: Site, target: u32, amount: f64) -> bool {
         self.ecs_explosion_damage(site, target, amount)
     }
+    fn viewer_team(&self, _site: Site) -> Option<i8> {
+        self.viewer_team
+    }
+
     fn entity_team(&self, site: Site, entity: u32) -> Option<i8> {
         self.ecs_entity_team(site, entity)
     }
@@ -460,6 +652,9 @@ impl World for RoomScriptWorld<'_> {
     }
     fn entity_hero(&self, site: Site, entity: u32) -> Option<u64> {
         self.ecs_entity_hero(site, entity)
+    }
+    fn hero_definition(&self, _site: Site, hero: u64) -> Option<u64> {
+        self.ecs_hero_definition(hero)
     }
     fn entity_knockback_scale(&self, site: Site, entity: u32) -> f64 {
         self.ecs_entity_knockback_scale(site, entity)
@@ -522,9 +717,10 @@ impl World for RoomScriptWorld<'_> {
         loadout: Option<u64>,
         tags: HitTags,
     ) -> bool {
-        self.ecs_queue_modify_health_with_instigator(
-            site, instigator, target, delta, impulse, loadout, tags,
-        )
+        (self.healing_allowed || delta <= 0.0)
+            && self.ecs_queue_modify_health_with_instigator(
+                site, instigator, target, delta, impulse, loadout, tags,
+            )
     }
     fn set_same_team_contact_suppressed(&mut self, site: Site, suppressed: bool) -> bool {
         self.ecs_set_same_team_contact_suppressed(site, suppressed)
@@ -651,7 +847,57 @@ impl World for RoomScriptWorld<'_> {
     fn ruleset(&mut self, id: u32) -> Option<Value> {
         self.ecs_ruleset(id)
     }
+    fn has_loaded_players(&self) -> Option<bool> {
+        if self.publication_subject()?.wire != crate::world::GAME_MODE_ENTITY {
+            return None;
+        }
+        let sample = self.world.get_resource::<RoomLoadingSample>()?;
+        Some(sample.loaded.iter().any(|&count| count > 0))
+    }
+
+    fn team_slots(&self, team: u8) -> Option<(usize, usize)> {
+        if self.publication_subject()?.wire != crate::world::GAME_MODE_ENTITY {
+            return None;
+        }
+        let sample = self.world.get_resource::<RoomLoadingSample>()?;
+        let i = usize::from(team);
+        Some((
+            *sample.loaded.get(i)?,
+            usize::from(sample.capacities.get(i).copied().flatten()?),
+        ))
+    }
+
+    fn ruleset_present(&self, id: u32) -> Option<bool> {
+        if self.publication_subject()?.wire != crate::world::GAME_MODE_ENTITY {
+            return None;
+        }
+        let rules = self.world.get_resource::<AreaModeRules>()?;
+        Some(
+            rules.0.contains_key(&id)
+                || self
+                    .world
+                    .get::<RoomPublicationRules>(self.subject)
+                    .is_some_and(|overrides| overrides.0.contains_key(&id)),
+        )
+    }
+
+    fn entity_ruleset(&mut self, entity: u32, id: u32) -> Option<Value> {
+        if entity != crate::world::GAME_MODE_ENTITY {
+            return None;
+        }
+        self.world
+            .get::<RoomPublicationRules>(self.subject)
+            .and_then(|rules| rules.0.get(&id).cloned())
+            .or_else(|| match self.world.get_resource::<AreaModeRules>() {
+                Some(rules) => rules.0.get(&id).cloned(),
+                None => self.graphs().mode_ruleset_value(self.mode(), 0, id),
+            })
+    }
+
     fn entity_variable(&mut self, entity: u32, id: u32) -> Option<Value> {
+        if dynamic_definitions::exists(self.world, entity).is_some() {
+            return crate::game_combat::definition_messages::variable(self.world, entity, id);
+        }
         self.ecs_entity_variable(entity, id)
     }
     fn position(&mut self, entity: u32) -> Option<[f64; 3]> {
@@ -666,6 +912,10 @@ impl World for RoomScriptWorld<'_> {
     fn authored_position(&mut self, entity: u32) -> Option<[f64; 3]> {
         self.ecs_authored_position(entity)
     }
+    fn point_in_placement_area(&self, area: u32, point: [f64; 3]) -> Option<bool> {
+        let areas = self.world.get_resource::<PlacementAreas>()?;
+        Some(areas.0.get(&area)?.contains(point))
+    }
     fn authored_forward(&self, entity: u32) -> Option<[f64; 3]> {
         self.ecs_authored_forward(entity)
     }
@@ -673,6 +923,23 @@ impl World for RoomScriptWorld<'_> {
         self.ecs_body_eye_position(entity)
     }
     fn body_hardpoint_position(&self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
+        self.ecs_body_hardpoint_position(entity, hardpoint)
+    }
+    fn body_hardpoint_frame(&self, entity: u32, hardpoint: u64) -> Option<[f64; 16]> {
+        self.ecs_body_hardpoint_frame(entity, hardpoint)
+    }
+    fn body_hardpoint_fallback_position(&self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
+        self.ecs_body_hardpoint_fallback_position(entity, hardpoint)
+    }
+
+    fn placement_hardpoint_position(&self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
+        if let Some(body) = dynamic_definitions::get(self.world, entity) {
+            return body.hardpoint(hardpoint);
+        }
+        self.pose()?
+            .model_hardpoints
+            .as_deref()
+            .filter(|model| model.has_reference_positions())?;
         self.ecs_body_hardpoint_position(entity, hardpoint)
     }
     fn body_bone_point(&mut self, entity: u32, bone: u64, local: [f64; 3]) -> Option<[f64; 3]> {
@@ -743,6 +1010,58 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<Option<SpatialRayHit>> {
         self.ecs_profiled_static_ray(site, origin, direction, max_distance, category)
     }
+    fn admits_profiled_radius_targets(&self, site: Site) -> bool {
+        self.publication_subject()
+            .is_some_and(|subject| subject.wire == site.entity)
+    }
+    fn placed_radius_sample(&self, site: Site, sample_ms: u64) -> Option<bool> {
+        self.publication_subject()
+            .filter(|subject| subject.wire == site.entity)?
+            .position?;
+        let captured = self
+            .world
+            .get::<RoomPublicationSample>(self.subject)
+            .map(|sample| sample.time_ms)
+            .or_else(|| {
+                self.spatial_frame()
+                    .map(RoomSpatialFrame::script_sample_time_ms)
+            });
+        // A room capture at the start of a frame is valid when the VM polls
+        // later in that frame. Deferred work must not read a future capture.
+        Some(captured.is_some_and(|captured| {
+            captured <= sample_ms && captured / FRAME_MS == sample_ms / FRAME_MS
+        }))
+    }
+    fn profiled_radius_targets(
+        &mut self,
+        site: Site,
+        sample_ms: u64,
+        center: [f64; 3],
+        radius: f64,
+        profile: u64,
+    ) -> Option<Vec<TrackedTarget>> {
+        self.admits_profiled_radius_targets(site).then_some(())?;
+        let frame = self.spatial_frame()?;
+        let frame_time = frame.script_sample_time_ms();
+        let expected = self
+            .world
+            .get::<components::RoomPublicationSample>(self.subject)
+            .map_or(frame_time, |sample| sample.time_ms);
+        (sample_ms == expected).then_some(())?;
+        frame.profiled_radius_targets(self.graphs(), site.entity, center, radius, profile)
+    }
+
+    fn entity_array_sample(&self, site: Site, sample_ms: u64) -> Option<bool> {
+        self.publication_subject()
+            .filter(|subject| subject.wire == site.entity)?;
+        Some(
+            self.world
+                .get::<components::RoomPublicationSample>(self.subject)?
+                .time_ms
+                == sample_ms,
+        )
+    }
+
     fn hook_pull_geometry(&self, site: Site) -> Option<HookPullGeometry> {
         self.ecs_hook_pull_geometry(site)
     }
@@ -760,6 +1079,9 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<Option<SpatialActorRayHit>> {
         self.ecs_spatial_actor_ray_cast(site, vm_frame, origin, direction, max_distance, targets)
     }
+    fn set_wall_contact_state(&mut self, site: Site, contact: bool) -> Option<bool> {
+        self.ecs_set_wall_contact_state(site, contact)
+    }
     fn movement_sample(&self, site: Site) -> Option<MovementSample> {
         self.ecs_movement_sample(site)
     }
@@ -770,6 +1092,12 @@ impl World for RoomScriptWorld<'_> {
         self.ecs_local_command_present(site)
     }
     fn native(&mut self, site: Site, config: &Json) -> Option<Value> {
+        if self.admits_rail_speed(site)
+            && crate::script_expr::native_shape(config, "STU_B182C5C9", None)
+        {
+            // Retail's native query returns the midpoint without a match balance record.
+            return Some(Value::Float(0.5));
+        }
         self.ecs_native(site, config)
     }
     fn native_uses_initial(&self, site: Site, config: &Json) -> bool {
@@ -790,6 +1118,15 @@ impl World for RoomScriptWorld<'_> {
     ) -> Option<u32> {
         self.ecs_add_health_pool(site, kind, maximum, current)
     }
+    fn add_timed_health_pool(
+        &mut self,
+        site: Site,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        self.ecs_add_timed_health_pool(site, kind, maximum, current)
+    }
     fn add_temporary_shield(
         &mut self,
         site: Site,
@@ -798,6 +1135,12 @@ impl World for RoomScriptWorld<'_> {
         stacked: bool,
     ) -> Option<u32> {
         self.ecs_add_temporary_shield(site, identifier, amount, stacked)
+    }
+    fn add_temporary_armour(&mut self, site: Site, identifier: u64, amount: f64) -> Option<u32> {
+        self.ecs_add_temporary_armour(site, identifier, amount)
+    }
+    fn temporary_armour_current(&self, site: Site, identifier: u64) -> Option<f64> {
+        self.ecs_temporary_armour_current(site, identifier)
     }
     fn temporary_shield_current(&self, site: Site, identifier: u64) -> Option<f64> {
         self.ecs_temporary_shield_current(site, identifier)
@@ -808,6 +1151,9 @@ impl World for RoomScriptWorld<'_> {
     fn health_pool_current(&self, site: Site, pool: u32) -> Option<f64> {
         self.ecs_health_pool_current(site, pool)
     }
+    fn drain_health_pool(&mut self, site: Site, pool: u32, amount: f64) -> Option<f64> {
+        self.ecs_drain_health_pool(site, pool, amount)
+    }
     fn remove_health_pool(&mut self, site: Site, pool: u32) -> Option<f64> {
         self.ecs_remove_health_pool(site, pool)
     }
@@ -815,10 +1161,32 @@ impl World for RoomScriptWorld<'_> {
         self.ecs_add_wave_health(site, amount)
     }
     fn has_target_tag(&self, site: Site, entity: u32, tag: u64) -> Option<bool> {
+        if self.admits_dynamic_definition_source(site) {
+            if let Some(present) = dynamic_definitions::has_tag(self.world, entity, tag) {
+                return Some(present);
+            }
+        }
         self.ecs_has_target_tag(site, entity, tag)
     }
     fn combat_targets(&self, site: Site, config: &Json) -> Option<Vec<u32>> {
         self.ecs_combat_targets(site, config)
+    }
+    fn admits_target_tag_action(&self, site: Site) -> bool {
+        self.admits_dynamic_definition_source(site)
+    }
+    fn add_target_tag(&mut self, site: Site, entity: u32, tag: u64) -> bool {
+        self.admits_dynamic_definition_source(site)
+            && dynamic_definitions::set_tag(self.world, entity, tag, true)
+    }
+    fn remove_target_tag(&mut self, site: Site, entity: u32, tag: u64) -> bool {
+        self.admits_dynamic_definition_source(site)
+            && dynamic_definitions::set_tag(self.world, entity, tag, false)
+    }
+    fn live_tag_targets(&self, site: Site, tag: u64) -> Option<Vec<u32>> {
+        if !self.admits_dynamic_definition_source(site) {
+            return None;
+        }
+        dynamic_definitions::live_targets(self.world, tag)
     }
     fn static_target(&self, tag: u64) -> Option<u32> {
         self.ecs_static_target(tag)
@@ -828,6 +1196,53 @@ impl World for RoomScriptWorld<'_> {
     }
     fn tagged_placements(&self, site: Site, tag: u64) -> Option<&[u32]> {
         self.ecs_tagged_placements(site, tag)
+    }
+    fn tagged_collection_placements(&self, site: Site, tag: u64) -> Option<Vec<u32>> {
+        self.ecs_tagged_collection_placements(site, tag)
+    }
+    fn tagged_scene_placements(&self, site: Site, tag: u64) -> Option<Vec<u32>> {
+        self.publication_subject()
+            .filter(|subject| subject.wire == site.entity)?;
+        let placements = self.world.get_resource::<RoomTaggedPlacements>()?;
+        Some(
+            placements
+                .by_tag
+                .get(&tag)
+                .into_iter()
+                .flat_map(|placements| placements.iter().copied())
+                .collect(),
+        )
+    }
+    fn tagged_placement_targets(
+        &self,
+        site: Site,
+        tag: u64,
+        center: [f64; 3],
+        radius: f64,
+    ) -> Option<Vec<u32>> {
+        self.publication_subject()
+            .filter(|subject| subject.wire == site.entity)?;
+        let placements = self.world.get_resource::<RoomTaggedPlacements>()?;
+        let radius_squared = radius * radius;
+        Some(
+            placements
+                .by_tag
+                .get(&tag)
+                .into_iter()
+                .flatten()
+                .filter_map(|&entity| {
+                    let distance_squared = placements
+                        .poses
+                        .get(&entity)?
+                        .position
+                        .iter()
+                        .zip(center)
+                        .map(|(coordinate, center)| (coordinate - center).powi(2))
+                        .sum::<f64>();
+                    (distance_squared <= radius_squared).then_some(entity)
+                })
+                .collect(),
+        )
     }
     fn participant_targets(&self, site: Site, filter: &Json) -> Option<Vec<u32>> {
         self.ecs_participant_targets(site, filter)
@@ -860,6 +1275,15 @@ impl World for RoomScriptWorld<'_> {
     }
     fn entities_hostile(&self, site: Site, source: u32, target: u32, option: bool) -> Option<bool> {
         self.ecs_entities_hostile(site, source, target, option)
+    }
+    fn entities_friendly(
+        &self,
+        site: Site,
+        source: u32,
+        target: u32,
+        option: bool,
+    ) -> Option<bool> {
+        self.ecs_entities_friendly(site, source, target, option)
     }
     fn settled_entities_hostile(
         &self,
@@ -894,6 +1318,37 @@ impl World for RoomScriptWorld<'_> {
     fn room_body_generation(&self, wire: u32) -> Option<u64> {
         self.ecs_room_body_generation(wire)
     }
+    fn persistent_message_policy(
+        &self,
+        site: Site,
+    ) -> Option<crate::script_init::PersistentMessagePolicy> {
+        self.ecs_persistent_message_policy(site)
+    }
+    fn persistent_message_identity(&self, entity: u32) -> Option<u64> {
+        self.ecs_persistent_message_identity(entity)
+    }
+    fn publish_persistent_message(
+        &mut self,
+        site: Site,
+        sender: crate::script_init::PersistentMessageSender,
+    ) -> bool {
+        self.ecs_publish_persistent_message(site, sender)
+    }
+    fn clear_persistent_message(
+        &mut self,
+        site: Site,
+        token: crate::script_init::PersistentMessageToken,
+    ) -> bool {
+        self.ecs_clear_persistent_message(site, token)
+    }
+    fn persistent_message_candidates(
+        &self,
+        site: Site,
+        topic: u32,
+        flags: u32,
+    ) -> Option<Vec<crate::script_init::PersistentMessageSender>> {
+        self.ecs_persistent_message_candidates(site, topic, flags)
+    }
     fn queue_room_message(&mut self, site: Site, target: u32, message: RoomMessage) -> bool {
         self.ecs_queue_room_message(site, target, message)
     }
@@ -910,6 +1365,9 @@ impl World for RoomScriptWorld<'_> {
     }
     fn actor_voice_available(&self, site: Site) -> bool {
         self.ecs_actor_voice_available(site)
+    }
+    fn native_model_animation_lifecycle(&self, site: Site) -> bool {
+        self.ecs_native_model_animation_lifecycle(site)
     }
     fn animation_duration(
         &mut self,
@@ -941,6 +1399,18 @@ impl World for RoomScriptWorld<'_> {
             site, criterion, speaker, subject, audience, choose,
         )
     }
+    fn placement_session_actors(&self, source: Site) -> Option<Vec<u32>> {
+        let sample = self.placement_sample(source)?;
+        Some(
+            sample
+                .spatial
+                .candidates()
+                .iter()
+                .map(|actor| actor.entity)
+                .collect(),
+        )
+    }
+
     fn send_message(
         &mut self,
         source: Site,
@@ -959,9 +1429,34 @@ impl World for RoomScriptWorld<'_> {
     fn select_landing(&mut self, site: Site) -> LandingSelection {
         self.ecs_select_landing(site)
     }
+    fn samples_room_publications(&self) -> bool {
+        self.publication_subject().is_some()
+    }
+
+    fn samples_synchronized_room_publication(&self, topic: u64) -> bool {
+        self.synchronized_publication == Some(topic)
+    }
+
+    fn admits_graph_node(&self, _: Site, node: &crate::script_graph::Node) -> bool {
+        self.world
+            .get::<ExternalPlacementContact>(self.subject)
+            .is_none()
+            || !matches!(
+                node.class.as_str(),
+                "STU_913C09E4" | "STUStatescriptStateCreateEntity" | "STU_E3CEF6B9"
+            )
+    }
+
+    fn nested_graph_scope(&self, graph: u32) -> Option<Arc<BTreeSet<u16>>> {
+        self.nested_graph_scopes?.get(&graph).cloned()
+    }
+
     fn admits_generic_player_runtime(&self, site: Site) -> bool {
-        self.subject_comp()
-            .is_some_and(|s| s.admits_generic_player_runtime(site))
+        self.publication_subject()
+            .is_some_and(|s| s.wire == site.entity)
+            || self
+                .subject_comp()
+                .is_some_and(|s| s.admits_generic_player_runtime(site))
     }
     fn write_foreign_entity_variable(
         &mut self,

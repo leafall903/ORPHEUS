@@ -7,6 +7,18 @@ pub const LEAVE_GRACE: Duration = Duration::from_secs(1);
 
 pub const TICK_PERIOD: Duration = Duration::from_millis(crate::script_runtime::FRAME_MS);
 pub const SEND_EVERY: u32 = 3;
+/// Small live rooms (`<= 4` human peers) stream world frames at full 62.5 Hz.
+pub const SMALL_LOBBY_FULL_RATE_PEERS: usize = 4;
+
+pub const fn should_send_world_frame(
+    clock_send_world: bool,
+    human_peers: usize,
+    high_rate_motion: bool,
+) -> bool {
+    clock_send_world
+        || (human_peers > 0 && human_peers <= SMALL_LOBBY_FULL_RATE_PEERS)
+        || high_rate_motion
+}
 pub const FIRST_TICK: u32 = 1000;
 pub const MAX_LEASE_FRAME: u32 = u32::MAX - 2 * (1 << 22);
 const CLOCK_DRAIN_TICKS: u32 = (HANDOFF_TIME.as_millis() + LEAVE_GRACE.as_millis())
@@ -184,5 +196,15 @@ mod tests {
         assert!(!clock.renew_if_idle(false, true));
         assert!(clock.renew_if_idle(false, false));
         assert_eq!(clock, GameClock::default());
+    }
+
+    #[test]
+    fn small_lobbies_and_high_rate_motion_unlock_full_rate_sync() {
+        assert!(!should_send_world_frame(false, 0, false));
+        assert!(should_send_world_frame(false, 1, false));
+        assert!(should_send_world_frame(false, 4, false));
+        assert!(!should_send_world_frame(false, 5, false));
+        assert!(should_send_world_frame(false, 5, true));
+        assert!(should_send_world_frame(true, 12, false));
     }
 }

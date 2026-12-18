@@ -1,6 +1,18 @@
 use super::*;
 
 impl Bot {
+    /// Match the player mover's next-frame activation and retirement semantics.
+    pub(crate) fn track_movement_modifiers(
+        &mut self,
+        frame: u32,
+        active: &std::collections::BTreeMap<
+            crate::mover_modifiers::ModifierKey,
+            crate::mover_modifiers::Modifier,
+        >,
+    ) {
+        self.script_modifiers.track(frame, active);
+    }
+
     pub(crate) fn queue_status_velocity_changes(
         &mut self,
         changes: Vec<(u32, crate::mover::VelocityChange)>,
@@ -44,6 +56,9 @@ impl Bot {
     }
 
     /// Consume combat impulses before AI steering, including for stationary actors.
+    /// Catches up across skipped server ticks (`CATCH_UP` bounded) so airborne
+    /// knocked-back actors always integrate gravity smoothly to the ground instead
+    /// of stalling mid-air during scheduling hiccups.
     pub(crate) fn step_combat_motion(
         &mut self,
         tick: u32,
@@ -56,6 +71,52 @@ impl Bot {
         if self.combat_motion_tick == Some(tick) {
             return true;
         }
+        let earliest_due = self
+            .velocity_changes
+            .iter()
+            .map(|&(due, _)| due)
+            .filter(|&due| due <= tick)
+            .min();
+        let start_prev = match (self.combat_motion_tick, earliest_due) {
+            (Some(prev), _) => prev,
+            (None, Some(due)) => due.saturating_sub(1),
+            (None, None) => return false,
+        };
+        let ticks = tick.saturating_sub(start_prev).clamp(1, CATCH_UP);
+        let start = tick.saturating_sub(ticks - 1);
+        let mut stepped_any = false;
+        for at in start..=tick {
+            if !self.step_combat_motion_tick(at, settings, ground) {
+                if self.velocity_changes.iter().any(|&(due, _)| due <= tick) {
+                    continue;
+                }
+                if stepped_any && at < tick {
+                    // Landed and settled mid-catch-up; hand remaining ticks to AI steering.
+                    return false;
+                }
+                return stepped_any;
+            }
+            stepped_any = true;
+        }
+        stepped_any
+    }
+
+    fn step_combat_motion_tick(
+        &mut self,
+        tick: u32,
+        settings: &MoverSettings,
+        ground: &mut impl FnMut(f64, f64, f64, f64) -> Option<f64>,
+    ) -> bool {
+        if self.dead || !self.has_combat_motion() {
+            return false;
+        }
+        if self.combat_motion_tick == Some(tick) {
+            return true;
+        }
+        let base_settings = settings;
+        let active = self.script_modifiers.at(tick);
+        let settings = active.settings(base_settings);
+        let settings = &settings;
         let mut velocity = self.velocity;
         let continuing = self.combat_motion_tick.is_some()
             && (velocity != [0.0; 3] || (self.movement_flags & IN_AIR) != 0);
@@ -543,6 +604,48 @@ impl Bot {
         self.walk_to(tick, target, speed, true, false);
     }
 
+    /// Sweep an authored body drive directly; pathfinding and walking inputs
+    /// must not redirect a forced pull around obstacles or reject it as stunned.
+    pub(crate) fn follow_script_move(
+        &mut self,
+        tick: u32,
+        destination: [f64; 3],
+        speed: f64,
+    ) -> Option<crate::script_init::MoveOutcome> {
+        use crate::script_init::MoveOutcome;
+        self.script_move_active = true;
+        if self.dead || self.collision.is_none() {
+            return Some(MoveOutcome::Blocked);
+        }
+        if self.combat_motion_tick == Some(tick) {
+            return None;
+        }
+        self.walk_route = None;
+        let distance = |point: [f64; 3]| {
+            (destination[0] - point[0])
+                .hypot(destination[1] - point[1])
+                .hypot(destination[2] - point[2])
+        };
+        let before = distance(self.position);
+        self.walk_to(tick, destination, speed, false, false);
+        let remaining = distance(self.position);
+        // Use the owner mover's 1/1024 m completion precision and measured
+        // solver progress, so a blocked capsule cannot keep the state alive.
+        if remaining <= 1.0 / 1024.0 {
+            Some(MoveOutcome::Arrived)
+        } else if before - remaining < 1.0 / 2048.0 {
+            Some(MoveOutcome::Blocked)
+        } else {
+            None
+        }
+    }
+
+    pub(crate) fn end_script_move(&mut self, tick: u32) {
+        if std::mem::take(&mut self.script_move_active) {
+            self.stop_objective(tick);
+        }
+    }
+
     pub(crate) fn follow_walk_request(
         &mut self,
         tick: u32,
@@ -612,11 +715,38 @@ impl Bot {
         }
         let dt = TICK_PERIOD.as_secs_f64();
         let fraction = (speed * dt / distance).min(1.0);
-        let mut intended = [
-            start[0] + x * fraction,
-            start[1] + y * fraction,
-            start[2] + z * fraction,
-        ];
+        let requested = [x * fraction, y * fraction, z * fraction];
+        let planned_yaw = if face_target && (x != 0.0 || z != 0.0) {
+            if smooth_turn {
+                s16(self.yaw
+                    + s16(heading([x, z]) - self.yaw).clamp(-TURN_RATE * dt, TURN_RATE * dt))
+            } else {
+                heading([x, z])
+            }
+        } else {
+            self.yaw
+        };
+        let (planar, modified) =
+            self.controlled_walk_displacement(tick, planned_yaw, [requested[0], requested[2]]);
+        let horizontal_req = requested[0].hypot(requested[2]);
+        let vertical_scale = if modified && horizontal_req > EPSILON {
+            planar[0].hypot(planar[1]) / horizontal_req
+        } else {
+            1.0
+        };
+        let mut intended = if modified {
+            [
+                start[0] + planar[0],
+                start[1] + requested[1] * vertical_scale,
+                start[2] + planar[1],
+            ]
+        } else {
+            [
+                start[0] + requested[0],
+                start[1] + requested[1],
+                start[2] + requested[2],
+            ]
+        };
         if self
             .velocity_changes
             .iter()
@@ -736,7 +866,9 @@ impl Bot {
             throttles: self.held,
             input_frame,
             input_throttles: self.last_held,
-            gravity: GRAVITY_SCALE,
+            gravity: crate::mover_modifiers::narrow(
+                GRAVITY_SCALE * self.script_modifiers.at(tick).intent(11, 1.0),
+            ),
             ..Movement::default()
         }
     }

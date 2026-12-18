@@ -33,6 +33,7 @@ struct Pool {
     id: u32,
     maximum: f64,
     current: f64,
+    temporary: bool,
 }
 
 impl Pool {
@@ -41,17 +42,25 @@ impl Pool {
     }
 
     fn wire(&self) -> [u8; 20] {
-        pool(
+        let mut bytes = pool(
             self.id,
             self.kind() as u32,
             self.maximum as f32,
             self.current as f32,
-        )
+        );
+        if self.temporary {
+            if self.kind() == PoolKind::Armour as usize {
+                bytes[18] = 1;
+            } else if self.kind() == SHIELDS_POOL {
+                bytes[17] = 0;
+            }
+        }
+        bytes
     }
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct ShieldGrant {
+struct TemporaryGrant {
     handles: Vec<u32>,
     maximum: f64,
     current: f64,
@@ -59,19 +68,23 @@ struct ShieldGrant {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-struct TemporaryShield {
+struct TemporaryPool {
+    kind: PoolKind,
     identifier: u64,
     field: usize,
-    grants: Vec<ShieldGrant>,
+    grants: Vec<TemporaryGrant>,
 }
 
-impl TemporaryShield {
+impl TemporaryPool {
     fn amount(&self, maximum: bool) -> f64 {
         self.grants
             .iter()
             .map(|grant| {
                 // The state can still observe a depleted grant before cleanup.
-                if !maximum || (grant.stacked && grant.current == 0.0) {
+                if !maximum
+                    || self.kind == PoolKind::Armour
+                    || (grant.stacked && grant.current == 0.0)
+                {
                     grant.current
                 } else {
                     grant.maximum
@@ -101,20 +114,40 @@ impl TemporaryShield {
         } else {
             0
         };
-        pool(
+        let mut bytes = pool(
             id,
-            SHIELDS_POOL as u32,
+            self.kind as u32,
             maximum as f32,
             self.amount(false) as f32,
-        )
+        );
+        if self.kind == PoolKind::Armour {
+            bytes[18] = 1;
+        } else if self.kind == PoolKind::Shields {
+            bytes[17] = 0;
+        }
+        bytes
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ArmorRule {
+    #[default]
+    Standard,
+    Beam,
+    Ignore,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct DamageOptions {
+    pub armor_rule: ArmorRule,
+    pub health_floor: Option<f64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Vitals {
     pools: Vec<Pool>,
-    temporary_shields: Vec<TemporaryShield>,
-    // Preserve explicit zero rows for previously advertised named shields.
+    named_pools: Vec<TemporaryPool>,
+    // Preserve explicit zero rows for previously advertised named pools.
     temporary_fields: u64,
     wave_health: Option<u32>,
     last_id: u32,
@@ -154,7 +187,7 @@ impl Vitals {
     pub(crate) fn empty() -> Self {
         Self {
             pools: Vec::new(),
-            temporary_shields: Vec::new(),
+            named_pools: Vec::new(),
             temporary_fields: 0,
             wave_health: None,
             last_id: 0,
@@ -165,6 +198,25 @@ impl Vitals {
     }
 
     pub(crate) fn add_pool(&mut self, kind: PoolKind, maximum: f64, current: f64) -> Option<u32> {
+        self.create_pool(kind, maximum, current, false)
+    }
+
+    pub(crate) fn add_timed_pool(
+        &mut self,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+    ) -> Option<u32> {
+        self.create_pool(kind, maximum, current, true)
+    }
+
+    fn create_pool(
+        &mut self,
+        kind: PoolKind,
+        maximum: f64,
+        current: f64,
+        temporary: bool,
+    ) -> Option<u32> {
         if !(0.0..=f64::from(f32::MAX)).contains(&maximum) || !(0.0..=maximum).contains(&current) {
             return None;
         }
@@ -179,6 +231,7 @@ impl Vitals {
                 id,
                 maximum,
                 current,
+                temporary,
             },
         );
         self.last_id = id;
@@ -192,14 +245,25 @@ impl Vitals {
         self.pools
             .binary_search_by_key(&field, |pool| pool.field)
             .is_ok()
-            || self
-                .temporary_shields
-                .iter()
-                .any(|shield| shield.field == field)
+            || self.named_pools.iter().any(|pool| pool.field == field)
     }
 
     pub(crate) fn add_temporary_shield(
         &mut self,
+        identifier: u64,
+        amount: f64,
+        stacked: bool,
+    ) -> Option<u32> {
+        self.add_named_pool(PoolKind::Shields, identifier, amount, stacked)
+    }
+
+    pub(crate) fn add_temporary_armour(&mut self, identifier: u64, amount: f64) -> Option<u32> {
+        self.add_named_pool(PoolKind::Armour, identifier, amount, true)
+    }
+
+    fn add_named_pool(
+        &mut self,
+        kind: PoolKind,
         identifier: u64,
         amount: f64,
         stacked: bool,
@@ -212,14 +276,14 @@ impl Vitals {
             return None;
         }
         let existing = self
-            .temporary_shields
+            .named_pools
             .iter()
-            .position(|shield| shield.identifier == identifier);
+            .position(|pool| pool.kind == kind && pool.identifier == identifier);
         let id = self.last_id.checked_add(1)?;
         if let Some(index) = existing {
-            let shield = &mut self.temporary_shields[index];
+            let pool = &mut self.named_pools[index];
             if !stacked {
-                if let Some(grant) = shield.grants.iter_mut().find(|grant| !grant.stacked) {
+                if let Some(grant) = pool.grants.iter_mut().find(|grant| !grant.stacked) {
                     // Each scope gets its own lifetime handle for the shared
                     // balance without changing its capacity or current value.
                     grant.handles.push(id);
@@ -227,7 +291,7 @@ impl Vitals {
                     return Some(id);
                 }
             }
-            if shield.amount(true) + amount > f64::from(f32::MAX) {
+            if pool.amount(true) + amount > f64::from(f32::MAX) {
                 return None;
             }
         }
@@ -235,20 +299,19 @@ impl Vitals {
             index
         } else {
             if self
-                .temporary_shields
+                .named_pools
                 .iter()
-                .any(|shield| shield.identifier as u32 == identifier as u32)
+                .any(|pool| pool.kind == kind && pool.identifier as u32 == identifier as u32)
             {
                 return None;
             }
-            let first = SHIELDS_POOL * POOLS;
+            let first = kind as usize * POOLS;
             let field = (first + 1..first + POOLS).find(|&field| !self.field_occupied(field))?;
-            let index = self
-                .temporary_shields
-                .partition_point(|shield| shield.field < field);
-            self.temporary_shields.insert(
+            let index = self.named_pools.partition_point(|pool| pool.field < field);
+            self.named_pools.insert(
                 index,
-                TemporaryShield {
+                TemporaryPool {
+                    kind,
                     identifier,
                     field,
                     grants: Vec::new(),
@@ -258,45 +321,61 @@ impl Vitals {
             self.used |= 1 << field;
             index
         };
-        let shield = &mut self.temporary_shields[index];
-        shield.grants.push(ShieldGrant {
+        let pool = &mut self.named_pools[index];
+        pool.grants.push(TemporaryGrant {
             handles: vec![id],
             maximum: amount,
             current: amount,
             stacked,
         });
         self.last_id = id;
-        self.changed |= 1 << shield.field;
+        self.changed |= 1 << pool.field;
         Some(id)
     }
 
     pub(crate) fn temporary_shield_current(&self, identifier: u64) -> f64 {
-        self.temporary_shields
+        self.named_pool_current(PoolKind::Shields, identifier)
+    }
+
+    pub(crate) fn named_pool_current(&self, kind: PoolKind, identifier: u64) -> f64 {
+        self.named_pools
             .iter()
-            .find(|shield| shield.identifier == identifier)
-            .map_or(0.0, |shield| shield.amount(false))
+            .find(|pool| pool.kind == kind && pool.identifier == identifier)
+            .map_or(0.0, |pool| pool.amount(false))
     }
 
     /// Return the named pool's remaining shields after a pool-local drain.
     pub(crate) fn drain_temporary_shield(&mut self, identifier: u64, mut amount: f64) -> f64 {
-        let Some(shield) = self
-            .temporary_shields
+        let Some(pool) = self
+            .named_pools
             .iter_mut()
-            .find(|shield| shield.identifier == identifier)
+            .find(|pool| pool.kind == PoolKind::Shields && pool.identifier == identifier)
         else {
             return 0.0;
         };
-        if amount.is_finite() && amount > 0.0 && shield.drain(&mut amount) > 0.0 {
-            self.changed |= 1 << shield.field;
+        if amount.is_finite() && amount > 0.0 && pool.drain(&mut amount) > 0.0 {
+            self.changed |= 1 << pool.field;
         }
-        shield.amount(false)
+        pool.amount(false)
     }
 
     /// End all named grants and retain the slot history needed to publish clears.
-    pub(crate) fn clear_temporary_shields(&mut self) {
-        for shield in self.temporary_shields.drain(..) {
-            self.changed |= 1 << shield.field;
+    pub(crate) fn clear_named_pools(&mut self) {
+        for pool in self.named_pools.drain(..) {
+            self.changed |= 1 << pool.field;
         }
+    }
+
+    pub(crate) fn drain_pool(&mut self, id: u32, amount: f64) -> Option<f64> {
+        if !amount.is_finite() || amount < 0.0 {
+            return None;
+        }
+        let pool = self.pools.iter_mut().find(|pool| pool.id == id)?;
+        if amount > 0.0 && pool.current > 0.0 {
+            pool.current = (pool.current - amount).max(0.0);
+            self.changed |= 1 << pool.field;
+        }
+        Some(pool.current)
     }
 
     pub(crate) fn pool_current(&self, id: u32) -> Option<f64> {
@@ -305,9 +384,9 @@ impl Vitals {
             .find(|pool| pool.id == id)
             .map(|pool| pool.current)
             .or_else(|| {
-                self.temporary_shields
+                self.named_pools
                     .iter()
-                    .flat_map(|shield| &shield.grants)
+                    .flat_map(|pool| &pool.grants)
                     .find(|grant| grant.handles.contains(&id))
                     .map(|grant| grant.current)
             })
@@ -331,34 +410,33 @@ impl Vitals {
             self.changed |= 1 << pool.field;
             return Some(pool.current);
         }
-        let (shield_index, grant_index, handle_index) = self
-            .temporary_shields
+        let (pool_index, grant_index, handle_index) = self
+            .named_pools
             .iter()
             .enumerate()
-            .find_map(|(shield_index, shield)| {
-            shield
-                .grants
-                .iter()
-                .enumerate()
-                .find_map(|(grant_index, grant)| {
-                    grant
-                        .handles
-                        .iter()
-                        .position(|&handle| handle == id)
-                        .map(|handle_index| (shield_index, grant_index, handle_index))
-                })
-        })?;
-        let shield = &mut self.temporary_shields[shield_index];
-        let grant = &mut shield.grants[grant_index];
+            .find_map(|(pool_index, pool)| {
+                pool.grants
+                    .iter()
+                    .enumerate()
+                    .find_map(|(grant_index, grant)| {
+                        grant
+                            .handles
+                            .iter()
+                            .position(|&handle| handle == id)
+                            .map(|handle_index| (pool_index, grant_index, handle_index))
+                    })
+            })?;
+        let pool = &mut self.named_pools[pool_index];
+        let grant = &mut pool.grants[grant_index];
         grant.handles.swap_remove(handle_index);
         let current = grant.current;
         if !grant.handles.is_empty() {
             return Some(current);
         }
-        shield.grants.remove(grant_index);
-        self.changed |= 1 << shield.field;
-        if shield.grants.is_empty() {
-            self.temporary_shields.remove(shield_index);
+        pool.grants.remove(grant_index);
+        self.changed |= 1 << pool.field;
+        if pool.grants.is_empty() {
+            self.named_pools.remove(pool_index);
         }
         Some(current)
     }
@@ -374,7 +452,7 @@ impl Vitals {
     fn total_amount(&self, maximum: bool) -> f64 {
         self.amount(None, maximum)
             + self
-                .temporary_shields
+                .named_pools
                 .iter()
                 .map(|shield| shield.amount(maximum))
                 .sum::<f64>()
@@ -393,66 +471,120 @@ impl Vitals {
     }
 
     pub fn damage(&mut self, amount: f64, source: Death) -> Damage {
+        self.damage_with_tags(amount, source, &crate::script_init::HitTags::EMPTY)
+    }
+
+    pub(crate) fn damage_with_tags(
+        &mut self,
+        amount: f64,
+        source: Death,
+        tags: &crate::script_init::HitTags,
+    ) -> Damage {
+        self.damage_with_options(amount, source, tags, DamageOptions::default())
+    }
+
+    pub(crate) fn damage_with_options(
+        &mut self,
+        amount: f64,
+        source: Death,
+        tags: &crate::script_init::HitTags,
+        options: DamageOptions,
+    ) -> Damage {
         if self.death.is_some() || !amount.is_finite() || amount <= 0.0 {
+            return Damage::default();
+        }
+        let min_total = options
+            .health_floor
+            .filter(|floor| floor.is_finite() && *floor > 0.0)
+            .map(|floor| floor.min(self.maximum()));
+        let mut floor_room =
+            min_total.map_or(f64::INFINITY, |floor| (self.total() - floor).max(0.0));
+        if floor_room <= 0.0 {
             return Damage::default();
         }
         let mut left = amount;
         let mut dealt = 0.0;
         let mut named_pool_losses = Vec::new();
-        for shield in &mut self.temporary_shields {
-            let taken = shield.drain(&mut left);
-            if taken > 0.0 {
-                self.changed |= 1 << shield.field;
-                dealt += taken;
-                named_pool_losses.push(NamedPoolLoss {
-                    identifier: shield.identifier,
-                    amount: taken,
-                });
-            }
-            if left <= 0.0 {
+        let shields_only = tags.restricts_damage_to_shields();
+        'damage: for kind in DAMAGE_ORDER {
+            if shields_only && kind != PoolKind::Shields {
                 break;
             }
-        }
-        'damage: for kind in DAMAGE_ORDER {
+            if kind == PoolKind::Armour
+                && (self
+                    .named_pools
+                    .iter()
+                    .any(|pool| pool.kind == kind && pool.amount(false) > 0.0)
+                    || self
+                        .pools
+                        .iter()
+                        .any(|pool| pool.kind() == kind as usize && pool.current > 0.0))
+            {
+                left = match options.armor_rule {
+                    ArmorRule::Standard => (left - ARMOUR_BLOCK).max(left / 2.0),
+                    ArmorRule::Beam => left * 0.7,
+                    ArmorRule::Ignore => left,
+                };
+            }
+            left = left.min(floor_room);
+            if left <= 0.0 {
+                break 'damage;
+            }
+            for pool in self.named_pools.iter_mut().filter(|pool| pool.kind == kind) {
+                let mut step = left.min(floor_room);
+                let taken = pool.drain(&mut step);
+                if taken > 0.0 {
+                    left -= taken;
+                    floor_room = (floor_room - taken).max(0.0);
+                    self.changed |= 1 << pool.field;
+                    dealt += taken;
+                    named_pool_losses.push(NamedPoolLoss {
+                        identifier: pool.identifier,
+                        amount: taken,
+                    });
+                }
+                if left <= 0.0 || floor_room <= 0.0 {
+                    break 'damage;
+                }
+            }
             if kind == PoolKind::Health {
                 if let Some(id) = self.wave_health {
                     if let Some(bonus) = self.pools.iter_mut().find(|pool| pool.id == id) {
-                        let taken = left.min(bonus.current);
+                        let taken = left.min(floor_room).min(bonus.current);
                         if taken > 0.0 {
                             bonus.current -= taken;
                             self.changed |= 1 << bonus.field;
                             left -= taken;
+                            floor_room = (floor_room - taken).max(0.0);
                             dealt += taken;
                         }
                     }
                 }
             }
-            let mut reduce_armour = kind == PoolKind::Armour;
-            for pool in self
-                .pools
-                .iter_mut()
-                .filter(|pool| pool.kind() == kind as usize)
-            {
-                if left <= 0.0 {
-                    break 'damage;
-                }
-                if pool.current == 0.0 {
-                    continue;
-                }
-                if reduce_armour {
-                    left = (left - ARMOUR_BLOCK).max(left / 2.0);
-                    reduce_armour = false;
-                }
-                let taken = left.min(pool.current);
-                if taken > 0.0 {
-                    pool.current -= taken;
-                    self.changed |= 1 << pool.field;
-                    left -= taken;
-                    dealt += taken;
+            for temporary in [true, false] {
+                for pool in self
+                    .pools
+                    .iter_mut()
+                    .filter(|pool| pool.kind() == kind as usize && pool.temporary == temporary)
+                {
+                    if left <= 0.0 || floor_room <= 0.0 {
+                        break 'damage;
+                    }
+                    let taken = left.min(floor_room).min(pool.current);
+                    if taken > 0.0 {
+                        pool.current -= taken;
+                        self.changed |= 1 << pool.field;
+                        left -= taken;
+                        floor_room = (floor_room - taken).max(0.0);
+                        dealt += taken;
+                    }
                 }
             }
         }
-        let killed = dealt > 0.0 && self.amount(Some(PoolKind::Health), false) <= DEATH_EPSILON;
+        let killed = min_total.is_none()
+            && !shields_only
+            && dealt > 0.0
+            && self.amount(Some(PoolKind::Health), false) <= DEATH_EPSILON;
         if killed {
             for pool in self
                 .pools
@@ -464,7 +596,7 @@ impl Vitals {
                     self.changed |= 1 << pool.field;
                 }
             }
-            self.clear_temporary_shields();
+            self.clear_named_pools();
             self.death = Some(source);
         }
         Damage {
@@ -480,7 +612,7 @@ impl Vitals {
         }
         let mut left = amount;
         let mut healed = 0.0;
-        for pool in &mut self.pools {
+        for pool in self.pools.iter_mut().filter(|pool| !pool.temporary) {
             if left <= 0.0 {
                 break;
             }
@@ -502,7 +634,7 @@ impl Vitals {
         for pool in self
             .pools
             .iter_mut()
-            .filter(|pool| pool.kind() == SHIELDS_POOL)
+            .filter(|pool| pool.kind() == SHIELDS_POOL && !pool.temporary)
         {
             let current = pool.current;
             let restored = (current + amount).min(pool.maximum);
@@ -560,12 +692,21 @@ impl Vitals {
                 if let Ok(index) = self.pools.binary_search_by_key(&field, |pool| pool.field) {
                     self.pools[index].wire()
                 } else if self.temporary_fields & (1 << field) != 0 {
-                    self.temporary_shields
+                    self.named_pools
                         .iter()
                         .find(|shield| shield.field == field)
                         .map_or_else(
-                            || pool(0, SHIELDS_POOL as u32, 0.0, 0.0),
-                            TemporaryShield::wire,
+                            || {
+                                let kind = field / POOLS;
+                                let mut clear = pool(0, kind as u32, 0.0, 0.0);
+                                if kind == PoolKind::Armour as usize {
+                                    clear[18] = 1;
+                                } else if kind == SHIELDS_POOL {
+                                    clear[17] = 0;
+                                }
+                                clear
+                            },
+                            TemporaryPool::wire,
                         )
                 } else {
                     [0; 20]
@@ -585,6 +726,158 @@ mod tests {
         frame: 1042,
         killer: 9,
     };
+
+    #[test]
+    fn tagged_shield_damage_cannot_spill_into_armour_or_health() {
+        use crate::script_init::HitTags;
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/behavior/tagged-shield-damage-v1.json"
+        ))
+        .unwrap();
+        let input = &contract["input"];
+        let amount = |key: &str| input[key].as_f64().unwrap();
+        let tags = |key: &str| {
+            let mut result = HitTags::EMPTY;
+            for value in input[key].as_array().unwrap() {
+                assert!(result.push(orpheus_core::parse_guid(value.as_str().unwrap()).unwrap()));
+            }
+            result
+        };
+        let restriction = tags("shield_hit_tags");
+        let mut body = Vitals::with_current_health(
+            amount("health"),
+            amount("armour"),
+            amount("shields"),
+            amount("current_health"),
+        );
+        let shield = 0x0d80_0000_0000_3310;
+        let armour = 0x0d80_0000_0000_3311;
+        let named = body
+            .add_temporary_shield(shield, amount("named_shields"), true)
+            .unwrap();
+        let timed = body
+            .add_timed_pool(
+                PoolKind::Shields,
+                amount("timed_shields"),
+                amount("timed_shields"),
+            )
+            .unwrap();
+        let rally = body
+            .add_temporary_armour(armour, amount("temporary_armour"))
+            .unwrap();
+        let first = body.damage_with_tags(amount("partial_hit"), HIT, &restriction);
+        assert_eq!(first.dealt, amount("partial_hit"));
+        assert_eq!(
+            first.named_pool_losses,
+            [NamedPoolLoss {
+                identifier: shield,
+                amount: amount("named_shields")
+            }]
+        );
+        assert_eq!(
+            (body.pool_current(named), body.pool_current(timed)),
+            (Some(0.0), Some(0.0))
+        );
+        let remaining = contract["expected"]["remaining_shields_after_partial"]
+            .as_f64()
+            .unwrap();
+        assert_eq!(body.amount(Some(PoolKind::Shields), false), remaining);
+        let full = body.damage_with_tags(amount("pulse"), HIT, &restriction);
+        assert!(!full.killed);
+        assert_eq!(full.dealt, remaining);
+        assert_eq!(
+            body.amount(Some(PoolKind::Health), false),
+            amount("current_health")
+        );
+        assert_eq!(body.amount(Some(PoolKind::Armour), false), amount("armour"));
+        assert_eq!(body.pool_current(rally), Some(amount("temporary_armour")));
+        assert_eq!(
+            body.total(),
+            contract["expected"]["final_total"].as_f64().unwrap()
+        );
+        body.clear_changed();
+        assert_eq!(
+            body.damage_with_tags(amount("pulse"), HIT, &restriction),
+            Damage::default()
+        );
+        assert!(!body.has_changed());
+        for normal in [tags("barrier_hit_tags"), tags("credit_only_tags")] {
+            assert!(
+                body.clone()
+                    .damage_with_tags(amount("pulse"), HIT, &normal)
+                    .killed
+            );
+        }
+    }
+
+    #[test]
+    fn timed_shield_absorbs_first_and_cannot_be_refilled_by_healing_or_recharge() {
+        let mut vitals = Vitals::new(200.0, 0.0, 100.0);
+        let handle = vitals
+            .add_timed_pool(PoolKind::Shields, 75.0, 75.0)
+            .unwrap();
+        assert_eq!(vitals.damage(60.0, HIT).dealt, 60.0);
+        assert_eq!(vitals.pool_current(handle), Some(15.0));
+        assert_eq!(vitals.heal(100.0), 0.0);
+        vitals.recharge_shields(100.0);
+        assert_eq!(vitals.drain_pool(handle, 2.0), Some(13.0));
+        assert_eq!(vitals.remove_pool(handle), Some(13.0));
+        assert_eq!(vitals.total(), 300.0);
+    }
+
+    #[test]
+    fn named_armour_absorbs_after_shields_and_releases_grants_independently() {
+        let contract: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/behavior/named-rally-armour-v1.json"
+        ))
+        .unwrap();
+        let input = &contract["input"];
+        let identifier = orpheus_core::parse_guid(input["identifier"].as_str().unwrap()).unwrap();
+        let mut body = Vitals::new(
+            input["base_health"].as_f64().unwrap(),
+            input["base_armour"].as_f64().unwrap(),
+            input["base_shields"].as_f64().unwrap(),
+        );
+        let pulse = input["pulse_amount"].as_f64().unwrap();
+        let first = body.add_temporary_armour(identifier, pulse).unwrap();
+        let second = body.add_temporary_armour(identifier, pulse).unwrap();
+        assert_ne!(first, second);
+        let wire = |vitals: &Vitals, balance: f32| {
+            let id = if balance > 0.0 { identifier as u32 } else { 0 };
+            let mut bytes = pool(id, PoolKind::Armour as u32, balance, balance);
+            bytes[18] = 1;
+            assert_eq!(
+                vitals.component().fields[POOLS + 1],
+                Some(ComponentValue::Blob20(bytes))
+            );
+        };
+        wire(&body, 30.0);
+        let hit = body.damage(29.0, HIT);
+        assert_eq!(hit.dealt, 24.0);
+        assert_eq!(
+            hit.named_pool_losses,
+            [NamedPoolLoss {
+                identifier,
+                amount: 14.0
+            }]
+        );
+        assert_eq!(body.pool_current(first), Some(1.0));
+        assert_eq!(body.pool_current(second), Some(15.0));
+        assert_eq!(body.amount(Some(PoolKind::Armour), false), 50.0);
+        assert_eq!(body.maximum(), 176.0);
+        assert_eq!(body.heal(100.0), 10.0);
+        wire(&body, 16.0);
+        assert_eq!(body.remove_pool(first), Some(1.0));
+        wire(&body, 15.0);
+        // One 40-point hit crosses base shields, a named grant and base armour.
+        let hit = body.damage(40.0, HIT);
+        assert_eq!(hit.dealt, 35.0);
+        assert_eq!(body.amount(Some(PoolKind::Armour), false), 40.0);
+        assert_eq!(body.remove_pool(second), Some(0.0));
+        wire(&body, 0.0);
+        assert_eq!(body.maximum(), 160.0);
+        assert_eq!(body.total(), 140.0);
+    }
 
     #[test]
     fn wave_health_absorbs_hits_before_base_health_and_retires_independently() {
@@ -651,9 +944,11 @@ mod tests {
         assert!(vitals.changed_component().is_none());
         let stacked = vitals.add_temporary_shield(FIRST, 15.0, true).unwrap();
         let other = vitals.add_temporary_shield(SECOND, 25.0, true).unwrap();
+        let mut expected_first = pool(FIRST as u32, 2, 35.0, 35.0);
+        expected_first[17] = 0;
         assert_eq!(
             vitals.component().fields[SLOT],
-            Some(ComponentValue::Blob20(pool(FIRST as u32, 2, 35.0, 35.0)))
+            Some(ComponentValue::Blob20(expected_first))
         );
         assert_eq!(vitals.total(), 190.0);
         assert_eq!(vitals.maximum(), 190.0);
@@ -695,8 +990,12 @@ mod tests {
         assert_eq!(vitals.pool_current(other), Some(0.0));
         assert_eq!(vitals.total(), 122.0);
         assert_eq!(vitals.maximum(), 150.0);
-        let first_wire = Some(ComponentValue::Blob20(pool(FIRST as u32, 2, 20.0, 0.0)));
-        let clear = Some(ComponentValue::Blob20(pool(0, 2, 0.0, 0.0)));
+        let mut first_wire_bytes = pool(FIRST as u32, 2, 20.0, 0.0);
+        first_wire_bytes[17] = 0;
+        let first_wire = Some(ComponentValue::Blob20(first_wire_bytes));
+        let mut clear_bytes = pool(0, 2, 0.0, 0.0);
+        clear_bytes[17] = 0;
+        let clear = Some(ComponentValue::Blob20(clear_bytes));
         let changed = vitals.changed_component().unwrap();
         assert_eq!(changed.fields[SLOT], first_wire);
         assert_eq!(changed.fields[SLOT + 1], clear);
@@ -742,9 +1041,11 @@ mod tests {
         );
         assert_eq!(vitals.pool_current(base), Some(0.0));
         assert_eq!(vitals.pool_current(grant), None);
+        let mut clear_shield_bytes = pool(0, 2, 0.0, 0.0);
+        clear_shield_bytes[17] = 0;
         assert_eq!(
             vitals.component().fields[BASE_SLOT + 1],
-            Some(ComponentValue::Blob20(pool(0, 2, 0.0, 0.0)))
+            Some(ComponentValue::Blob20(clear_shield_bytes))
         );
     }
 
@@ -766,9 +1067,11 @@ mod tests {
         assert_eq!(vitals.amount(Some(PoolKind::Shields), false), 20.0);
         let changed = vitals.changed_component().unwrap();
         assert_eq!(changed.fields[BASE_SLOT], None);
+        let mut decaying_bytes = pool(DECAYING as u32, 2, 12.0, 5.75);
+        decaying_bytes[17] = 0;
         assert_eq!(
             changed.fields[BASE_SLOT + 1],
-            Some(ComponentValue::Blob20(pool(DECAYING as u32, 2, 12.0, 5.75)))
+            Some(ComponentValue::Blob20(decaying_bytes))
         );
         assert_eq!(changed.fields[BASE_SLOT + 2], None);
 
@@ -937,5 +1240,70 @@ mod tests {
         assert_eq!(vitals.heal(11.0), 11.0);
         assert_eq!(vitals.pool_current(1), Some(10.0));
         assert_eq!(vitals.pool_current(extra_armour), Some(16.0));
+    }
+
+    #[test]
+    fn temporary_shield_and_armor_wire_flags_and_armor_rules() {
+        let mut vitals = Vitals::new(100.0, 100.0, 0.0);
+        let temp_shield = vitals
+            .add_temporary_shield(0x0d80_0000_0000_0001, 50.0, true)
+            .unwrap();
+        let temp_armour = vitals
+            .add_temporary_armour(0x0d80_0000_0000_0002, 50.0)
+            .unwrap();
+        let comp = vitals.component();
+        let blobs: Vec<[u8; 20]> = comp
+            .fields
+            .iter()
+            .flatten()
+            .filter_map(|v| match v {
+                ComponentValue::Blob20(b) => Some(*b),
+                _ => None,
+            })
+            .collect();
+        assert!(blobs.iter().any(|b| b[17] == 0 && b[18] == 0));
+        assert!(blobs.iter().any(|b| b[18] == 1));
+        assert_eq!(vitals.pool_current(temp_shield), Some(50.0));
+        assert_eq!(vitals.pool_current(temp_armour), Some(50.0));
+
+        // Ignore armor bypasses armor reduction; Beam scales armor damage by 0.7.
+        let mut beam_vitals = Vitals::new(100.0, 100.0, 0.0);
+        let tags = crate::script_init::HitTags::EMPTY;
+        let beam_dmg = beam_vitals.damage_with_options(
+            100.0,
+            HIT,
+            &tags,
+            DamageOptions {
+                armor_rule: ArmorRule::Beam,
+                health_floor: None,
+            },
+        );
+        assert!((beam_dmg.dealt - 70.0).abs() < 1e-6);
+
+        let mut ignore_vitals = Vitals::new(100.0, 100.0, 0.0);
+        let ignore_dmg = ignore_vitals.damage_with_options(
+            100.0,
+            HIT,
+            &tags,
+            DamageOptions {
+                armor_rule: ArmorRule::Ignore,
+                health_floor: None,
+            },
+        );
+        assert!((ignore_dmg.dealt - 100.0).abs() < 1e-6);
+
+        // health_floor clamps post-armor damage and prevents death.
+        let mut floored = Vitals::new(100.0, 0.0, 0.0);
+        let out = floored.damage_with_options(
+            500.0,
+            HIT,
+            &tags,
+            DamageOptions {
+                armor_rule: ArmorRule::Standard,
+                health_floor: Some(40.0),
+            },
+        );
+        assert!(!out.killed);
+        assert!((floored.total() - 40.0).abs() < 1e-6);
     }
 }

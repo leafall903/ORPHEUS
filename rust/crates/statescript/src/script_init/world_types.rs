@@ -19,6 +19,16 @@ pub struct Site {
     pub node: Option<u16>,
 }
 
+/// Physical rail feedback sampled by the host at the component's current time.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct RailArrival {
+    pub target: u32,
+    /// Distance from the rail origin divided by the total route length.
+    pub progress: f64,
+    /// The integrator has reached the endpoint of the active command.
+    pub finished: bool,
+}
+
 /// One authored hostile body overlap, resolved at the current posed input.
 #[derive(Clone, Copy, Debug)]
 pub struct ContactVolume {
@@ -58,6 +68,8 @@ pub struct ViewTargetQuery<'a> {
     pub offset: [f64; 3],
     /// When set, the vector is a world-space eye origin and the heading is in degrees.
     pub eye_heading: Option<f64>,
+    /// Current input pitch in degrees for sight-tested casts from the player's eye.
+    pub eye_pitch: Option<f64>,
     pub range: f64,
     pub aperture: f64,
     pub limit: usize,
@@ -159,21 +171,51 @@ pub struct RoomMessage {
     pub parameters: Variables,
 }
 
+/// One active publication sampled from its source VM.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RoomPublication {
+    pub source: Site,
+    pub started_ms: u64,
+    /// An absent list addresses the room. An explicit list addresses only those entities.
+    pub recipients: Option<Vec<u32>>,
+    pub message: RoomMessage,
+}
+
 impl RoomMessage {
     pub(super) fn is_valid(&self) -> bool {
+        self.valid_parameters(valid_room_parameter)
+    }
+
+    fn valid_parameters(&self, valid: impl Fn(&Value) -> bool) -> bool {
         self.id != 0
             && self.parameters.len() <= MAX_ROOM_MESSAGE_PARAMETERS
-            && self.parameters.iter().all(|(&slot, value)| {
-                slot != 0
-                    && u16::try_from(slot).is_ok()
-                    && match value {
-                        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Asset(_) => true,
-                        Value::Float(value) => value.is_finite(),
-                        Value::Entity(entity) => script_expr::valid_entity(*entity),
-                        Value::Vector(parts) => parts.iter().all(|part| part.is_finite()),
-                        _ => false,
-                    }
-            })
+            && self
+                .parameters
+                .iter()
+                .all(|(&slot, value)| slot != 0 && u16::try_from(slot).is_ok() && valid(value))
+    }
+}
+
+impl RoomPublication {
+    pub(super) fn is_valid(&self) -> bool {
+        // Persistent subscriptions can bind an authored array of scalar inputs.
+        self.message.valid_parameters(|value| match value {
+            Value::Array(values) => {
+                values.len() <= MAX_ROOM_MESSAGE_PARAMETERS
+                    && values.iter().all(valid_room_parameter)
+            }
+            _ => valid_room_parameter(value),
+        })
+    }
+}
+
+fn valid_room_parameter(value: &Value) -> bool {
+    match value {
+        Value::Null | Value::Bool(_) | Value::Integer(_) | Value::Asset(_) => true,
+        Value::Float(value) => value.is_finite(),
+        Value::Entity(entity) => script_expr::valid_entity(*entity),
+        Value::Vector(parts) => parts.iter().all(|part| part.is_finite()),
+        _ => false,
     }
 }
 
@@ -213,6 +255,13 @@ impl HitTags {
 
     pub fn as_slice(&self) -> &[u64] {
         &self.values[..self.len]
+    }
+
+    /// The stock body-shield drain carries both the event credit tag and the
+    /// pool restriction. Its barrier branch has a different set of identifiers.
+    pub fn restricts_damage_to_shields(&self) -> bool {
+        self.as_slice().contains(&0x0d80_0000_0000_2da6)
+            && self.as_slice().contains(&0x0d80_0000_0000_2910)
     }
 
     pub fn push(&mut self, guid: u64) -> bool {
@@ -366,7 +415,11 @@ pub struct HealthTargetFacts {
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum CreationKind {
-    Definition(u64),
+    Definition {
+        definition: u64,
+        /// Evaluated angle used directly by the native definition orientation calculation.
+        yaw_radians: f64,
+    },
     Hero {
         hero: u64,
         team: u8,
@@ -451,6 +504,16 @@ pub struct TargetTagSnapshot {
 }
 
 impl TargetTagSnapshot {
+    pub fn apply_effects(&mut self, effects: &TargetTagEffects) {
+        for (&tag, counts) in &effects.0 {
+            let present = counts.suppressions == 0;
+            self.overrides
+                .entry(tag)
+                .and_modify(|current| *current &= present)
+                .or_insert(present);
+        }
+    }
+
     pub(super) fn has_known_base(&self) -> bool {
         self.base.is_some()
     }
@@ -549,16 +612,98 @@ pub enum VelocityAxis {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct PetSpawn {
     pub definition: u64,
+    pub pet_owner: Option<u32>,
     pub attach: Option<u32>,
     pub position: Option<[f64; 3]>,
+    pub direction: Option<[f64; 3]>,
+    pub up: Option<[f64; 3]>,
+    pub bone: Option<u64>,
     pub bone_attached: bool,
     pub possessable: bool,
+}
+
+impl PetSpawn {
+    /// Express an authored world point in its selected model bone. The current
+    /// native mover path preserves identity local orientation; another local
+    /// basis keeps the host's legacy path until its encoding is established.
+    pub fn bone_local_offset(&self, world: &mut dyn super::World) -> Option<[f64; 3]> {
+        let parent = self.attach?;
+        let bone = self
+            .bone
+            .filter(|bone| bone >> 48 == 0x0880 && *bone as u32 != 0)?;
+        let point = self.position?;
+        let direction = self.direction?;
+        let up = self.up?;
+        let origin = world.body_bone_point(parent, bone, [0.0; 3])?;
+        let mut axes = [[0.0; 3]; 3];
+        for column in 0..3 {
+            let mut unit = [0.0; 3];
+            unit[column] = 1.0;
+            let end = world.body_bone_point(parent, bone, unit)?;
+            axes[column] = std::array::from_fn(|axis| end[axis] - origin[axis]);
+        }
+        if !origin
+            .into_iter()
+            .chain(point)
+            .chain(direction)
+            .chain(up)
+            .chain(axes.into_iter().flatten())
+            .all(f64::is_finite)
+        {
+            return None;
+        }
+        let dot = |a: [f64; 3], b: [f64; 3]| (0..3).map(|axis| a[axis] * b[axis]).sum::<f64>();
+        let cross = |a: [f64; 3], b: [f64; 3]| {
+            [
+                a[1] * b[2] - a[2] * b[1],
+                a[2] * b[0] - a[0] * b[2],
+                a[0] * b[1] - a[1] * b[0],
+            ]
+        };
+        let cofactors = [
+            cross(axes[1], axes[2]),
+            cross(axes[2], axes[0]),
+            cross(axes[0], axes[1]),
+        ];
+        let determinant = dot(axes[0], cofactors[0]);
+        if !determinant.is_finite() || determinant.abs() <= 1e-12 {
+            return None;
+        }
+        let inverse = |vector| cofactors.map(|row| dot(row, vector) / determinant);
+        let aligned = |vector: [f64; 3], expected: [f64; 3]| {
+            let scale = vector.into_iter().map(f64::abs).fold(0.0, f64::max);
+            if !scale.is_finite() || scale == 0.0 {
+                return false;
+            }
+            let unit = vector.map(|axis| axis / scale);
+            let length = dot(unit, unit).sqrt();
+            unit.into_iter()
+                .zip(expected)
+                .all(|(axis, expected)| (axis / length - expected).abs() < 1e-5)
+        };
+        if !aligned(inverse(direction), [0.0, 0.0, 1.0]) || !aligned(inverse(up), [0.0, 1.0, 0.0]) {
+            return None;
+        }
+        let local = inverse(std::array::from_fn(|axis| point[axis] - origin[axis]));
+        local.into_iter().all(f64::is_finite).then_some(local)
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DeflectState {
     pub reflect: bool,
     pub half_angle_deg: f64,
+    pub range: f64,
+    pub width: f64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CapsulePlacement {
+    pub point: [f64; 3],
+    pub height: f64,
+    pub radius: f64,
+    pub vertical_offset: f64,
+    pub allow_adjustment: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -567,6 +712,7 @@ pub struct CombatModEntry {
     pub multiplicative: bool,
     pub value: f64,
     pub cc_immune: bool,
+    pub critical_profile: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

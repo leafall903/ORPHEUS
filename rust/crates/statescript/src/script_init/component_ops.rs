@@ -12,14 +12,135 @@ use crate::{
 
 use super::{
     Component, ELIMINATION_PRESENTATION_MESSAGE, HIT_PRESENTATION_MESSAGE, HealthTargetFacts,
-    HitTags, HostEvent, HostHealthContext, InitFault, Issue, PlayScript, RoomMessage,
-    SCRIPT_SOURCE, Site, State, StateKind, World, has_presentation_entry,
+    HitTags, HostEvent, HostHealthContext, InitFault, Issue, PlayScript, RailArrival, RoomMessage,
+    RoomPublication, SCRIPT_SOURCE, Site, State, StateKind, World, has_presentation_entry,
     machine::{Event, Startup, StateKey},
     presentation_target_available, shapes, types,
     vm::Vm,
 };
 
+#[derive(Clone, Copy)]
+pub(super) enum PublicationQuery<'a> {
+    All,
+    Topics(&'a [u64]),
+    DirectedTo(u32),
+}
+
+#[derive(Clone, Copy)]
+pub(super) enum SubscriptionScope<'a> {
+    All,
+    Topics(&'a [u64]),
+    Receiver(StateKey),
+}
+
 impl Component {
+    /// Evaluate the current recipients and parameters of active room publications.
+    /// The caller routes this snapshot and withdraws publications that disappeared.
+    pub fn room_publications(
+        &mut self,
+        world: &mut impl World,
+    ) -> Result<Vec<RoomPublication>, InitFault> {
+        self.query_publications(PublicationQuery::All, world)
+    }
+
+    /// Sample only these topics, before evaluating recipients or parameters.
+    pub fn room_publications_for_topics(
+        &mut self,
+        topics: &[u64],
+        world: &mut impl World,
+    ) -> Result<Vec<RoomPublication>, InitFault> {
+        self.query_publications(PublicationQuery::Topics(topics), world)
+    }
+
+    /// Query scalar directed providers. Broadcasts and target lists are distinct routes.
+    pub fn room_publications_to(
+        &mut self,
+        recipient: u32,
+        world: &mut impl World,
+    ) -> Result<Vec<RoomPublication>, InitFault> {
+        self.query_publications(PublicationQuery::DirectedTo(recipient), world)
+    }
+
+    fn query_publications(
+        &mut self,
+        query: PublicationQuery<'_>,
+        world: &mut impl World,
+    ) -> Result<Vec<RoomPublication>, InitFault> {
+        let mut publications = Vec::new();
+        self.run(world, |vm| {
+            vm.sample_room_publications(query, &mut publications)
+        })?;
+        Ok(publications)
+    }
+
+    /// Reconcile the complete snapshot of room publications routed to this component.
+    /// A snapshot with no matching source withdraws an earlier subscription.
+    pub fn reconcile_room_publications(
+        &mut self,
+        publications: &[RoomPublication],
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.apply_publications(SubscriptionScope::All, publications, world)
+    }
+
+    /// Withdraw missing sources only for the listed topics. Each call finishes
+    /// its continuations so a later topic can reach newly started listeners.
+    pub fn reconcile_room_topics(
+        &mut self,
+        topics: &[u64],
+        publications: &[RoomPublication],
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.apply_publications(SubscriptionScope::Topics(topics), publications, world)
+    }
+
+    /// Update one live receiver without waking other listeners of the same topic.
+    /// Returns whether a live receiver was found, even for an empty update.
+    /// The host runs pending work after applying its provider changes.
+    pub fn reconcile_room_receiver(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        publications: &[RoomPublication],
+        world: &mut impl World,
+    ) -> Result<bool, InitFault> {
+        let mut matched = false;
+        self.run(world, |vm| {
+            matched = vm.reconcile_room_publications(
+                SubscriptionScope::Receiver(StateKey { instance, raw }),
+                publications,
+            )?;
+            Ok(())
+        })?;
+        Ok(matched)
+    }
+
+    /// Take one snapshot of local providers before refreshing any listener.
+    pub fn refresh_room_topics(
+        &mut self,
+        topics: &[u64],
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            let mut active = Vec::new();
+            vm.sample_room_publications(PublicationQuery::Topics(topics), &mut active)?;
+            vm.reconcile_room_publications(SubscriptionScope::Topics(topics), &active)?;
+            vm.run()
+        })
+    }
+
+    fn apply_publications(
+        &mut self,
+        scope: SubscriptionScope<'_>,
+        publications: &[RoomPublication],
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            vm.reconcile_room_publications(scope, publications)?;
+            vm.run()
+        })
+    }
+
     /// Queue the authored entries of one instance at the current clock.
     pub fn queue_message(
         &mut self,
@@ -236,6 +357,24 @@ impl Component {
                 now_ms: self.machine.now_ms,
             });
         }
+        self.queue_foreign_variable_change_at(due, entity, variable)
+    }
+
+    /// Queue a foreign variable change at a room VM's current clock.
+    pub fn queue_current_foreign_variable_change(
+        &mut self,
+        entity: u32,
+        variable: u32,
+    ) -> Result<(), InitFault> {
+        self.queue_foreign_variable_change_at(self.machine.now_ms, entity, variable)
+    }
+
+    fn queue_foreign_variable_change_at(
+        &mut self,
+        due: u64,
+        entity: u32,
+        variable: u32,
+    ) -> Result<(), InitFault> {
         if self.halted {
             return Err(InitFault::Halted);
         }
@@ -311,6 +450,72 @@ impl Component {
         };
         self.machine
             .queue_room_entries_from(&self.graphs, sender, message, due_ms)
+    }
+
+    pub fn queue_authored_entity_message_from(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        if self.halted {
+            return Err(InitFault::Halted);
+        }
+        if self.machine.owner_dead
+            || !script_expr::valid_entity(sender)
+            || sender == self.machine.snapshot.entity
+            || !message.is_valid()
+        {
+            return Ok(0);
+        }
+        let Some(due_ms) = self.next_vm_frame_ms() else {
+            return Ok(0);
+        };
+        self.machine
+            .queue_authored_entity_entries_from(&self.graphs, sender, message, due_ms)
+    }
+
+    /// Deliver a server-owned placement's authored message to an ordinary entry
+    /// on the next receiver frame. Client and body-directed input uses the stricter room route.
+    pub fn queue_placement_message_from(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
+        self.queue_authored_room_message_from(sender, message, None)
+    }
+
+    /// Deliver a server-owned ordinary message after both the sender's sample
+    /// and the receiver's current clock, including when input is catching up.
+    pub fn queue_authored_room_message_from(
+        &mut self,
+        sender: u32,
+        message: RoomMessage,
+        emitted_ms: Option<u64>,
+    ) -> Result<usize, InitFault> {
+        if self.halted {
+            return Err(InitFault::Halted);
+        }
+        if !script_expr::valid_entity(sender)
+            || sender == self.machine.snapshot.entity
+            || !message.is_valid()
+        {
+            return Ok(0);
+        }
+        let Some(due_ms) =
+            u32::try_from(self.machine.now_ms.max(emitted_ms.unwrap_or(0)) / FRAME_MS + 1)
+                .ok()
+                .map(frame_start)
+        else {
+            return Ok(0);
+        };
+        self.machine.queue_entries_from(
+            &self.graphs,
+            None,
+            Some(sender),
+            message.id,
+            message.parameters,
+            due_ms,
+        )
     }
 
     /// Notify explicitly subscribed server graphs at the next receiver VM frame.
@@ -414,6 +619,8 @@ impl Component {
                     .then_some(StateKey { instance: id, raw })
                 })
             })
+            // A routed provider already owns this receiver's branch.
+            .filter(|key| !self.machine.room_subscriptions.contains_key(key))
             .collect();
         if receivers.is_empty() {
             return Ok(());
@@ -504,6 +711,50 @@ impl Component {
                 parameters,
                 vm.machine.now_ms,
             )?;
+            vm.run()
+        })?;
+        let spawned_children: Vec<(u16, u32)> = candidate
+            .machine
+            .snapshot
+            .instances
+            .iter()
+            .filter(|&(&inst_id, _)| inst_id != id && !existing.contains(&inst_id))
+            .map(|(&inst_id, inst)| (inst_id, inst.graph))
+            .collect();
+        if !spawned_children.is_empty() {
+            candidate.status_children.insert(id, spawned_children);
+        }
+        self.commit_status_change(candidate, graph)?;
+        Ok(id)
+    }
+
+    pub fn attach_target_subscript(
+        &mut self,
+        graph: u32,
+        source: u32,
+        parameters: &[(u64, Value)],
+        world: &mut impl World,
+    ) -> Result<u16, InitFault> {
+        if self.graphs.graph(graph).is_none() {
+            return Err(InitFault::MissingPlayerGraph(graph));
+        }
+        if self.halted {
+            return Err(InitFault::Halted);
+        }
+        let existing: std::collections::BTreeSet<u16> =
+            self.machine.snapshot.instances.keys().copied().collect();
+        let mut candidate = self.clone();
+        let id = candidate.machine.next_instance_id(false)?;
+        candidate.run(world, |vm| {
+            vm.create(
+                id,
+                graph,
+                None,
+                Variables::from([(SCRIPT_SOURCE, Value::Entity(source))]),
+                Startup::Ordinary,
+                types::InstanceScope::Projected,
+            )?;
+            vm.queue_script_start(id, graph, source, parameters)?;
             vm.run()
         })?;
         let spawned_children: Vec<(u16, u32)> = candidate
@@ -628,8 +879,28 @@ impl Component {
         tags: HitTags,
         frame: Option<u32>,
     ) -> Result<usize, InitFault> {
+        self.queue_body_death_with_sources(killer, critical, loadout, tags, &[], frame)
+    }
+
+    /// Body death subscribers bind killing hit tags (`0x3d`) and boost sources (`0x3e7`).
+    pub fn queue_body_death_with_sources(
+        &mut self,
+        killer: u32,
+        critical: bool,
+        loadout: Option<u64>,
+        tags: HitTags,
+        sources: &[u32],
+        frame: Option<u32>,
+    ) -> Result<usize, InitFault> {
         if self.halted {
             return Err(InitFault::Halted);
+        }
+        let mut credited = Vec::new();
+        for &source in sources.iter().take(8) {
+            if script_expr::valid_entity(source) && source != killer && !credited.contains(&source)
+            {
+                credited.push(source);
+            }
         }
         let parameters = Variables::from([
             (0x12, Value::Entity(killer)),
@@ -639,7 +910,10 @@ impl Component {
             ),
             (0x95, Value::Bool(critical)),
             (0x3e6, loadout.map_or(Value::Null, Value::Asset)),
-            (0x3e7, Value::Array(Vec::new())),
+            (
+                0x3e7,
+                Value::Array(credited.into_iter().map(Value::Entity).collect()),
+            ),
         ]);
         let due_ms = frame
             .map(frame_start)
@@ -655,16 +929,27 @@ impl Component {
         instance: u16,
         message: RoomMessage,
     ) -> Result<usize, InitFault> {
+        self.queue_graph_message_from(instance, self.machine.snapshot.entity, message)
+    }
+
+    /// Deliver an ordinary message from a known sender to one mounted instance
+    /// at the current VM time. Room broadcasts retain their frame scheduling.
+    pub fn queue_graph_message_from(
+        &mut self,
+        instance: u16,
+        sender: u32,
+        message: RoomMessage,
+    ) -> Result<usize, InitFault> {
         if self.halted {
             return Err(InitFault::Halted);
         }
-        if !message.is_valid() {
+        if !script_expr::valid_entity(sender) || !message.is_valid() {
             return Ok(0);
         }
         self.machine.queue_entries_from(
             &self.graphs,
             Some(instance),
-            Some(self.machine.snapshot.entity),
+            Some(sender),
             message.id,
             message.parameters,
             self.machine.now_ms,
@@ -799,6 +1084,30 @@ impl Component {
         !self.machine.voice_poll.is_empty()
     }
 
+    /// Recheck one active state's transitions after a host fact changes at the
+    /// current time. The caller drains queued actions separately with `run_now`.
+    pub fn poll_state_transitions(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            let key = StateKey { instance, raw };
+            if vm
+                .state(key)
+                .is_some_and(|state| state.active && !state.ending)
+            {
+                let node = vm
+                    .graph(instance)
+                    .state(usize::from(raw))
+                    .expect("active state");
+                vm.try_complete(key, node, 0)?;
+            }
+            Ok(())
+        })
+    }
+
     /// Explicit +80 phase, separate from ordinary graph ticks and deferred callbacks.
     pub fn poll_voice(&mut self, world: &mut impl World) -> Result<(), InitFault> {
         self.run(world, |vm| vm.poll_voice())
@@ -820,6 +1129,18 @@ impl Component {
 
     pub fn advance_frame(&mut self, frame: u32, world: &mut impl World) -> Result<(), InitFault> {
         self.advance(frame, None, true, world)
+    }
+
+    /// Run room-owned timers through the next host sample, without advancing
+    /// to the end of the enclosing command frame.
+    pub fn advance_clock(&mut self, now_ms: u64, world: &mut impl World) -> Result<(), InitFault> {
+        if now_ms < self.machine.now_ms {
+            return Err(InitFault::ClockOrder {
+                requested_ms: now_ms,
+                now_ms: self.machine.now_ms,
+            });
+        }
+        self.run(world, |vm| vm.advance_to(now_ms))
     }
 
     pub fn advance_command(
@@ -946,13 +1267,18 @@ impl Component {
                 .collect();
             let now_ms = vm.machine.now_ms;
             for key in keys {
-                if let Some(state) = vm.state_mut(key) {
-                    if let Some(cd) = &mut state.ability_cooldown {
-                        cd.current = 0.0;
-                        cd.last_ms = now_ms;
-                    }
+                if let Some(target) = vm.state(key).and_then(|state| state.linked_variable) {
+                    // writing through the slot cancels the old expiry and preserves the link
+                    // that re-arms the next authored cooldown.
+                    vm.write(target, Value::Float(0.0))?;
+                } else if let Some(cd) = vm
+                    .state_mut(key)
+                    .and_then(|state| state.ability_cooldown.as_mut())
+                {
+                    cd.current = 0.0;
+                    cd.last_ms = now_ms;
+                    vm.machine.snapshot_dirty = true;
                 }
-                vm.finish_cooldown(key)?;
                 reset += 1;
             }
             vm.run()
@@ -1012,6 +1338,67 @@ impl Component {
         })
     }
 
+    /// Run one declared startup entry on a mounted instance without replaying its siblings.
+    pub fn run_startup_entry(
+        &mut self,
+        instance: u16,
+        position: u16,
+        world: &mut impl World,
+    ) -> Result<bool, InitFault> {
+        if !self.machine.snapshot.instances.contains_key(&instance) {
+            return Ok(false);
+        }
+        let mut started = false;
+        self.run(world, |vm| {
+            let graph = vm.graph(instance);
+            if let Some(node) = graph.node(position).filter(|node| {
+                graph.entries.contains(&Some(position))
+                    && node.runs_on_server()
+                    && shapes::is_entry(node)
+            }) {
+                started = vm.run_node(instance, node, None, 0)?;
+            }
+            Ok(())
+        })?;
+        Ok(started)
+    }
+
+    /// The host owns the outgoing subgraph. Keep on-begin actions and transitions.
+    pub fn begin_state_body(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            vm.begin_with_subgraph(StateKey { instance, raw }, 0, false)
+        })
+    }
+
+    /// Retire the previous activation before sampling the state body again.
+    pub fn restart_state_body(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            let key = StateKey { instance, raw };
+            vm.end(key, false, 0)?;
+            vm.begin_with_subgraph(key, 0, false)
+        })
+    }
+
+    /// End a host-paced activation and withdraw its pending work.
+    pub fn end_state(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| vm.end(StateKey { instance, raw }, false, 0))
+    }
+
     #[doc(hidden)]
     pub fn debug_end_state(
         &mut self,
@@ -1019,7 +1406,70 @@ impl Component {
         raw: u16,
         world: &mut impl World,
     ) -> Result<(), InitFault> {
-        self.run(world, |vm| vm.end(StateKey { instance, raw }, false, 0))
+        self.end_state(instance, raw, world)
+    }
+
+    /// Activate or withdraw a state whose enclosing scope is paced by the room.
+    pub fn set_host_state_active(
+        &mut self,
+        instance: u16,
+        raw: u16,
+        active: bool,
+        world: &mut impl World,
+    ) -> Result<(), InitFault> {
+        self.run(world, |vm| {
+            let key = StateKey { instance, raw };
+            match (
+                active,
+                vm.state(key)
+                    .is_some_and(|state| state.active && !state.ending),
+            ) {
+                (true, false) => vm.begin(key, 0),
+                (false, true) => vm.end(key, false, 0),
+                _ => Ok(()),
+            }
+        })
+    }
+
+    /// Run an authored action whose enclosing lifecycle is paced by the room.
+    pub fn run_host_action(
+        &mut self,
+        instance: u16,
+        position: u16,
+        world: &mut impl World,
+    ) -> Result<bool, InitFault> {
+        let mut ran = false;
+        self.run(world, |vm| {
+            let Some(node) = vm
+                .machine
+                .snapshot
+                .instances
+                .get(&instance)
+                .and_then(|_| vm.graph(instance).node(position))
+                .filter(|node| node.is_action())
+            else {
+                return Ok(());
+            };
+            ran = vm.run_node(instance, node, None, 0)?;
+            Ok(())
+        })?;
+        Ok(ran)
+    }
+
+    /// Deliver an arrival to the authored state that issued the rail command.
+    /// Returns false when the command site is inactive or the sample is invalid.
+    pub fn report_rail_arrival(
+        &mut self,
+        command: Site,
+        arrival: RailArrival,
+        world: &mut impl World,
+    ) -> Result<bool, InitFault> {
+        let mut accepted = false;
+        self.run(world, |vm| {
+            accepted = vm.rail_arrival(command, arrival)?;
+            Ok(())
+        })?;
+        Ok(accepted)
     }
 
     pub(super) fn run(

@@ -11,6 +11,7 @@ use std::fmt;
 use std::ops::ControlFlow;
 
 use crate::collision_grid::{CELL_WIDTH, ColumnGrid, ColumnRange, cell};
+use crate::collision_scene::BreakableState;
 use crate::static_ray::{Vec3, inside_xz, triangle_distance};
 
 const MAX_RAY_COLUMNS: usize = 1 << 16;
@@ -143,6 +144,7 @@ fn dot(a: Vec3, b: Vec3) -> f64 {
 #[derive(Debug, Default)]
 pub struct TriangleIndex {
     triangles: Vec<IndexedTriangle>,
+    breakable_placements: Vec<u32>,
     grid: ColumnGrid,
     lowest: Option<f64>,
     scene_bounds: Option<(Vec3, Vec3)>,
@@ -175,6 +177,24 @@ impl TriangleIndex {
             index.triangles.push(triangle);
         }
         Ok(index)
+    }
+
+    pub(crate) fn with_breakable_placements(mut self, placements: Vec<u32>) -> Self {
+        debug_assert_eq!(self.triangles.len(), placements.len());
+        self.breakable_placements = placements;
+        self
+    }
+
+    pub(crate) fn breakable_placement(&self, index: u32) -> Option<usize> {
+        let placement = *self.breakable_placements.get(index as usize)?;
+        (placement != u32::MAX).then_some(placement as usize)
+    }
+
+    fn triangle_is_intact(&self, index: u32, breakables: Option<&BreakableState>) -> bool {
+        breakables.is_none_or(|broken| {
+            self.breakable_placement(index)
+                .is_none_or(|placement| !broken.is_broken(placement))
+        })
     }
 
     pub fn lowest(&self) -> f64 {
@@ -255,7 +275,20 @@ impl TriangleIndex {
         bottom: f64,
         category: u16,
     ) -> Option<GroundHit> {
-        self.ground_filtered(x, z, top, bottom, category, RAY_EPSILON, 0)
+        self.ground_with_breakables(x, z, top, bottom, category, None)
+    }
+
+    /// Highest triangle surface within the interval, ignoring broken placements.
+    pub fn ground_with_breakables(
+        &self,
+        x: f64,
+        z: f64,
+        top: f64,
+        bottom: f64,
+        category: u16,
+        breakables: Option<&BreakableState>,
+    ) -> Option<GroundHit> {
+        self.ground_filtered(x, z, top, bottom, category, RAY_EPSILON, 0, breakables)
     }
 
     /// Highest walkable triangle surface within the inclusive vertical interval,
@@ -279,6 +312,7 @@ impl TriangleIndex {
             category,
             min_normal_y.max(RAY_EPSILON),
             excluded_surface,
+            None,
         )
     }
 
@@ -292,6 +326,7 @@ impl TriangleIndex {
         category: u16,
         min_normal_y: f64,
         excluded_surface: u16,
+        breakables: Option<&BreakableState>,
     ) -> Option<GroundHit> {
         if category == 0 || top.is_nan() || bottom.is_nan() || bottom > top {
             return None;
@@ -313,6 +348,7 @@ impl TriangleIndex {
                 )
                 || !candidate.bounds.overlaps(bounds)
                 || ny.abs() < min_normal_y
+                || !self.triangle_is_intact(number, breakables)
             {
                 continue;
             }
@@ -345,6 +381,20 @@ impl TriangleIndex {
         category: u16,
     ) -> Result<Option<RayHit>, IndexError> {
         self.cast_ray_filtered(origin, direction, length, category, |_| true)
+    }
+
+    /// First triangle hit, ignoring broken placements.
+    pub fn cast_ray_with_breakables(
+        &self,
+        origin: Vec3,
+        direction: Vec3,
+        length: f64,
+        category: u16,
+        breakables: Option<&BreakableState>,
+    ) -> Result<Option<RayHit>, IndexError> {
+        self.cast_ray_filtered(origin, direction, length, category, |index| {
+            self.triangle_is_intact(index, breakables)
+        })
     }
 
     /// First triangle hit along a unit direction matching `allow_triangle`.

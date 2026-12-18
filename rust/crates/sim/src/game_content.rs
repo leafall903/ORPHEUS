@@ -3,14 +3,16 @@
 //! Ported from the map portion of ow174/game/content.py.
 
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs, io,
     path::Path,
+    sync::Arc,
 };
 
 use indexmap::IndexMap;
 use serde::Deserialize;
 
+use crate::collision_cache::{Placement, Shape};
 use crate::pvp_mode::{
     MODE_ASSAULT, MODE_CONTROL, MODE_ESCORT, MODE_HYBRID, ModePlaceablesCatalog,
 };
@@ -43,6 +45,12 @@ pub struct Spawn {
     pub yaw: f64,
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SpawnPlacement {
+    pub(crate) spawn: Spawn,
+    pub(crate) tags: Vec<u64>,
+}
+
 #[derive(Clone, Debug, Deserialize, PartialEq)]
 pub struct MapObjective {
     #[serde(default)]
@@ -58,6 +66,10 @@ pub struct MapObjective {
     #[serde(default)]
     pub objective: Option<u32>,
     #[serde(default)]
+    pub(crate) attack_tag: Option<String>,
+    #[serde(default)]
+    pub(crate) defense_tag: Option<String>,
+    #[serde(default)]
     pub stage: Option<usize>,
     #[serde(default)]
     pub submap_name: Option<String>,
@@ -65,6 +77,13 @@ pub struct MapObjective {
     pub outlines: Vec<u32>,
     #[serde(default)]
     pub escort_seconds: Option<f64>,
+    #[serde(default)]
+    pub(crate) initialization_script: Option<PlacementScriptBinding>,
+    /// Authored placement attachments alongside the objective registration script.
+    #[serde(default)]
+    pub(crate) script_bindings: Vec<PlacementScriptBinding>,
+    #[serde(default)]
+    pub(crate) target_tags: Vec<u64>,
     #[serde(default)]
     pub casual_seconds: Option<f64>,
     #[serde(default)]
@@ -86,6 +105,8 @@ pub struct MapObjective {
     #[serde(default)]
     pub outline: Option<u32>,
     #[serde(default)]
+    pub(crate) outline_script_bindings: Vec<PlacementScriptBinding>,
+    #[serde(default)]
     pub collision: Vec<serde_json::Value>,
     #[serde(default = "unit_scale")]
     pub scale: [f32; 3],
@@ -106,6 +127,9 @@ pub struct ObjectiveModel {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PayloadRoute {
     pub nodes: Vec<SplineNode>,
+    /// Script attachments keyed by their index in `nodes`.
+    pub waypoints: BTreeMap<usize, RailWaypointPlacement>,
+    pub(crate) barrier_scripts: BTreeMap<u32, Vec<PlacementScriptBinding>>,
     pub barriers: Vec<BarrierEntry>,
     pub stage_seconds: Vec<f64>,
     pub later_spawns: Vec<Vec<Spawn>>,
@@ -114,13 +138,19 @@ pub struct PayloadRoute {
     pub room_models: BTreeMap<u32, ObjectiveModel>,
 }
 
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct RailWaypointPlacement {
+    pub placeable: u32,
+    pub script_bindings: Vec<PlacementScriptBinding>,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaptureCourse {
+    pub(crate) barrier_scripts: BTreeMap<u32, Vec<PlacementScriptBinding>>,
     pub barriers: Vec<BarrierEntry>,
     pub later_spawns: Vec<Vec<Spawn>>,
     pub room_models: BTreeMap<u32, ObjectiveModel>,
     pub speed_scale: f64,
-    pub spawn_candidates: Vec<[Vec<u32>; 2]>,
     pub control: Option<ControlCourse>,
 }
 
@@ -143,6 +173,72 @@ pub struct TargetConsole {
     pub position: [f64; 3],
 }
 
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+pub(crate) struct ScenePlacementPose {
+    pub(crate) placeable: u32,
+    pub(crate) position: [f64; 3],
+    pub(crate) rotation: [f64; 4],
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub(crate) struct TaggedPlacementPosition {
+    pub(crate) placeable: u32,
+    pub(crate) definition: Option<u64>,
+    pub(crate) position: [f64; 3],
+    pub(crate) rotation: Option<[f64; 4]>,
+    // None is unscoped. An explicit empty list has no matching mode.
+    mode_guids: Option<Vec<u64>>,
+    pub(crate) target_tags: Vec<u64>,
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct AreaScriptPlacement {
+    pub placeable: u32,
+    pub position: [f64; 3],
+    pub trigger_boxes: Vec<[f64; 10]>,
+    pub target_tags: Vec<u64>,
+    pub script_bindings: Vec<PlacementScriptBinding>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct VoiceScriptPlacement {
+    pub(crate) placeable: u32,
+    pub(crate) position: [f64; 3],
+    pub(crate) voice_set: u64,
+    pub(crate) script_bindings: Vec<PlacementScriptBinding>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct RouteGateNotificationPlacement {
+    pub(crate) placeable: u32,
+    pub(crate) script_bindings: Vec<PlacementScriptBinding>,
+}
+
+pub(crate) struct HealthPackPlacement<'a> {
+    pub(crate) spec: crate::map_environment::HealthPackSpec,
+    pub(crate) scripts: &'a [PlacementScriptBinding],
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct PlacementScriptBinding {
+    pub graph: u32,
+    pub variables: BTreeMap<u32, serde_json::Value>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct SceneCollision {
+    pub(crate) placeable: u32,
+    pub(crate) placement: Placement,
+    pub(crate) shapes: Arc<[Shape]>,
+}
+
+#[derive(Deserialize)]
+struct RawSceneCollision {
+    placeable: u32,
+    #[serde(flatten)]
+    placement: Placement,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct GameMap {
     pub name: String,
@@ -151,6 +247,11 @@ pub struct GameMap {
     pub preset_guid: u64,
     pub placeables: Vec<u32>,
     pub first_entity: Option<u32>,
+    pub(crate) scene_placement_poses: Vec<ScenePlacementPose>,
+    pub(crate) tagged_placement_positions: Vec<TaggedPlacementPosition>,
+    pub(crate) scene_collision: Vec<SceneCollision>,
+    pub spawn_room_script_placements: Vec<AreaScriptPlacement>,
+    pub(crate) spawn_placements: BTreeMap<u32, SpawnPlacement>,
     pub spawns: Vec<Spawn>,
     pub objectives: Vec<MapObjective>,
     pub payload_route: Option<PayloadRoute>,
@@ -177,6 +278,11 @@ impl GameMap {
             preset_guid: 0,
             placeables: vec![0x88, 0x22e, 0x234, 0x289],
             first_entity: None,
+            scene_placement_poses: Vec::new(),
+            tagged_placement_positions: Vec::new(),
+            scene_collision: Vec::new(),
+            spawn_room_script_placements: Vec::new(),
+            spawn_placements: BTreeMap::new(),
             spawns: vec![Spawn {
                 team: None,
                 position: [54.56507, 1.0, 42.14788],
@@ -220,6 +326,20 @@ impl GameMap {
             .and_then(|spawns| spawn_point(spawns, team, number))
             .or_else(|| self.spawn_point(team, number))
     }
+
+    pub fn spawns_for_stage(&self, team: u8, stage: usize) -> &[Spawn] {
+        self.payload_route
+            .as_ref()
+            .map(|route| &route.later_spawns)
+            .or_else(|| {
+                self.capture_course
+                    .as_ref()
+                    .map(|course| &course.later_spawns)
+            })
+            .and_then(|spawns| spawns.get(stage.checked_sub(1)?))
+            .filter(|spawns| spawns.iter().any(|spawn| spawn.team == Some(team)))
+            .map_or(self.spawns.as_slice(), Vec::as_slice)
+    }
 }
 
 fn spawn_point(spawns: &[Spawn], team: u8, number: usize) -> Option<([f64; 3], f64)> {
@@ -259,6 +379,90 @@ pub struct MapCatalog {
 }
 
 impl MapCatalog {
+    pub(crate) fn health_pack_placements(
+        &self,
+        map: u64,
+    ) -> io::Result<Vec<HealthPackPlacement<'_>>> {
+        let Some(entry) = self.entries.get(&map) else {
+            return Ok(Vec::new());
+        };
+        let mut ids = BTreeSet::new();
+        entry
+            .health_packs
+            .iter()
+            .map(|pack| {
+                let invalid = || {
+                    io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        format!(
+                            "invalid health pack placement {} on map {map:016X}",
+                            pack.placeable,
+                        ),
+                    )
+                };
+                let position = pack.position.ok_or_else(invalid)?;
+                let mega = match pack.kind {
+                    Some(HealthPackKind::Large) => true,
+                    Some(HealthPackKind::Small) => false,
+                    None => return Err(invalid()),
+                };
+                if !ids.insert(pack.placeable)
+                    || !entry.mirrored.contains(&pack.placeable)
+                    || pack.script_bindings.is_empty()
+                    || !position.into_iter().all(f64::is_finite)
+                {
+                    return Err(invalid());
+                }
+                Ok(HealthPackPlacement {
+                    spec: crate::map_environment::HealthPackSpec {
+                        position,
+                        mega,
+                        placeable: Some(pack.placeable),
+                        modes: None,
+                    },
+                    scripts: &pack.script_bindings,
+                })
+            })
+            .collect()
+    }
+
+    pub(crate) fn spawn_room_placements(
+        &self,
+        map: u64,
+        mode: u64,
+    ) -> Option<&[AreaScriptPlacement]> {
+        self.entries
+            .get(&map)?
+            .spawn_room_script_placements_by_mode
+            .get(&mode)
+            .map(Vec::as_slice)
+    }
+
+    pub(crate) fn area_placements(&self, map: u64, mode: u64) -> &[AreaScriptPlacement] {
+        self.entries
+            .get(&map)
+            .and_then(|entry| entry.area_script_placements_by_mode.get(&mode))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn voice_placements(&self, map: u64, mode: u64) -> &[VoiceScriptPlacement] {
+        self.entries
+            .get(&map)
+            .and_then(|entry| entry.voice_script_placements_by_mode.get(&mode))
+            .map_or(&[], Vec::as_slice)
+    }
+
+    pub(crate) fn route_gate_notification_placements(
+        &self,
+        map: u64,
+        mode: u64,
+    ) -> &[RouteGateNotificationPlacement] {
+        self.entries
+            .get(&map)
+            .and_then(|entry| entry.route_gate_notification_placements_by_mode.get(&mode))
+            .map_or(&[], Vec::as_slice)
+    }
+
     /// Read game_maps_174.json from the selected runtime. A missing catalog
     /// still leaves the built-in training route available.
     pub fn load(path: impl AsRef<Path>) -> io::Result<Self> {
@@ -287,6 +491,66 @@ impl MapCatalog {
                 .into_iter()
                 .map(|(mode, indexes)| Ok((hex_guid(&mode)?, indexes)))
                 .collect::<io::Result<_>>()?;
+            let scene_placement_poses_by_mode = raw
+                .scene_placement_poses_by_mode
+                .into_iter()
+                .map(|(mode, poses)| Ok((hex_guid(&mode)?, poses)))
+                .collect::<io::Result<_>>()?;
+            let spawn_room_script_placements_by_mode = raw
+                .spawn_room_script_placements_by_mode
+                .into_iter()
+                .map(|(mode, placements)| Ok((hex_guid(&mode)?, placements)))
+                .collect::<io::Result<_>>()?;
+            let area_script_placements_by_mode = raw
+                .area_script_placements_by_mode
+                .into_iter()
+                .map(|(mode, placements)| Ok((hex_guid(&mode)?, placements)))
+                .collect::<io::Result<_>>()?;
+
+            let voice_script_placements_by_mode = raw
+                .voice_script_placements_by_mode
+                .into_iter()
+                .map(|(mode, placements)| Ok((hex_guid(&mode)?, placements)))
+                .collect::<io::Result<_>>()?;
+            let route_gate_notification_placements_by_mode = raw
+                .route_gate_notification_placements_by_mode
+                .into_iter()
+                .map(|(mode, placements)| Ok((hex_guid(&mode)?, placements)))
+                .collect::<io::Result<_>>()?;
+            let scene_models: HashMap<u32, Arc<[Shape]>> = raw
+                .scene_collision_models
+                .into_iter()
+                .map(|(model, shapes)| (model, Arc::from(shapes)))
+                .collect();
+            let scene_collision_by_mode = raw
+                .scene_collision_by_mode
+                .into_iter()
+                .map(|(mode, rows)| {
+                    let props = rows
+                        .into_iter()
+                        .map(|row| {
+                            let shapes = scene_models
+                                .get(&row.placement.model)
+                                .filter(|shapes| !shapes.is_empty() && row.placement.group == 0)
+                                .ok_or_else(|| {
+                                    io::Error::new(
+                                        io::ErrorKind::InvalidData,
+                                        format!(
+                                            "invalid fixed scene model for placement {}",
+                                            row.placeable
+                                        ),
+                                    )
+                                })?;
+                            Ok(SceneCollision {
+                                placeable: row.placeable,
+                                placement: row.placement,
+                                shapes: Arc::clone(shapes),
+                            })
+                        })
+                        .collect::<io::Result<_>>()?;
+                    Ok((hex_guid(&mode)?, props))
+                })
+                .collect::<io::Result<_>>()?;
             let spawns = raw
                 .spawns
                 .unwrap_or_default()
@@ -297,6 +561,12 @@ impl MapCatalog {
                     placeable: entry.placeable,
                     free_for_all: entry.ffa.unwrap_or_default(),
                     objectives: entry.objectives.unwrap_or_default(),
+                    tags: entry
+                        .tags
+                        .unwrap_or_default()
+                        .iter()
+                        .filter_map(|tag| hex_guid(tag).ok())
+                        .collect(),
                 })
                 .collect();
             entries.insert(
@@ -306,6 +576,13 @@ impl MapCatalog {
                     modes,
                     placeables: raw.placeables,
                     placeables_by_mode,
+                    tagged_placement_positions: raw.tagged_placement_positions,
+                    scene_placement_poses_by_mode,
+                    scene_collision_by_mode,
+                    spawn_room_script_placements_by_mode,
+                    area_script_placements_by_mode,
+                    voice_script_placements_by_mode,
+                    route_gate_notification_placements_by_mode,
                     mirrored: raw.mirrored,
                     first_entity: raw.first_entity,
                     spawns,
@@ -424,8 +701,13 @@ impl MapCatalog {
                 map_guid,
                 mode_guid,
                 preset_guid: 0,
+                spawn_placements: entry.spawn_placements(&placeables),
                 placeables,
                 first_entity: entry.first_entity,
+                scene_placement_poses: Vec::new(),
+                tagged_placement_positions: entry.tagged_placements(mode_guid),
+                scene_collision: Vec::new(),
+                spawn_room_script_placements: entry.spawn_room_script_placements(mode_guid),
                 spawns: if spawns.is_empty() {
                     GameMap::practice_range().spawns
                 } else {
@@ -485,6 +767,7 @@ impl MapCatalog {
                 spawns = first.iter().map(|entry| entry.spawn).collect();
             }
             (!objectives.is_empty()).then(|| CaptureCourse {
+                barrier_scripts: room_bindings(entry.control_room_placeables.iter()),
                 barriers: entry
                     .control_room_placeables
                     .iter()
@@ -500,18 +783,6 @@ impl MapCatalog {
                     &entry.control_room_models,
                 ),
                 speed_scale: 1.0,
-                spawn_candidates: by_stage
-                    .iter()
-                    .map(|entries| {
-                        std::array::from_fn(|team| {
-                            entries
-                                .iter()
-                                .filter(|entry| entry.spawn.team == Some(team as u8))
-                                .filter_map(|entry| entry.placeable)
-                                .collect()
-                        })
-                    })
-                    .collect(),
                 control: Some(ControlCourse {
                     rules: Default::default(),
                     healing_rooms: entry.control_healing_rooms.clone(),
@@ -537,6 +808,12 @@ impl MapCatalog {
                 .iter()
                 .any(|goal| goal.kind == "point")
                 .then(|| CaptureCourse {
+                    barrier_scripts: room_bindings(
+                        entry
+                            .assault_room_placeables
+                            .iter()
+                            .filter(|row| entry.mirrored.contains(&row.placeable)),
+                    ),
                     barriers: entry
                         .assault_room_placeables
                         .iter()
@@ -549,17 +826,6 @@ impl MapCatalog {
                         &entry.assault_room_models,
                     ),
                     speed_scale: 1.0,
-                    spawn_candidates: goals
-                        .iter()
-                        .map(|goal| {
-                            std::array::from_fn(|team| {
-                                entry
-                                    .objective_spawns(goal, team as u8)
-                                    .filter_map(|spawn| spawn.placeable)
-                                    .collect()
-                            })
-                        })
-                        .collect(),
                     control: None,
                 })
         } else {
@@ -653,13 +919,30 @@ impl MapCatalog {
             placeables.push(JUNKENSTEIN_GATE);
             placeables.sort_unstable();
         }
+        let scene_collision = entry
+            .scene_collision_by_mode
+            .get(&mode_guid)
+            .into_iter()
+            .flatten()
+            .filter(|row| placeables.contains(&row.placeable))
+            .cloned()
+            .collect();
         Some(GameMap {
             name: entry.name.clone()?,
             map_guid,
             mode_guid,
             preset_guid: 0,
+            spawn_placements: entry.spawn_placements(&placeables),
             placeables,
             first_entity: entry.first_entity,
+            scene_placement_poses: entry
+                .scene_placement_poses_by_mode
+                .get(&mode_guid)
+                .cloned()
+                .unwrap_or_default(),
+            scene_collision,
+            tagged_placement_positions: entry.tagged_placements(mode_guid),
+            spawn_room_script_placements: entry.spawn_room_script_placements(mode_guid),
             spawns,
             objectives,
             payload_route,
@@ -681,18 +964,25 @@ struct MapEntry {
     modes: Vec<u64>,
     placeables: Vec<u32>,
     placeables_by_mode: HashMap<u64, Vec<u32>>,
+    tagged_placement_positions: Vec<TaggedPlacementPosition>,
+    scene_placement_poses_by_mode: HashMap<u64, Vec<ScenePlacementPose>>,
+    scene_collision_by_mode: HashMap<u64, Vec<SceneCollision>>,
+    spawn_room_script_placements_by_mode: HashMap<u64, Vec<AreaScriptPlacement>>,
+    area_script_placements_by_mode: HashMap<u64, Vec<AreaScriptPlacement>>,
+    voice_script_placements_by_mode: HashMap<u64, Vec<VoiceScriptPlacement>>,
+    route_gate_notification_placements_by_mode: HashMap<u64, Vec<RouteGateNotificationPlacement>>,
     mirrored: Vec<u32>,
     first_entity: Option<u32>,
     spawns: Vec<SpawnEntry>,
     objectives: Vec<MapObjective>,
-    escort_rail: Vec<SplineNode>,
+    escort_rail: Vec<RawRailNode>,
     escort_scene_placeables: Vec<u32>,
     escort_room_placeables: Vec<RawBarrier>,
     escort_room_models: HashMap<u32, Vec<serde_json::Value>>,
     assault_scene_placeables: Vec<u32>,
     assault_room_placeables: Vec<RawBarrier>,
     assault_room_models: HashMap<u32, Vec<serde_json::Value>>,
-    hybrid_rail: Vec<SplineNode>,
+    hybrid_rail: Vec<RawRailNode>,
     hybrid_scene_placeables: Vec<u32>,
     hybrid_room_placeables: Vec<RawBarrier>,
     hybrid_room_models: HashMap<u32, Vec<serde_json::Value>>,
@@ -708,6 +998,42 @@ struct MapEntry {
 }
 
 impl MapEntry {
+    fn tagged_placements(&self, mode: u64) -> Vec<TaggedPlacementPosition> {
+        self.tagged_placement_positions
+            .iter()
+            .filter(|row| {
+                row.mode_guids
+                    .as_ref()
+                    .is_none_or(|modes| modes.contains(&mode))
+            })
+            .cloned()
+            .collect()
+    }
+
+    fn spawn_placements(&self, placeables: &[u32]) -> BTreeMap<u32, SpawnPlacement> {
+        self.spawns
+            .iter()
+            .filter(|entry| !entry.free_for_all && !entry.tags.is_empty())
+            .filter_map(|entry| {
+                let id = entry.placeable.filter(|id| placeables.contains(id))?;
+                Some((
+                    id,
+                    SpawnPlacement {
+                        spawn: entry.spawn,
+                        tags: entry.tags.clone(),
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    fn spawn_room_script_placements(&self, mode: u64) -> Vec<AreaScriptPlacement> {
+        self.spawn_room_script_placements_by_mode
+            .get(&mode)
+            .cloned()
+            .unwrap_or_default()
+    }
+
     fn objective_spawns(&self, goal: &MapObjective, team: u8) -> impl Iterator<Item = &SpawnEntry> {
         let stage = goal.objective;
         let role = if team == 0 { "defense" } else { "attack" };
@@ -782,7 +1108,7 @@ impl MapEntry {
             .iter()
             .map(|goal| goal.placeable)
             .collect::<Option<Vec<_>>>()?;
-        let (nodes, rooms, models) = if capture_first {
+        let (rail, rooms, models) = if capture_first {
             (
                 &self.hybrid_rail,
                 &self.hybrid_room_placeables,
@@ -796,23 +1122,25 @@ impl MapEntry {
             )
         };
         if goals.is_empty()
-            || nodes.first()?.checkpoint.is_some()
-            || nodes.last()?.checkpoint != goals.last().copied()
-            || nodes
+            || rail.first()?.node.checkpoint.is_some()
+            || rail.last()?.node.checkpoint != goals.last().copied()
+            || rail
                 .iter()
-                .filter_map(|node| node.checkpoint)
+                .filter_map(|row| row.node.checkpoint)
                 .ne(goals.iter().copied())
             || goals.iter().any(|goal| !placeables.contains(goal))
-            || !nodes.iter().enumerate().all(|(index, node)| {
+            || !rail.iter().enumerate().all(|(index, row)| {
+                let node = &row.node;
                 node.position.iter().all(|v| v.is_finite())
                     && node.wait_seconds.is_finite()
                     && node.wait_seconds >= 0.0
                     && node
                         .auto_drive_to
-                        .is_none_or(|next| index < next && next < nodes.len())
+                        .is_none_or(|next| index < next && next < rail.len())
             })
-            || !nodes.windows(2).all(|pair| {
+            || !rail.windows(2).all(|pair| {
                 let [from, to] = pair else { unreachable!() };
+                let (from, to) = (&from.node, &to.node);
                 from.position != to.position
                     && from.curve.is_some_and(|curve| {
                         curve.iter().flatten().all(|v| v.is_finite())
@@ -825,6 +1153,23 @@ impl MapEntry {
             })
         {
             return None;
+        }
+        let mut placement_ids = BTreeSet::new();
+        let mut waypoints = BTreeMap::new();
+        for (index, row) in rail.iter().enumerate() {
+            if let Some(waypoint) = &row.waypoint {
+                if waypoint.script_bindings.is_empty()
+                    || !placement_ids.insert(waypoint.placeable)
+                    || row
+                        .node
+                        .checkpoint
+                        .is_some_and(|id| id != waypoint.placeable)
+                    || (row.node.checkpoint.is_none() && goals.contains(&waypoint.placeable))
+                {
+                    return None;
+                }
+                waypoints.insert(index, waypoint.clone());
+            }
         }
         let default_seconds = [240.0, 150.0, 90.0];
         let stage_seconds: Vec<_> = checkpoints
@@ -855,15 +1200,15 @@ impl MapEntry {
         } else {
             self.later_objective_spawns(checkpoints)
         };
-        let nodes = nodes
+        let nodes = rail
             .iter()
-            .cloned()
             .enumerate()
-            .map(|(index, mut node)| {
+            .map(|(index, row)| {
+                let mut node = row.node.clone();
                 // The map stores the cubic, quadratic, and linear coefficients.
                 // Preserve the exact authored anchor at the end of each segment.
                 if let (Some([_, quadratic, linear]), Some(next)) =
-                    (node.curve, nodes.get(index + 1))
+                    (node.curve, rail.get(index + 1).map(|row| &row.node))
                 {
                     node.curve = Some([
                         linear.map(|value| value / 3.0),
@@ -876,6 +1221,8 @@ impl MapEntry {
             .collect();
         Some(PayloadRoute {
             nodes,
+            waypoints,
+            barrier_scripts: room_bindings(rooms.iter()),
             barriers: rooms.iter().filter_map(RawBarrier::entry).collect(),
             stage_seconds,
             later_spawns,
@@ -892,6 +1239,15 @@ impl MapEntry {
             room_models: room_models(rooms, models),
         })
     }
+}
+
+fn room_bindings<'a>(
+    rooms: impl Iterator<Item = &'a RawBarrier>,
+) -> BTreeMap<u32, Vec<PlacementScriptBinding>> {
+    rooms
+        .filter(|room| !room.script_bindings.is_empty())
+        .map(|room| (room.placeable, room.script_bindings.clone()))
+        .collect()
 }
 
 fn room_models(
@@ -921,6 +1277,14 @@ struct SpawnEntry {
     placeable: Option<u32>,
     free_for_all: bool,
     objectives: Vec<(u32, String)>,
+    tags: Vec<u64>,
+}
+
+#[derive(Debug, Deserialize)]
+struct RawRailNode {
+    #[serde(flatten)]
+    node: SplineNode,
+    waypoint: Option<RailWaypointPlacement>,
 }
 
 #[derive(Deserialize)]
@@ -934,10 +1298,27 @@ struct RawMap {
     mirrored: Vec<u32>,
     first_entity: Option<u32>,
     placeables_by_mode: Option<IndexMap<String, Vec<u32>>>,
+    #[serde(default)]
+    tagged_placement_positions: Vec<TaggedPlacementPosition>,
+    #[serde(default)]
+    scene_placement_poses_by_mode: HashMap<String, Vec<ScenePlacementPose>>,
+    #[serde(default)]
+    scene_collision_by_mode: HashMap<String, Vec<RawSceneCollision>>,
+    #[serde(default)]
+    scene_collision_models: HashMap<u32, Vec<Shape>>,
+    #[serde(default)]
+    spawn_room_script_placements_by_mode: HashMap<String, Vec<AreaScriptPlacement>>,
+    #[serde(default)]
+    area_script_placements_by_mode: HashMap<String, Vec<AreaScriptPlacement>>,
+    #[serde(default)]
+    voice_script_placements_by_mode: HashMap<String, Vec<VoiceScriptPlacement>>,
+    #[serde(default)]
+    route_gate_notification_placements_by_mode:
+        HashMap<String, Vec<RouteGateNotificationPlacement>>,
     spawns: Option<Vec<RawSpawn>>,
     objectives: Option<Vec<MapObjective>>,
     #[serde(default)]
-    escort_rail: Vec<SplineNode>,
+    escort_rail: Vec<RawRailNode>,
     #[serde(default)]
     escort_scene_placeables: Vec<u32>,
     #[serde(default)]
@@ -951,7 +1332,7 @@ struct RawMap {
     #[serde(default)]
     assault_room_models: HashMap<u32, Vec<serde_json::Value>>,
     #[serde(default)]
-    hybrid_rail: Vec<SplineNode>,
+    hybrid_rail: Vec<RawRailNode>,
     #[serde(default)]
     hybrid_scene_placeables: Vec<u32>,
     #[serde(default)]
@@ -981,6 +1362,17 @@ struct RawMap {
 #[derive(Debug, Deserialize)]
 struct RawPlacement {
     placeable: u32,
+    kind: Option<HealthPackKind>,
+    position: Option<[f64; 3]>,
+    #[serde(default)]
+    script_bindings: Vec<PlacementScriptBinding>,
+}
+
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum HealthPackKind {
+    Large,
+    Small,
 }
 
 #[derive(Debug, Deserialize)]
@@ -1003,6 +1395,8 @@ struct RawBarrier {
     debris_rail_node: Option<usize>,
     #[serde(default)]
     payload_unlock: bool,
+    #[serde(default)]
+    script_bindings: Vec<PlacementScriptBinding>,
 }
 
 impl RawBarrier {
@@ -1040,6 +1434,7 @@ struct RawSpawn {
     placeable: Option<u32>,
     ffa: Option<bool>,
     objectives: Option<Vec<(u32, String)>>,
+    tags: Option<Vec<String>>,
 }
 
 fn hex_guid(text: &str) -> io::Result<u64> {
@@ -1059,276 +1454,4 @@ fn hex_guid(text: &str) -> io::Result<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    const ARENA: &str = r#"{
-        "0x80": {
-            "name": "Fixture Arena",
-            "modes": ["20", "0x21", "0X22", "0x0230000000000025"],
-            "placeables": [8, 4, 8],
-            "placeables_by_mode": {"0x20": [], "21": [3, 1, 3]},
-            "spawns": [
-                {"team": 1, "position": [8, 1, 0], "objectives": [[1, "attack"]]},
-                {"team": 0, "position": [1, 1, 0], "objectives": [[2, "defense"]]},
-                {"team": 0, "position": [9, 1, 0], "objectives": [[0, "defense"]], "ffa": true},
-                {"team": 0, "position": [2, 1, 0], "objectives": [[0, "defense"]], "yaw": 90},
-                {"team": 1, "position": [3, 1, 0], "objectives": null},
-                {"team": 0, "position": [4, 1, 0], "objectives": [[1, "defense"], [0, "defense"]]},
-                {"team": null, "position": [5, 1, 0]},
-                {"position": [6, 1, 0], "ffa": false},
-                {"team": 1, "position": [7, 1, 0], "ffa": true}
-            ]
-        },
-        "0x81": {"name": "No points", "modes": ["20"], "spawns": null}
-    }"#;
-
-    #[test]
-    fn loads_external_catalog_and_keeps_the_practice_fallback() {
-        let temp = tempfile::tempdir().unwrap();
-        let path = temp.path().join("game_maps_174.json");
-        let missing = MapCatalog::load(&path).unwrap();
-        let practice = GameMap::practice_range();
-        assert_eq!(missing.map_name(PRACTICE_RANGE_MAP), Some("Practice Range"));
-        assert_eq!(
-            missing.game_map(
-                PRACTICE_RANGE_MAP,
-                SCRIPTED_LOADING_MODES[0],
-                "Ignored",
-                true,
-                &[9]
-            ),
-            Some(practice.clone())
-        );
-        assert_eq!(practice.placeables, [0x88, 0x22e, 0x234, 0x289]);
-        assert_eq!(practice.team_sizes, [1, 0]);
-        assert_eq!(
-            practice.spawn_point(0, 0),
-            Some(([54.56507, 1.0, 42.14788], -170.3434))
-        );
-
-        fs::write(&path, ARENA).unwrap();
-        assert_eq!(
-            MapCatalog::load(&path).unwrap().map_name(0x80),
-            Some("Fixture Arena")
-        );
-        fs::write(&path, "{").unwrap();
-        assert_eq!(
-            MapCatalog::load(&path).unwrap_err().kind(),
-            io::ErrorKind::InvalidData
-        );
-    }
-
-    #[test]
-    fn dashboard_listing_sorts_stably_and_deduplicates_practice() {
-        let catalog = MapCatalog::from_json(
-            r#"{
-            "0x9": {"name": "Same"},
-            "0008": {"name": "Same"},
-            "0x7": {},
-            "0x0800000000000688": {"name": "Override"},
-            "6": {"name": ""}
-        }"#,
-        )
-        .unwrap();
-        let listing = catalog.map_catalog();
-        assert_eq!(
-            listing
-                .iter()
-                .map(|entry| (entry.guid, entry.name.as_str()))
-                .collect::<Vec<_>>(),
-            [
-                (6, "0x6"),
-                (7, "0x7"),
-                (PRACTICE_RANGE_MAP, "Practice Range"),
-                (9, "Same"),
-                (8, "Same")
-            ]
-        );
-        assert_eq!(catalog.map_name(6), Some(""));
-        assert_eq!(catalog.map_name(7), None);
-        assert_eq!(catalog.map_name(50), None);
-    }
-
-    #[test]
-    fn uses_mode_placeables_and_first_objective_in_team_order() {
-        let catalog = MapCatalog::from_json(ARENA).unwrap();
-        let arena = catalog
-            .game_map(0x80, 0x20, "Team Fixture", false, &[6, 5])
-            .unwrap();
-        assert_eq!(arena.mode_name, "Team Fixture");
-        assert_eq!(arena.team_sizes, [6, 5]);
-        assert!(arena.placeables.is_empty());
-        assert_eq!(
-            arena
-                .spawns
-                .iter()
-                .map(|spawn| (spawn.team, spawn.position[0]))
-                .collect::<Vec<_>>(),
-            [
-                (Some(0), 2.0),
-                (Some(0), 4.0),
-                (Some(1), 8.0),
-                (Some(1), 3.0)
-            ]
-        );
-        let mode_placeables = catalog.game_map(0x80, 0x21, "", false, &[]).unwrap();
-        assert_eq!(mode_placeables.placeables, [3, 1, 3]);
-        let fallback = catalog.game_map(0x80, 0x22, "", false, &[]).unwrap();
-        assert_eq!(fallback.placeables, [8, 4, 8]);
-        assert!(catalog.game_map(0x80, 0x23, "", false, &[]).is_none());
-        assert!(
-            catalog
-                .game_map(0x80, 0x0230_0000_0000_0025, "", false, &[])
-                .is_none()
-        );
-        assert!(catalog.game_map(0x81, 0x20, "", false, &[]).is_none());
-    }
-
-    #[test]
-    fn free_for_all_keeps_tagged_or_teamless_points_in_source_order() {
-        let catalog = MapCatalog::from_json(ARENA).unwrap();
-        let arena = catalog
-            .game_map(0x80, 0x20, "FFA Fixture", true, &[8])
-            .unwrap();
-        assert!(arena.free_for_all);
-        assert_eq!(arena.team_sizes, [8]);
-        assert_eq!(
-            arena
-                .spawns
-                .iter()
-                .map(|spawn| (spawn.team, spawn.position[0]))
-                .collect::<Vec<_>>(),
-            [(Some(0), 9.0), (None, 5.0), (None, 6.0), (Some(1), 7.0)]
-        );
-        assert_eq!(arena.spawn_point(3, 0), Some(([5.0, 1.0, 0.0], 0.0)));
-        assert_eq!(arena.spawn_point(0, 0), Some(([9.0, 1.0, 0.0], 0.0)));
-    }
-
-    #[test]
-    fn repeated_spawns_offset_along_local_right_and_left() {
-        let catalog = MapCatalog::from_json(ARENA).unwrap();
-        let arena = catalog.game_map(0x80, 0x20, "", false, &[]).unwrap();
-        for (number, expected_z) in [(0, 0.0), (2, 1.5), (4, -1.5), (6, 3.0), (8, -3.0)] {
-            let ([x, y, z], yaw) = arena.spawn_point(0, number).unwrap();
-            assert!((x - 2.0).abs() < 1.0e-12);
-            assert_eq!(y, 1.0);
-            assert_eq!(z, expected_z);
-            assert_eq!(yaw, 90.0);
-        }
-        assert_eq!(arena.spawn_point(0, 3), Some(([2.5, 1.0, 0.0], 0.0)));
-        assert_eq!(arena.spawn_point(2, 3), Some(([3.0, 1.0, 0.0], 0.0)));
-        assert_eq!(arena.spawn_point(2, 7), Some(([1.5, 1.0, 0.0], 0.0)));
-        let empty = GameMap {
-            spawns: Vec::new(),
-            ..arena
-        };
-        assert_eq!(empty.spawn_point(0, 0), None);
-    }
-
-    #[test]
-    fn malformed_guids_are_invalid_data() {
-        for input in [
-            r#"{"not-hex":{}}"#,
-            r#"{"0x1":{"modes":["not-hex"]}}"#,
-            r#"{"0x1":{"placeables_by_mode":{"not-hex":[]}}}"#,
-        ] {
-            assert_eq!(
-                MapCatalog::from_json(input).unwrap_err().kind(),
-                io::ErrorKind::InvalidData
-            );
-        }
-    }
-
-    #[test]
-    #[ignore = "requires the separately prepared 104319 map catalog"]
-    fn map_catalog_and_mode_selections_match_the_python_corpus() {
-        use sha2::{Digest, Sha256};
-        use std::path::PathBuf;
-
-        fn count(digest: &mut Sha256, value: usize) {
-            digest.update(u32::try_from(value).unwrap().to_le_bytes());
-        }
-
-        fn text(digest: &mut Sha256, value: &str) {
-            count(digest, value.len());
-            digest.update(value.as_bytes());
-        }
-
-        let root = std::env::var_os("ORPHEUS_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| {
-                Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../../..")).to_owned()
-            });
-        let catalog = MapCatalog::load(root.join("data/game_maps_174.json")).unwrap();
-        let listing = catalog.map_catalog();
-        let mut digest = Sha256::new();
-        count(&mut digest, listing.len());
-        let mut cases = 0;
-        let mut accepted = 0;
-        for entry in &listing {
-            digest.update(entry.guid.to_le_bytes());
-            text(&mut digest, &entry.name);
-            let name = catalog.map_name(entry.guid);
-            digest.update([u8::from(name.is_some())]);
-            if let Some(name) = name {
-                text(&mut digest, name);
-            }
-            let modes = if entry.guid == PRACTICE_RANGE_MAP {
-                &[PRACTICE_RANGE_MODE]
-            } else {
-                catalog.entries[&entry.guid].modes.as_slice()
-            };
-            count(&mut digest, modes.len());
-            for &mode in modes {
-                digest.update(mode.to_le_bytes());
-                for ffa in [false, true] {
-                    cases += 1;
-                    let sizes: &[u8] = if ffa { &[8] } else { &[6, 6] };
-                    let game = catalog.game_map(entry.guid, mode, "Fixture", ffa, sizes);
-                    digest.update([u8::from(game.is_some())]);
-                    let Some(game) = game else { continue };
-                    accepted += 1;
-                    digest.update(game.map_guid.to_le_bytes());
-                    digest.update(game.mode_guid.to_le_bytes());
-                    text(&mut digest, &game.name);
-                    text(&mut digest, &game.mode_name);
-                    digest.update([u8::from(game.free_for_all)]);
-                    count(&mut digest, game.team_sizes.len());
-                    digest.update(&game.team_sizes);
-                    count(&mut digest, game.placeables.len());
-                    for placeable in game.placeables {
-                        digest.update(placeable.to_le_bytes());
-                    }
-                    count(&mut digest, game.spawns.len());
-                    for spawn in game.spawns {
-                        digest.update([spawn.team.unwrap_or(u8::MAX)]);
-                        for value in spawn.position.into_iter().chain([spawn.yaw]) {
-                            digest.update((value as f32).to_le_bytes());
-                        }
-                    }
-                }
-            }
-        }
-        assert_eq!((listing.len(), cases), (95, 698));
-        let actual = format!("{:x}", digest.finalize());
-        // Python game.content catalog and selection outputs, with geometry as LE f32.
-        match accepted {
-            551 => assert_eq!(
-                actual,
-                "414daebdec686669243271e7cadf40c5ca7f0cb2a0e41b7c3d434c7c82b17e4a"
-            ),
-            // Python cc620be (enUS) and clean-room 104319 (zhCN) with native-unsupported
-            // scripted mission entrances excluded.
-            553 => assert!(
-                matches!(
-                    actual.as_str(),
-                    "cc5274f79b5eb1ed76f9255ff72cf02ba59e6647bcebf270cb148136ffad4ecd"
-                        | "bac5a30785429a330081b34c07928e832dd1e5d05e4dbcc1a1d5662fe7df2aab"
-                ),
-                "unexpected 553-selection map corpus digest: {actual}"
-            ),
-            count => panic!("no Python reference vector for the {count}-selection map corpus"),
-        }
-    }
-}
+mod tests;

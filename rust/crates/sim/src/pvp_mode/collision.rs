@@ -3,14 +3,12 @@
 use std::{collections::BTreeMap, io, sync::Arc};
 
 use orpheus_collision::{
-    collision_cache::{HalfEdge, Hull, Mesh, Triangle},
-    contact_gjk::sweep::MeshProbe,
+    collision_cache::{Hull, Shape},
     contact_math::ContactFrame,
     contact_mesh::ContactMesh,
     contact_round::{Capsule, RoundShape, Sphere},
     contact_world::{ContactWorld, StaticGeometry, StaticShape},
 };
-use serde::Deserialize;
 
 use super::{
     AssaultRound, ControlRound, EscortRound, MatchPhase, spawn_door_open, stage_room_visual,
@@ -19,25 +17,6 @@ use crate::{
     game_content::{ObjectiveModel, PayloadRoute},
     room_primitives::{BarrierKind, SplinePose},
 };
-
-type ModelTriangle = (i32, i32, i32, i32, i32, i32, u16, u16);
-
-#[derive(Deserialize)]
-#[serde(untagged)]
-enum ModelShape {
-    Hull(
-        String,
-        u16,
-        [f32; 3],
-        Vec<[f32; 3]>,
-        Vec<[f32; 4]>,
-        Vec<u8>,
-        Vec<(i8, u8, u8, u8)>,
-    ),
-    Mesh(String, u16, Vec<[f32; 3]>, Vec<ModelTriangle>),
-    Capsule(String, u16, [f32; 3], [f32; 3], f32),
-    Sphere(String, u16, [f32; 3], f32),
-}
 
 fn invalid(error: impl std::fmt::Display) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error.to_string())
@@ -60,22 +39,12 @@ impl PlacedModel {
         let scaled = |point: [f32; 3]| std::array::from_fn(|axis| point[axis] * scale[axis]);
         let mut shapes = Vec::with_capacity(model.shapes.len());
         for raw in &model.shapes {
-            let shape: ModelShape = serde_json::from_value(raw.clone()).map_err(invalid)?;
+            let shape: Shape = serde_json::from_value(raw.clone()).map_err(invalid)?;
             let geometry = match shape {
-                ModelShape::Hull(kind, mask, centroid, vertices, planes, faces, edges)
-                    if kind == "hull" =>
-                {
-                    let half_edges = edges
-                        .into_iter()
-                        .map(|(twin, origin, face, next)| HalfEdge {
-                            twin,
-                            origin,
-                            face,
-                            next,
-                        })
-                        .collect();
+                Shape::Hull(hull) => {
                     // With axis scaling the inverse transpose maps plane normals.
-                    let planes = planes
+                    let planes = hull
+                        .planes
                         .into_iter()
                         .map(|[x, y, z, w]| {
                             let [x, y, z] = [x / scale[0], y / scale[1], z / scale[2]];
@@ -84,56 +53,34 @@ impl PlacedModel {
                         })
                         .collect();
                     StaticGeometry::Hull(Arc::new(Hull {
-                        mask,
-                        centroid: scaled(centroid),
-                        vertices: vertices.into_iter().map(scaled).collect(),
+                        centroid: scaled(hull.centroid),
+                        vertices: hull.vertices.into_iter().map(scaled).collect(),
                         planes,
-                        faces,
-                        half_edges,
+                        ..hull
                     }))
                 }
-                ModelShape::Mesh(kind, mask, vertices, records) if kind == "mesh" => {
-                    let triangles = records
-                        .into_iter()
-                        .map(|(a, b, c, d, e, f, mask, surface)| Triangle {
-                            corners: [a, b, c],
-                            wings: [d, e, f],
-                            mask,
-                            surface,
-                        })
-                        .collect();
-                    StaticGeometry::Mesh(Arc::new(
-                        ContactMesh::new(
-                            Mesh {
-                                vertices,
-                                triangles,
-                            },
-                            scale,
-                            mask,
-                        )
-                        .map_err(invalid)?,
-                    ))
-                }
-                ModelShape::Capsule(kind, mask, a, b, radius) if kind == "capsule" => {
-                    StaticGeometry::Round {
-                        shape: RoundShape::Capsule(Capsule {
-                            a: scaled(a),
-                            b: scaled(b),
-                            radius: radius * scale[0],
-                        }),
-                        mask,
-                    }
-                }
-                ModelShape::Sphere(kind, mask, center, radius) if kind == "sphere" => {
-                    StaticGeometry::Round {
-                        shape: RoundShape::Sphere(Sphere {
-                            center: scaled(center),
-                            radius: radius * scale[0],
-                        }),
-                        mask,
-                    }
-                }
-                _ => return Err(invalid("unknown objective collision shape")),
+                Shape::Mesh { mask, mesh } => StaticGeometry::Mesh(Arc::new(
+                    ContactMesh::new(mesh, scale, mask).map_err(invalid)?,
+                )),
+                Shape::Capsule { mask, a, b, radius } => StaticGeometry::Round {
+                    shape: RoundShape::Capsule(Capsule {
+                        a: scaled(a),
+                        b: scaled(b),
+                        radius: radius * scale[0],
+                    }),
+                    mask,
+                },
+                Shape::Sphere {
+                    mask,
+                    center,
+                    radius,
+                } => StaticGeometry::Round {
+                    shape: RoundShape::Sphere(Sphere {
+                        center: scaled(center),
+                        radius: radius * scale[0],
+                    }),
+                    mask,
+                },
             };
             shapes.push(geometry);
         }
@@ -159,7 +106,8 @@ pub(crate) struct PayloadContacts {
     cart: Option<PlacedModel>,
     rooms: BTreeMap<u32, PlacedModel>,
     layer: Arc<ContactWorld>,
-    cart_support: ContactWorld,
+    rider_world: Arc<ContactWorld>,
+    cart_shape_count: usize,
     pose: Option<SplinePose>,
     closed: Vec<u32>,
 }
@@ -191,10 +139,11 @@ impl PayloadContacts {
             .collect::<io::Result<_>>()?;
         Ok(Self {
             layer: Arc::clone(&base),
+            rider_world: Arc::clone(&base),
             base,
             cart,
             rooms,
-            cart_support: ContactWorld::new(Vec::new()).map_err(invalid)?,
+            cart_shape_count: 0,
             pose: None,
             closed: Vec::new(),
         })
@@ -204,16 +153,14 @@ impl PayloadContacts {
         &self.layer
     }
 
-    pub(crate) fn supported_by_cart(&self, [x, y, z]: [f64; 3], category: u16) -> bool {
-        self.cart_support
-            .projectile_sweep(MeshProbe {
-                points: &[[0.0; 3]],
-                start: [x as f32, (y + 0.18) as f32, z as f32],
-                end: [x as f32, (y - 0.23) as f32, z as f32],
-                radius: 0.0,
-                category,
-            })
-            .is_ok_and(|hit| hit.is_some_and(|hit| hit.hit.normal[1] > 0.55))
+    pub(crate) fn is_cart_shape(&self, shape: u32) -> bool {
+        (shape as usize)
+            .checked_sub(self.layer.layer_start())
+            .is_some_and(|local| local < self.cart_shape_count)
+    }
+
+    pub(crate) fn rider_world(&self) -> &Arc<ContactWorld> {
+        &self.rider_world
     }
 
     pub(crate) fn update(&mut self, round: &EscortRound, now: f64) -> io::Result<bool> {
@@ -297,16 +244,28 @@ impl PayloadContacts {
                 rotation: pose.rotation.map(|value| value as f32),
             };
             cart.append(&mut shapes, frame)?;
-            let mut support = Vec::new();
-            cart.append(&mut support, frame)?;
-            self.cart_support = ContactWorld::new(support).map_err(invalid)?;
         }
+        let cart_shape_count = shapes.len();
         for id in &closed {
             let model = &self.rooms[id];
             model.append(&mut shapes, model.frame)?;
         }
-        self.layer =
+        let rider_world = if self.closed != closed {
+            Arc::new(
+                ContactWorld::with_layer(
+                    Arc::clone(&self.base),
+                    shapes[cart_shape_count..].to_vec(),
+                )
+                .map_err(invalid)?,
+            )
+        } else {
+            Arc::clone(&self.rider_world)
+        };
+        let layer =
             Arc::new(ContactWorld::with_layer(Arc::clone(&self.base), shapes).map_err(invalid)?);
+        self.layer = layer;
+        self.rider_world = rider_world;
+        self.cart_shape_count = cart_shape_count;
         self.pose = pose;
         self.closed = closed;
         Ok(true)

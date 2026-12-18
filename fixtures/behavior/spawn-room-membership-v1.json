@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "case_id": "spawn-room-membership-v1",
+  "target_build": 104319,
+  "source": "104319 placed membership publication, server-side body subscriber, ModifyHealth and the existing owner picker delivery. Test damage and motion are synthetic.",
+  "evidence": "prepared-runtime-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "damage": 100,
+    "outside_vertical_offset": 40,
+    "step_ms": 16,
+    "sample_ticks": 6
+  },
+  "expected": {
+    "healing_per_second": 400,
+    "friendly_qualified": true,
+    "enemy_qualified": false,
+    "outside_qualified": false,
+    "reentry_qualified": true,
+    "owner_lock_retries": true
+  }
+}

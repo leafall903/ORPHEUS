@@ -2,8 +2,10 @@
 
 use orpheus_core::parse_guid;
 mod charge;
+mod death_hud;
 mod lifecycle;
 mod owner_walk;
+mod shots;
 
 #[cfg(test)]
 mod tests;
@@ -26,7 +28,7 @@ use crate::{
     game_projectiles::ProjectileLeases,
     game_replication::OwnerRoomActivity,
     script_codecs::CodecTable,
-    script_graph::GraphStore,
+    script_graph::{Graph, GraphStore, Node},
     script_init::{Component, InitFault, MAX_INIT_WORK, Root, TargetTagEffects},
     script_wire::Variables,
     vitals::Vitals,
@@ -80,7 +82,7 @@ pub struct PlayerBodyFactory {
     /// stream may be prepared under the normal policy (see
     /// `script_expr::Context::strict`).
     strict: bool,
-    continuous_corrections: bool,
+    movement_blockers: Arc<BTreeSet<(u32, u16)>>,
     charge_route: charge::ChargeRoute,
     anim_timing: Option<Arc<crate::anim_timing::AnimationTiming>>,
     unpossess_messages: Arc<BTreeSet<u64>>,
@@ -192,11 +194,16 @@ fn authored_unpossess_messages(
     Arc::new(messages)
 }
 
-/// Structurally determine whether a hero's mounted root graphs are purely
-/// ground-walking (safe for continuous per-tick `ch3` owner corrections) vs.
-/// containing client-predicted mobility/ability nodes where unsolicited `ch3`
-/// corrections reset client pogo springs and cause rubber-banding.
-fn roots_allow_continuous_corrections(graphs: &GraphStore, roots: &[Root]) -> bool {
+/// Collect the `(graph, raw)` sites of states whose class conflicts with
+/// per-tick `ch3` owner corrections while the state is *active*: client
+/// predicted movement drives (mobility states and the camera-aim action
+/// variant).
+///
+/// Computed once when the kit mounts, never consulted as a kit-wide veto:
+/// `PlayerBodyRuntime::refresh_movement_eligibility` intersects this set with
+/// the VM's active state indices, so dormant mobility and plain action
+/// variants of these classes keep the owner eligible.
+fn mount_movement_blockers(graphs: &GraphStore, roots: &[Root]) -> BTreeSet<(u32, u16)> {
     const BLOCKER_CLASSES: [&str; 9] = [
         "STU_FF3471E9",
         "STUStatescriptStateMoveTo",
@@ -208,27 +215,29 @@ fn roots_allow_continuous_corrections(graphs: &GraphStore, roots: &[Root]) -> bo
         "STU_4773DA56",
         "STU_746F8777",
     ];
+    let mut blockers = BTreeSet::new();
     for root in roots {
         let Some(graph) = graphs.graph(root.graph) else {
             continue;
         };
         for node in &graph.nodes {
-            if BLOCKER_CLASSES.contains(&node.class.as_str()) {
-                return false;
-            }
-            if node.class == "STU_316CFEF2"
-                && node
-                    .fields
-                    .get("m_9B7A63EA")
-                    .and_then(|value| value.get("$"))
-                    .and_then(serde_json::Value::as_str)
-                    == Some("STU_ED2B22BD")
-            {
-                return false;
+            let conflict = BLOCKER_CLASSES.contains(&node.class.as_str())
+                || (node.class == "STU_316CFEF2"
+                    && node
+                        .fields
+                        .get("m_9B7A63EA")
+                        .and_then(|value| value.get("$"))
+                        .and_then(serde_json::Value::as_str)
+                        == Some("STU_ED2B22BD"));
+            // Only real states can conflict with movement; action nodes of
+            // these classes (including camera-aim variants) never veto plain
+            // walking.
+            if let (true, Some(raw)) = (conflict, node.state) {
+                blockers.insert((graph.index, raw));
             }
         }
     }
-    true
+    blockers
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -269,6 +278,83 @@ pub enum OwnerBodyStartupError {
     ProjectileLeases(io::Error),
     #[error(transparent)]
     ChargeAdmission(io::Error),
+}
+
+fn mode_body_listener(graph: &Graph) -> Option<Root> {
+    use crate::pvp_mode::cart_progress::{PLAYER_ADVANCE, PLAYER_RETREAT};
+
+    let linked = |node: &Node, output, input| {
+        let mut links = node.links(output);
+        let (position, port) = links.next()?;
+        if port != input || links.next().is_some() {
+            return None;
+        }
+        graph.node(position?).filter(|node| node.server_only)
+    };
+    let mut nodes = BTreeSet::new();
+    for topic in [PLAYER_ADVANCE, PLAYER_RETREAT] {
+        let mut listeners = graph.nodes.iter().filter_map(|entry| {
+            if !entry.server_only
+                || entry.class != "STUStatescriptEntryGameMessage"
+                || entry.literal_game_message_id() != Some(topic)
+            {
+                return None;
+            }
+            let wait = linked(entry, "m_outPlug", "m_beginPlug")?;
+            let criterion = linked(wait, "m_onFinishedPlug", "m_inPlug")?;
+            (wait.class == "STUStatescriptStateWait"
+                && criterion.class == "STUStatescriptActionCriteria")
+                .then_some([entry.pos, wait.pos, criterion.pos])
+        });
+        if let Some(path) = listeners.next().filter(|_| listeners.next().is_none()) {
+            nodes.extend(path);
+        }
+    }
+    for entry in graph
+        .entries
+        .iter()
+        .flatten()
+        .filter_map(|&pos| graph.node(pos))
+    {
+        if entry.class != "STUStatescriptEntry" || !entry.runs_on_server() {
+            continue;
+        }
+        let children = |node: &Node, output| {
+            node.links(output)
+                .filter(|&(_, port)| port == "m_beginPlug")
+                .filter_map(|(pos, _)| graph.node(pos?))
+                .filter(|node| node.runs_on_server())
+                .collect::<Vec<_>>()
+        };
+        for listener in children(entry, "m_outPlug") {
+            if listener.class != "STUStatescriptStateGameMessageEntry" {
+                continue;
+            }
+            match listener.literal_game_message_id() {
+                Some(crate::pvp_mode::BODY_PHASE_TOPIC) => {
+                    nodes.extend([entry.pos, listener.pos]);
+                    nodes.extend(
+                        children(listener, "m_452862E6")
+                            .into_iter()
+                            .map(|node| node.pos),
+                    );
+                }
+                Some(crate::pvp_mode::BODY_ROUND_ENDED_TOPIC)
+                    if entry.server_only && listener.server_only =>
+                {
+                    let actions = ["m_452862E6", "m_33DA5163"].map(|plug| {
+                        linked(listener, plug, "m_inPlug")
+                            .filter(|node| node.class == "STUStatescriptActionSetVar")
+                    });
+                    if let [Some(present), Some(absent)] = actions {
+                        nodes.extend([entry.pos, listener.pos, present.pos, absent.pos]);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    (!nodes.is_empty()).then(|| Root::scoped_server_only(graph.index, Arc::new(nodes)))
 }
 
 impl PlayerBodyFactory {
@@ -353,7 +439,7 @@ impl PlayerBodyFactory {
                 .and_then(|primary| primary.target_tags.clone())
         });
         let charge_route = charge::ChargeRoute::prepare(&graphs, body, mode, &roots)?;
-        let continuous_corrections = roots_allow_continuous_corrections(&graphs, &roots);
+        let movement_blockers = Arc::new(mount_movement_blockers(&graphs, &roots));
         let unpossess_messages = authored_unpossess_messages(&graphs, hero.guid, hero.body);
         Ok(Self {
             graphs,
@@ -372,7 +458,7 @@ impl PlayerBodyFactory {
             // reference production policy; harnesses that must fail loud
             // opt in with `with_strict(true)`.
             strict: false,
-            continuous_corrections,
+            movement_blockers,
             charge_route,
             anim_timing: None,
             unpossess_messages,
@@ -559,11 +645,20 @@ impl PlayerBodyFactory {
                 ScriptRequestsOutboxComponent::default(),
             ))
             .id();
+        let mut roots = self.roots.clone();
+        if let Some(listener) = crate::match_scene::team_from_spawn_filter(spawn.body_filter)
+            .and_then(|team| self.graphs.mode_scripts(self.mode)?.teams.get(&team)?.body)
+            .filter(|&graph| !roots.iter().any(|root| root.graph == graph))
+            .and_then(|graph| self.graphs.graph(graph))
+            .and_then(mode_body_listener)
+        {
+            roots.push(listener);
+        }
         let mut component = Component::start_with_public_schema_policy(
             Arc::clone(&self.graphs),
             spawn.entity,
             self.variables.clone(),
-            self.roots.clone(),
+            roots,
             spawn.frame,
             &mut crate::room_script_world::RoomScriptWorld::new(&mut ecs, subject),
             (MAX_INIT_WORK, self.strict),
@@ -603,6 +698,7 @@ impl PlayerBodyFactory {
         .map_err(OwnerBodyStartupError::ProjectileLeases)?;
         let mut runtime = PlayerBodyRuntime {
             component,
+            room_membership: None,
             ecs,
             subject,
             codecs: Arc::clone(&self.codecs),
@@ -611,13 +707,58 @@ impl PlayerBodyFactory {
             frame: spawn.frame,
             wheel_delivery_frame: spawn.frame,
             charge_binding: self.charge_route.bind(self.mode, self.hero),
-            continuous_corrections: self.continuous_corrections,
+            continuous_corrections: true,
+            movement_blockers: Arc::clone(&self.movement_blockers),
+            drive_jump_cancelled: None,
             ult_charge_scale: 1.0,
+            ult_charge_inhibited: false,
         };
         runtime
             .sync_charge_admission(true)
             .map_err(OwnerBodyStartupError::ChargeAdmission)?;
+        // Spawn verdict on the mounted VM: a blocker already active at mount
+        // (initially-driven root) must not stream voluntary corrections.
+        runtime.refresh_movement_eligibility();
         Ok(runtime)
+    }
+}
+
+impl PlayerBodyRuntime {
+    fn advance_room_membership(
+        &mut self,
+        publications: &[crate::script_init::RoomPublication],
+        frame: u32,
+        healing_allowed: bool,
+    ) -> Result<(), InitFault> {
+        if self.subject_comp().dead {
+            self.room_membership = None;
+            return Ok(());
+        }
+        if self.room_membership.is_none() {
+            let Some(team) = self.subject_comp().team else {
+                return Ok(());
+            };
+            let entity = self.subject_comp().entity;
+            let mode = self.env().mode;
+            let graphs = self.env().graphs.clone();
+            self.room_membership = crate::room_membership::BodyMembership::start(
+                &graphs,
+                mode,
+                team,
+                entity,
+                frame,
+                &mut crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject),
+            )?;
+        }
+        if let Some(membership) = self.room_membership.as_mut() {
+            membership.advance(
+                publications,
+                frame,
+                &mut crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject)
+                    .with_healing_allowed(healing_allowed),
+            )?;
+        }
+        Ok(())
     }
 }
 
@@ -760,7 +901,10 @@ fn fixture_volley_factory(
                 "state":1,"client_only":false,"server_only":!networked,"fields":volley}
         ]
     });
-    let bundle = json!({"version":1,"missing":[],"graphs":[graph],"bodies":{}});
+    let controller = format!("0x{:016X}", crate::match_scene::PLAYER_DEFINITION);
+    let bundle = json!({"version":1,"missing":[],"graphs":[graph],"bodies":{},"entities":{
+        controller: {"name":"Player Controller","graphs":[],"weapons":[],"component92_present":false}
+    }});
     let mut factory = fixture_body_factory().0;
     factory.graphs =
         Arc::new(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap());

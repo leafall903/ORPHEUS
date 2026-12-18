@@ -10,6 +10,9 @@ pub const PRACTICE_RANGE_MODE: u64 = 0x0230_0000_0000_0018;
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Movement {
     pub position: [f64; 3],
+    /// Native kinematics +360/+364: reference entity and authored BoneGUID low32.
+    /// Position and orientation are local to this live model frame when present.
+    pub parent: Option<(u32, u32)>,
     pub yaw: i32,
     /// Euler rotation of the entity. `pitch` is the separate aim word.
     pub body_pitch: i32,

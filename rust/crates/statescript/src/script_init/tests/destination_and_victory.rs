@@ -870,19 +870,112 @@ fn movement_modifier_values_follow_lifecycle_and_dependencies_without_read_side_
     }
 }
 
+struct ForeignSlotHost {
+    target: u32,
+    value: bool,
+}
+impl World for ForeignSlotHost {
+    fn position(&mut self, _entity: u32) -> Option<[f64; 3]> {
+        None
+    }
+    fn entity_variable(&mut self, entity: u32, id: u32) -> Option<Value> {
+        (entity == self.target && id == 6604).then_some(Value::Bool(self.value))
+    }
+}
+
+#[test]
+fn current_foreign_notification_runs_between_frame_boundaries() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-foreign-current-v1.json"
+    ))
+    .unwrap();
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-foreign-notification-v1.json"
+    ))
+    .unwrap();
+    let input = &contract["input"];
+    let expected = &contract["expected"];
+    let now = input["now_ms"].as_u64().unwrap();
+    let number = |value: &Json| u32::try_from(value.as_u64().unwrap()).unwrap();
+    let owner = number(&fixture["input"]["owner"]);
+    let target = number(&fixture["input"]["target"]);
+    let graphs = Arc::new(store(
+        fixture["input"]["graphs"].as_array().unwrap().clone(),
+    ));
+    let mut world = ForeignSlotHost {
+        target,
+        value: false,
+    };
+    let mut root = Root::new(1, 0x0c8c);
+    root.variables.insert(1, Value::Entity(target));
+    let start = |world: &mut ForeignSlotHost| {
+        let mut vm = Component::start(
+            Arc::clone(&graphs),
+            owner,
+            Variables::new(),
+            vec![root.clone()],
+            0,
+            world,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        vm.advance_clock(now, world).unwrap();
+        vm
+    };
+    let mut vm = start(&mut world);
+    let mut framed = start(&mut world);
+    let mut aborted = start(&mut world);
+    let due = |vm: &Component| {
+        vm.machine
+            .queues
+            .iter(1)
+            .filter_map(|(time, event)| matches!(event, Event::Changed(0)).then_some(time))
+            .collect::<Vec<_>>()
+    };
+    aborted
+        .machine
+        .queues
+        .push(1, now, Event::Abort(0))
+        .unwrap();
+    aborted.run_now(&mut world).unwrap();
+    world.value = true;
+    aborted
+        .queue_current_foreign_variable_change(target, 6604)
+        .unwrap();
+    assert!(due(&aborted).is_empty());
+    assert!(matches!(
+        framed.queue_foreign_variable_change(number(&input["prior_frame"]), target, 6604),
+        Err(InitFault::FrameOrder { .. })
+    ));
+    framed
+        .queue_foreign_variable_change(number(&input["next_frame"]), target, 6604)
+        .unwrap();
+    framed.run_now(&mut world).unwrap();
+    assert_eq!(json!(due(&framed)), expected["frame_due_ms"]);
+    assert!(framed.snapshot().unwrap().instances[&1].states[&0].active);
+    vm.queue_current_foreign_variable_change(owner, 6604)
+        .unwrap();
+    vm.queue_current_foreign_variable_change(target, 6605)
+        .unwrap();
+    assert!(due(&vm).is_empty());
+    for _ in 0..2 {
+        vm.queue_current_foreign_variable_change(target, 6604)
+            .unwrap();
+    }
+    assert_eq!(json!(due(&vm)), expected["current_due_ms"]);
+    assert!(vm.snapshot().unwrap().instances[&1].states[&0].active);
+    vm.run_now(&mut world).unwrap();
+    let view = vm.snapshot().unwrap();
+    assert_eq!(view.now_ms, expected["complete_at_ms"].as_u64().unwrap());
+    assert_eq!(view.variables.get(&9), Some(&Value::Bool(true)));
+    assert!(!view.instances[&1].states[&0].active);
+    assert!(view.diagnostics.is_empty(), "{:?}", view.diagnostics);
+    vm.queue_current_foreign_variable_change(target, 6604)
+        .unwrap();
+    assert!(due(&vm).is_empty());
+}
+
 pub(super) fn shared_foreign_notification_contract() {
-    struct Host {
-        target: u32,
-        value: bool,
-    }
-    impl World for Host {
-        fn position(&mut self, _entity: u32) -> Option<[f64; 3]> {
-            None
-        }
-        fn entity_variable(&mut self, entity: u32, id: u32) -> Option<Value> {
-            (entity == self.target && id == 6604).then_some(Value::Bool(self.value))
-        }
-    }
     let fixture: Json = serde_json::from_str(include_str!(
         "../../../../../../fixtures/behavior/statescript-foreign-notification-v1.json"
     ))
@@ -897,7 +990,7 @@ pub(super) fn shared_foreign_notification_contract() {
         assert_eq!(case["name"], expected["name"]);
         let owner = u32::try_from(fixture["input"]["owner"].as_u64().unwrap()).unwrap();
         let target = u32::try_from(fixture["input"]["target"].as_u64().unwrap()).unwrap();
-        let mut world = Host {
+        let mut world = ForeignSlotHost {
             target,
             value: case["initial"].as_bool().unwrap(),
         };
@@ -1416,4 +1509,77 @@ fn public_schema_rejects_malformed_rows_entries_and_foreign_reference() {
         .unwrap();
         assert!(!component.snapshot().unwrap().initialization_complete());
     }
+}
+
+#[test]
+fn restarting_a_foreign_watch_discards_pending_changes_and_resubscribes() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-watch-restart-v1.json"
+    ))
+    .unwrap();
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-foreign-notification-v1.json"
+    ))
+    .unwrap();
+    let number = |value: &Json| u32::try_from(value.as_u64().unwrap()).unwrap();
+    let input = &fixture["input"];
+    let target = number(&input["target"]);
+    let mut world = ForeignSlotHost {
+        target,
+        value: false,
+    };
+    let mut root = Root::new(1, number(&input["graphs"][0]["index"]));
+    root.variables.insert(1, Value::Entity(target));
+    let mut vm = Component::start(
+        Arc::new(store(input["graphs"].as_array().unwrap().clone())),
+        number(&input["owner"]),
+        Variables::new(),
+        vec![root],
+        0,
+        &mut world,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let now = contract["event_ms"].as_u64().unwrap();
+    let variable = number(&contract["variable"]);
+    let slot = number(&contract["slot"]);
+    vm.advance_clock(now, &mut world).unwrap();
+    let pending = |vm: &Component| {
+        vm.machine
+            .queues
+            .iter(1)
+            .filter(|(_, event)| matches!(event, Event::Changed(0)))
+            .count()
+    };
+    vm.queue_foreign_variable_change(number(&contract["future_frame"]), target, variable)
+        .unwrap();
+    assert_eq!(pending(&vm), 1);
+    vm.restart_state_body(1, 0, &mut world).unwrap();
+    vm.run_now(&mut world).unwrap();
+    assert_eq!(pending(&vm), 0);
+    assert!(vm.snapshot().unwrap().instances[&1].states[&0].active);
+    vm.queue_current_foreign_variable_change(target, variable)
+        .unwrap();
+    assert_eq!(pending(&vm), 1);
+    vm.end_state(1, 0, &mut world).unwrap();
+    assert_eq!(pending(&vm), 0);
+    vm.queue_current_foreign_variable_change(target, variable)
+        .unwrap();
+    assert_eq!(pending(&vm), 0);
+    vm.restart_state_body(1, 0, &mut world).unwrap();
+    vm.run_now(&mut world).unwrap();
+    world.value = true;
+    vm.queue_current_foreign_variable_change(target, variable)
+        .unwrap();
+    assert_eq!(pending(&vm), 1);
+    vm.run_now(&mut world).unwrap();
+    let snapshot = vm.snapshot().unwrap();
+    assert_eq!(snapshot.now_ms, now);
+    assert_eq!(snapshot.variables.get(&slot), Some(&Value::Bool(true)));
+    assert!(!snapshot.instances[&1].states[&0].active);
+    assert!(
+        snapshot.diagnostics.is_empty(),
+        "{:?}",
+        snapshot.diagnostics
+    );
 }

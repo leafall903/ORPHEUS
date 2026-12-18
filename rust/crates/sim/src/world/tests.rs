@@ -69,6 +69,7 @@ fn moving() -> Movement {
         spring: [-130, -3000],
         spring_speed: 1.625,
         fall: -3.5,
+        parent: None,
     }
 }
 
@@ -429,6 +430,7 @@ fn budget_reuses_trimmed_space_and_only_displaces_remote_movement() {
             queued: &queued,
             movements: &movements,
             owner_correction: true,
+            priority_movements: 1,
             reliable_only: false,
         },
         ack,
@@ -471,6 +473,7 @@ fn record_cap_keeps_fifo_and_allows_a_valid_owner_replacement() {
                 queued: &queued[..count],
                 movements: &movements,
                 owner_correction: true,
+                priority_movements: 1,
                 reliable_only: false,
             },
             |records| {
@@ -518,6 +521,7 @@ fn rejects_over_budget_oldest_records_and_malformed_components() {
         queued: &oversized,
         movements: &[],
         owner_correction: false,
+        priority_movements: 0,
         reliable_only: false,
     };
     assert!(matches!(
@@ -531,6 +535,7 @@ fn rejects_over_budget_oldest_records_and_malformed_components() {
         queued: &oversized,
         movements: &[],
         owner_correction: false,
+        priority_movements: 0,
         reliable_only: false,
     };
     assert!(matches!(
@@ -614,4 +619,161 @@ fn bool_ending_reliable_notice_resumes_world_header_at_exact_bit() {
     assert!(!reader.bit().unwrap());
     assert_eq!(reader.bits(7).unwrap(), 1);
     assert_eq!(reader.entity_id().unwrap(), Some(0xc000_1005));
+}
+
+#[test]
+fn congested_queued_burst_preserves_fifo_and_carries_local_player_pose() {
+    let mut heavy_chunk = BitWriter::new();
+    heavy_chunk.raw(&[0; 180]);
+    // 15 heavy queued records (~2,700 bytes total) overflow MAX_PAYLOAD (1,230 bytes),
+    // simulating a minefield or multi-entity spawn burst.
+    let queued: Vec<_> = (0..15)
+        .map(|i| EntityUpdate {
+            entity: 0xc008_0000 + i,
+            chunk: Some(heavy_chunk.clone()),
+            ..EntityUpdate::default()
+        })
+        .collect();
+    let movements = [
+        EntityUpdate {
+            entity: 0xc000_0001,
+            movement: Some(moving()),
+            ..EntityUpdate::default()
+        },
+        EntityUpdate {
+            entity: 0xa000_0100,
+            movement: Some(moving()),
+            ..EntityUpdate::default()
+        },
+    ];
+    let result = select_frame(
+        FrameCandidates {
+            tick: 5000,
+            reliable: &[],
+            unreliable: &[],
+            queued: &queued,
+            movements: &movements,
+            owner_correction: true,
+            priority_movements: 1,
+            reliable_only: false,
+        },
+        |records| u32::from(records.iter().any(|record| record.entity == 0xa000_0100)),
+    )
+    .unwrap();
+    assert!(result.payload.len() <= MAX_PAYLOAD);
+    let queued_sent = result.entities.len() - 1;
+    assert!(
+        queued_sent >= 1 && queued_sent < queued.len(),
+        "congested burst must drain a strict FIFO queued prefix, got {queued_sent}"
+    );
+    assert!(
+        result.entities[..queued_sent]
+            .iter()
+            .zip(&queued)
+            .all(|(&selected, original)| std::ptr::eq(selected, original)),
+        "queued prefix must preserve FIFO order"
+    );
+    assert!(
+        std::ptr::eq(*result.entities.last().unwrap(), &movements[1]),
+        "local player pose must ride in remaining datagram space during queue congestion"
+    );
+
+    // Verify GameEgress classifies the trailing local pose as Movement(1), NOT Queued(k).
+    let mut egress = crate::game_egress::GameEgress::<crate::game_egress::RecordSource>::default();
+    let sent = egress
+        .send_frame_with_messages(
+            crate::game_egress::FrameRecords {
+                tick: 5000,
+                queued: &queued,
+                movements: &movements,
+                owner_correction: true,
+                priority_movements: 1,
+                reliable_only: false,
+            },
+            false,
+            |records| u32::from(records.iter().any(|record| record.entity == 0xa000_0100)),
+            |source| source,
+            |_| Ok::<_, ()>(1),
+        )
+        .unwrap();
+    assert_eq!(
+        sent.records.last(),
+        Some(&crate::game_egress::RecordSource::Movement(1)),
+        "egress must never misclassify local player pose as a queued record"
+    );
+    assert_eq!(
+        sent.records[..queued_sent],
+        (0..queued_sent)
+            .map(crate::game_egress::RecordSource::Queued)
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn create_encodes_custom_scale_and_rescue_preserves_detached_mover_with_owner() {
+    let mut default_create = Create::new(0x0400_0000_0000_0001, Vec::new());
+    let mut scaled_create = default_create.clone();
+    scaled_create.scale = Some([2.0, 0.5, 3.0]);
+    let default_bits = create(0, &default_create).unwrap();
+    let scaled_bits = create(0, &scaled_create).unwrap();
+    assert_ne!(default_bits.as_bytes(), scaled_bits.as_bytes());
+    default_create.scale = Some([1.0, 1.0, 1.0]);
+    assert_eq!(
+        default_bits.as_bytes(),
+        create(0, &default_create).unwrap().as_bytes()
+    );
+
+    let queued: Vec<_> = (1..=6)
+        .map(|id| {
+            entity(
+                0x8000_0000 | id,
+                Operation::Update(vec![component(
+                    29,
+                    [None, Some(ComponentValue::Text("b".repeat(200)))],
+                )]),
+            )
+        })
+        .collect();
+    let movements = [
+        EntityUpdate {
+            entity: 0x8000_0101,
+            movement: Some(Movement::default()),
+            ..EntityUpdate::default()
+        },
+        EntityUpdate {
+            entity: 0xc000_0202,
+            movement: Some(Movement::default()),
+            ..EntityUpdate::default()
+        },
+        EntityUpdate {
+            entity: 0xa000_0100,
+            movement: Some(Movement::default()),
+            ..EntityUpdate::default()
+        },
+    ];
+    let selected = select_frame(
+        FrameCandidates {
+            tick: 5000,
+            reliable: &[],
+            unreliable: &[],
+            queued: &queued,
+            movements: &movements,
+            owner_correction: true,
+            priority_movements: 2,
+            reliable_only: false,
+        },
+        |_| 1,
+    )
+    .unwrap();
+    assert!(
+        selected
+            .entities
+            .iter()
+            .any(|e| std::ptr::eq(*e, &movements[1])),
+        "detached player-owned mover must be rescued alongside owner pose"
+    );
+    assert!(
+        std::ptr::eq(*selected.entities.last().unwrap(), &movements[2]),
+        "owner pose must remain last"
+    );
 }

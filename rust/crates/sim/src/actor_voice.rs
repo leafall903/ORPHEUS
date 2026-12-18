@@ -18,6 +18,7 @@ pub const STIMULUS_HERO_SELECT: u64 = 0x0ee0_0000_0000_002b;
 pub const STIMULUS_RESPAWN: u64 = 0x0ee0_0000_0000_002c;
 pub const STIMULUS_HELLO: u64 = 0x0ee0_0000_0000_01cf;
 pub const STIMULUS_THANKS: u64 = 0x0ee0_0000_0000_01d0;
+pub const STIMULUS_FALL_SCREAM: u64 = 0x0ee0_0000_0000_074e;
 
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 struct Guid(u64);
@@ -40,6 +41,8 @@ pub struct VoiceConditions {
     pub target_hero: Option<u64>,
     #[serde(default)]
     pub required_ally_hero: Option<u64>,
+    #[serde(default)]
+    pub gender: Option<u8>,
     #[serde(default)]
     pub deprecated: bool,
 }
@@ -101,6 +104,7 @@ impl RawVoiceLine {
         meta.conditions.map.is_some()
             || meta.conditions.target_hero.is_some()
             || meta.conditions.required_ally_hero.is_some()
+            || meta.conditions.gender.is_some()
     }
 
     fn matches(&self, ctx: &VoiceContext<'_>, deprecated: &BTreeSet<Guid>) -> bool {
@@ -128,6 +132,11 @@ impl RawVoiceLine {
                 return false;
             }
         }
+        if let Some(req_gender) = meta.conditions.gender {
+            if ctx.gender != Some(req_gender) {
+                return false;
+            }
+        }
         true
     }
 }
@@ -138,6 +147,17 @@ pub struct VoiceContext<'a> {
     pub map: Option<u64>,
     pub target_hero: Option<u64>,
     pub ally_heroes: &'a [u64],
+    pub gender: Option<u8>,
+    pub last_variant: Option<u64>,
+    pub active_statescript_criteria: &'a [u64],
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub struct StateConditionedVoiceEntry {
+    guid: Guid,
+    #[serde(default = "default_weight")]
+    weight: f64,
+    criterion: Guid,
 }
 
 #[derive(Clone, Debug, Deserialize)]
@@ -161,6 +181,7 @@ type VoiceSet = BTreeMap<Guid, Vec<RawVoiceLine>>;
 pub struct VoiceOptions<'a> {
     stimulus: Guid,
     lines: &'a [RawVoiceLine],
+    state_conditioned: &'a [StateConditionedVoiceEntry],
     deprecated: &'a BTreeSet<Guid>,
 }
 
@@ -174,6 +195,46 @@ impl VoiceOptions<'_> {
         ctx: &VoiceContext<'_>,
         choose: &mut dyn FnMut(usize) -> usize,
     ) -> Option<(u64, u64)> {
+        if !ctx.active_statescript_criteria.is_empty() && !self.state_conditioned.is_empty() {
+            let mut conditioned: Vec<&StateConditionedVoiceEntry> = self
+                .state_conditioned
+                .iter()
+                .filter(|entry| {
+                    !self.deprecated.contains(&entry.guid)
+                        && entry.weight.is_finite()
+                        && entry.weight > 0.0
+                        && ctx.active_statescript_criteria.contains(&entry.criterion.0)
+                })
+                .collect();
+            if !conditioned.is_empty() {
+                if let Some(last) = ctx.last_variant {
+                    if conditioned.len() > 1 {
+                        let non_repeat: Vec<&StateConditionedVoiceEntry> = conditioned
+                            .iter()
+                            .copied()
+                            .filter(|entry| entry.guid.0 != last)
+                            .collect();
+                        if !non_repeat.is_empty() {
+                            conditioned = non_repeat;
+                        }
+                    }
+                }
+                let total_weight: f64 = conditioned.iter().map(|entry| entry.weight).sum();
+                if total_weight > 0.0 && total_weight.is_finite() {
+                    let chosen_idx = choose(conditioned.len());
+                    let fallback = conditioned[chosen_idx.min(conditioned.len() - 1)];
+                    let unit = (chosen_idx as f64 + 0.5) / conditioned.len() as f64;
+                    let mut target = unit * total_weight;
+                    for entry in &conditioned {
+                        target -= entry.weight;
+                        if target <= 0.0 {
+                            return Some((self.stimulus.0, entry.guid.0));
+                        }
+                    }
+                    return Some((self.stimulus.0, fallback.guid.0));
+                }
+            }
+        }
         let eligible: Vec<&RawVoiceLine> = self
             .lines
             .iter()
@@ -182,19 +243,31 @@ impl VoiceOptions<'_> {
         if eligible.is_empty() {
             return None;
         }
-        // Prefer conditional easter-egg lines when their specific map/target/ally
+        // Prefer conditional easter-egg lines when their specific map/target/ally/gender
         // condition matched, while preserving weighted selection across candidates.
         let specific: Vec<&RawVoiceLine> = eligible
             .iter()
             .copied()
             .filter(|entry| entry.has_specific_condition())
             .collect();
-        let pool = if !specific.is_empty() {
-            &specific
+        let mut pool: Vec<&RawVoiceLine> = if !specific.is_empty() {
+            specific
         } else {
-            &eligible
+            eligible
         };
-        self.pick_weighted(pool, choose)
+        if let Some(last) = ctx.last_variant {
+            if pool.len() > 1 {
+                let non_repeat: Vec<&RawVoiceLine> = pool
+                    .iter()
+                    .copied()
+                    .filter(|entry| entry.guid().0 != last)
+                    .collect();
+                if !non_repeat.is_empty() {
+                    pool = non_repeat;
+                }
+            }
+        }
+        self.pick_weighted(&pool, choose)
     }
 
     fn pick_weighted(
@@ -233,6 +306,8 @@ pub struct ActorVoiceCatalog {
     #[serde(default)]
     skins: BTreeMap<Guid, BTreeMap<Guid, Guid>>,
     sets: BTreeMap<Guid, VoiceSet>,
+    #[serde(default)]
+    state_conditioned_sets: BTreeMap<Guid, BTreeMap<Guid, Vec<StateConditionedVoiceEntry>>>,
     #[serde(default)]
     equipped: BTreeMap<Guid, Guid>,
     #[serde(default)]
@@ -279,6 +354,16 @@ impl ActorVoiceCatalog {
         DEFAULT_VOICE_DURATION_SECS
     }
 
+    pub(crate) fn has_voice_set(&self, set: u64) -> bool {
+        self.sets
+            .get(&Guid(set))
+            .is_some_and(|stimuli| stimuli.values().any(|lines| !lines.is_empty()))
+    }
+
+    pub(crate) fn set_stimulus_options(&self, set: u64, stimulus: u64) -> Option<VoiceOptions<'_>> {
+        self.options_in_set(&Guid(set), &[Guid(stimulus)])
+    }
+
     pub fn matching_conversation(
         &self,
         map: Option<u64>,
@@ -322,12 +407,23 @@ impl ActorVoiceCatalog {
             .get(&Guid(skin))
             .and_then(|map| map.get(base))
             .unwrap_or(base);
-        let lines_by_stimulus = self.sets.get(selected)?;
+        self.options_in_set(selected, requested)
+    }
+
+    fn options_in_set(&self, set: &Guid, requested: &[Guid]) -> Option<VoiceOptions<'_>> {
+        let lines_by_stimulus = self.sets.get(set)?;
         requested.iter().find_map(|&stimulus| {
             let lines = lines_by_stimulus.get(&stimulus)?;
+            let state_conditioned = self
+                .state_conditioned_sets
+                .get(set)
+                .and_then(|map| map.get(&stimulus))
+                .map(Vec::as_slice)
+                .unwrap_or(&[]);
             (!lines.is_empty()).then_some(VoiceOptions {
                 stimulus,
                 lines,
+                state_conditioned,
                 deprecated: &self.deprecated_lines,
             })
         })
@@ -476,9 +572,8 @@ mod tests {
         );
         // Rival target_hero matches easter egg specifically.
         let rival_ctx = VoiceContext {
-            map: None,
             target_hero: Some(0x02E0_0000_0000_0005),
-            ally_heroes: &[],
+            ..VoiceContext::default()
         };
         assert_eq!(
             opts.choose_with_context(&rival_ctx, &mut |_| 0),
@@ -487,13 +582,90 @@ mod tests {
         // Map context prefers the King's Row line over the generic line.
         let map_ctx = VoiceContext {
             map: Some(0x0800_0000_0000_00D4),
-            target_hero: None,
-            ally_heroes: &[],
+            ..VoiceContext::default()
         };
         assert_eq!(
             opts.choose_with_context(&map_ctx, &mut |_| 0),
             Some((0x0EE0_0000_0000_000B, 0x0760_0000_0000_0003))
         );
         assert!((catalog.line_duration(0x0760_0000_0000_0002) - 2.415).abs() < 1e-9);
+    }
+
+    #[test]
+    fn last_variant_gender_and_state_conditioned_191e_selection() {
+        let json = r#"{
+            "criteria": {},
+            "heroes": { "0x02E0000000000002": "0x0750000000000001" },
+            "sets": {
+                "0x0750000000000001": {
+                    "0x0EE000000000000B": [
+                        { "guid": "0x0760000000000010", "weight": 1.0 },
+                        { "guid": "0x0760000000000011", "weight": 1.0 },
+                        { "guid": "0x0760000000000012", "weight": 1.0, "conditions": { "gender": 2 } }
+                    ],
+                    "0x0EE000000000000C": [
+                        { "guid": "0x0760000000000020", "weight": 1.0 }
+                    ]
+                }
+            },
+            "state_conditioned_sets": {
+                "0x0750000000000001": {
+                    "0x0EE000000000000B": [
+                        {
+                            "guid": "0x0760000000000030",
+                            "weight": 1.0,
+                            "criterion": "0x191E000000000001"
+                        }
+                    ]
+                }
+            }
+        }"#;
+        let catalog: ActorVoiceCatalog = serde_json::from_str(json).unwrap();
+        let opts = catalog
+            .stimulus_options(0x02E0_0000_0000_0002, 0, 0x0EE0_0000_0000_000B)
+            .unwrap();
+
+        // Gender condition selects gender=2 line when ctx.gender == Some(2).
+        let gender_ctx = VoiceContext {
+            gender: Some(2),
+            ..VoiceContext::default()
+        };
+        assert_eq!(
+            opts.choose_with_context(&gender_ctx, &mut |_| 0),
+            Some((0x0EE0_0000_0000_000B, 0x0760_0000_0000_0012))
+        );
+
+        // last_variant skips 0760...0010 when pool has multiple lines.
+        let anti_repeat_ctx = VoiceContext {
+            last_variant: Some(0x0760_0000_0000_0010),
+            ..VoiceContext::default()
+        };
+        assert_eq!(
+            opts.choose_with_context(&anti_repeat_ctx, &mut |_| 0),
+            Some((0x0EE0_0000_0000_000B, 0x0760_0000_0000_0011))
+        );
+
+        // Sole variant is still returned even if it matches last_variant.
+        let sole_opts = catalog
+            .stimulus_options(0x02E0_0000_0000_0002, 0, 0x0EE0_0000_0000_000C)
+            .unwrap();
+        let sole_ctx = VoiceContext {
+            last_variant: Some(0x0760_0000_0000_0020),
+            ..VoiceContext::default()
+        };
+        assert_eq!(
+            sole_opts.choose_with_context(&sole_ctx, &mut |_| 0),
+            Some((0x0EE0_0000_0000_000C, 0x0760_0000_0000_0020))
+        );
+
+        // Active 191E state-conditioned criterion prefers state_conditioned_sets line.
+        let state_ctx = VoiceContext {
+            active_statescript_criteria: &[0x191E_0000_0000_0001],
+            ..VoiceContext::default()
+        };
+        assert_eq!(
+            opts.choose_with_context(&state_ctx, &mut |_| 0),
+            Some((0x0EE0_0000_0000_000B, 0x0760_0000_0000_0030))
+        );
     }
 }

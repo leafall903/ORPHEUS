@@ -1,0 +1,24 @@
+{
+  "contract": "control-room-appearance-provider",
+  "version": 1,
+  "scope": "Prepared mode startup with a standalone overlay receiver and synthetic provider withdrawal. No placement visibility or transport assertions.",
+  "binding_cases": [
+    {"publisher_count": 0, "target": "STU_1D719351", "bound": false},
+    {"publisher_count": 1, "target": "STU_1D719351", "bound": true},
+    {"publisher_count": 2, "target": "STU_1D719351", "bound": false},
+    {"publisher_count": 1, "target": "STU_9B213168", "bound": false}
+  ],
+  "input": {
+    "map": "0x08000000000004B7",
+    "placeable": 2033,
+    "receiver_graph": 3443,
+    "provider_present": [true, true, false, false, true]
+  },
+  "expected": {
+    "topic": "0x024000000000072F",
+    "publisher": 25,
+    "subscription": 4,
+    "provided": 3,
+    "withdrawn": 2
+  }
+}

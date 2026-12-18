@@ -158,3 +158,23 @@ td.coordinates { font-family: ui-monospace, Consolas, monospace; }
   border-radius: 4px;
   padding: 0.2rem 0.45rem;
 }
+
+.gm-page { max-width: 46rem; }
+.gm-page header { gap: .75rem; }
+.gm-page a { color: var(--accent); text-underline-offset: .2em; }
+.gm-event {
+  padding: clamp(1.15rem, 5vw, 2rem);
+  background: var(--panel);
+  border: 1px solid var(--edge);
+  border-radius: .55rem;
+}
+.gm-event h2 { font-size: 1.5rem; }
+.gm-event > p { margin-top: .55rem; line-height: 1.6; color: var(--muted); }
+.gm-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .75rem; margin-top: 1.5rem; }
+.gm-actions button {
+  padding: .6rem .9rem;
+  background: var(--accent);
+  color: var(--background);
+  border-color: var(--accent);
+  font-weight: 650;
+}

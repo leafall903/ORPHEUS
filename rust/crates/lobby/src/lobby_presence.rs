@@ -22,7 +22,7 @@ pub const STATUS_ONLINE: u8 = 1;
 pub const STATUS_AWAY: u8 = 2;
 pub const STATUS_BUSY: u8 = 3;
 pub const STATUS_OFFLINE: u8 = 4;
-const UPDATE: u32 = 27113;
+pub const UPDATE: u32 = 27113;
 
 const RETAIL_APP_ACCOUNT: u64 = 0x3a16_9def;
 const RETAIL_PRO_ACCOUNT: u64 = 0x3a16_9e4c;

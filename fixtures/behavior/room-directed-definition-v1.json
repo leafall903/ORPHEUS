@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "case_id": "room-directed-definition",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": "Run the retail mode's linked selection, creation and directed message using a prepared room and the authored remix preset input",
+  "input": {
+    "supply_topic": "0x024000000000129A",
+    "supply_at_ms": 3200,
+    "observe_until_ms": 5408,
+    "startup_and_supply_rids": [65, 287, 304, 69, 293, 294, 295, 322, 321, 314, 315, 316, 317, 285, 99, 318, 319, 310, 307, 308, 306, 305, 312, 309],
+    "return_topic": "0x0240000000000671",
+    "ordinary_create": 99,
+    "weighted_create": 308,
+    "retire": 304,
+    "preset": "0x0FD0000000000106",
+    "topic": "0x024000000000128F",
+    "parameter": "0x0A4000000000008E"
+  },
+  "expected": {
+    "maps": ["0x08000000000006B3", "0x0800000000000CEB"],
+    "ordinary_definition": "0x04000000000015DE",
+    "weighted_definition": "0x0400000000003B45",
+    "weight_variable": 13151,
+    "enabled_variable": 31244,
+    "weight": 3,
+    "ordinary_quota": 2,
+    "weighted_quota": 4,
+    "all_tag": "0x0D600000000002F7",
+    "tag": "0x0D600000000009BC"
+  }
+}

@@ -217,6 +217,7 @@ pub struct WorldRecord {
     pub create_filter: Option<u64>,
     pub movement: bool,
     pub movement_frame: Option<u32>,
+    pub movement_pose: Option<ReceivedMovement>,
     pub skin: Option<(u32, bool)>,
     pub script: Option<ReceivedChunk>,
     pub has_projectile_launch: bool,
@@ -225,6 +226,113 @@ pub struct WorldRecord {
     pub base_health: Option<f32>,
     pub total_health: Option<f32>,
     pub possessed_body: Option<u32>,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct ReceivedMovement {
+    pub flags: u32,
+    pub yaw: i32,
+    pub pitch: i32,
+    pub body_pitch: i32,
+    pub position: [f64; 3],
+    pub velocity: [f64; 3],
+    pub throttles: [i8; 2],
+    /// None means the movement record's own decoded clock.
+    pub input_frame: Option<u32>,
+    pub input_throttles: [i8; 2],
+    /// The current production writer emits the native default for slot12.
+    pub speed_scale: f32,
+    /// Native movement-state +360/+364: parent entity and authored BoneGUID index.
+    #[allow(dead_code)]
+    pub parent: Option<(u32, u32)>,
+}
+
+fn read_movement_pose(r: &mut BitReader<'_>, flags: u32) -> ReceivedMovement {
+    fn signed_axis(r: &mut BitReader<'_>, width: usize) -> i64 {
+        if !r.bit().unwrap() {
+            return 0;
+        }
+        assert_eq!(r.bits(3).unwrap(), 4);
+        r.signed(width).unwrap()
+    }
+    fn delta(r: &mut BitReader<'_>, widths: &[usize]) {
+        if !r.bit().unwrap() {
+            return;
+        }
+        let width = widths
+            .iter()
+            .copied()
+            .find(|_| r.bit().unwrap())
+            .unwrap_or(32);
+        r.advance(width).unwrap();
+    }
+    let throttle = |r: &mut BitReader<'_>| {
+        if r.bit().unwrap() {
+            r.signed(8).unwrap() as i8
+        } else {
+            0
+        }
+    };
+    assert!(!r.bit().unwrap()); // timed override
+    let pitch = signed_axis(r, 16) as i32;
+    delta(r, &[4, 10]);
+    assert!(!r.bit().unwrap()); // movement event
+    delta(r, &[8, 10, 24]);
+    assert!(
+        !r.bit().unwrap(),
+        "this receiver currently supports native default slot12 only"
+    );
+    let speed_scale = 1.0;
+    let historical_input = r.bit().unwrap();
+    let input_frame = historical_input.then(|| {
+        if r.bit().unwrap() {
+            assert!(!r.bit().unwrap());
+            r.bits(32).unwrap() as u32
+        } else {
+            orpheus_core::NO_INPUT
+        }
+    });
+    if r.bit().unwrap() {
+        assert!(!r.bit().unwrap());
+        r.advance(32).unwrap();
+    }
+    let throttles = std::array::from_fn(|_| throttle(r));
+    let input_throttles = if historical_input {
+        std::array::from_fn(|_| throttle(r))
+    } else {
+        throttles
+    };
+    let yaw = signed_axis(r, 16) as i32;
+    let body_pitch = signed_axis(r, 16) as i32;
+    assert!(!r.bit().unwrap()); // roll
+    let axis = |r: &mut BitReader<'_>| {
+        signed_axis(r, orpheus_sim::world::MOVEMENT_AXIS_BITS) as f64
+            / orpheus_sim::world::POSITION_UNITS
+    };
+    let position = std::array::from_fn(|_| axis(r));
+    let velocity = if r.bit().unwrap() {
+        std::array::from_fn(|_| axis(r))
+    } else {
+        [0.0; 3]
+    };
+    assert_eq!(r.bits(9).unwrap(), 0);
+    let parent = r
+        .bit()
+        .unwrap()
+        .then(|| (r.bits(32).unwrap() as u32, r.bits(32).unwrap() as u32));
+    ReceivedMovement {
+        flags,
+        yaw,
+        pitch,
+        body_pitch,
+        position,
+        velocity,
+        throttles,
+        input_frame,
+        input_throttles,
+        speed_scale,
+        parent,
+    }
 }
 
 #[derive(Eq, PartialEq)]
@@ -375,6 +483,7 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                 create_filter: None,
                 movement: false,
                 movement_frame: None,
+                movement_pose: None,
                 skin: None,
                 script: None,
                 has_projectile_launch: false,
@@ -436,10 +545,11 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                 let length = reader.bits(12).unwrap() as usize;
                 let mut movement = reader;
                 assert!(!movement.bit().unwrap()); // movement header
+                let mut flags = 0;
                 if movement.bit().unwrap() {
-                    for _ in 0..4 {
+                    for byte in 0..4 {
                         if movement.bit().unwrap() {
-                            movement.advance(8).unwrap();
+                            flags |= (movement.bits(8).unwrap() as u32) << (byte * 8);
                         }
                     }
                 }
@@ -457,6 +567,7 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                     0
                 };
                 record.movement_frame = Some(tick.checked_sub(frame_back).unwrap());
+                record.movement_pose = Some(read_movement_pose(&mut movement, flags));
                 reader.advance(length - 12).unwrap();
             }
             if reader.bit().unwrap() {
@@ -586,4 +697,76 @@ pub fn input_ack(schemas: &Schemas, packet: &Packet) -> u32 {
     reader.var_a().unwrap();
     read_channel(&mut reader, schemas).unwrap();
     reader.var_a().unwrap()
+}
+
+#[test]
+fn independently_pinned_movement_packets_decode_velocity_and_input_history() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../fixtures/behavior/native-movement-receiver-goldens-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["evidence"], "independent-pinned-reference-bytes");
+    let schemas = Schemas::from_json("{}").unwrap();
+    for row in fixture["cases"].as_array().unwrap() {
+        let hex = row["packet_hex"].as_str().unwrap();
+        assert_eq!(hex.len() % 2, 0);
+        let payload = (0..hex.len())
+            .step_by(2)
+            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+            .collect();
+        let records = world_records(
+            &schemas,
+            &Packet {
+                payload,
+                ..Default::default()
+            },
+        );
+        assert_eq!(records.len(), 1);
+        let record = &records[0];
+        let expected = &row["expected"];
+        assert_eq!(record.entity, expected["entity"].as_u64().unwrap() as u32);
+        assert_eq!(
+            record.movement_frame,
+            Some(expected["record_frame"].as_u64().unwrap() as u32)
+        );
+        let pose = record
+            .movement_pose
+            .expect("literal packet must contain a movement record");
+        let vector = |key: &str| serde_json::from_value::<[f64; 3]>(expected[key].clone()).unwrap();
+        assert_eq!(
+            pose.position,
+            vector("position"),
+            "{} position",
+            row["name"]
+        );
+        assert_eq!(
+            pose.velocity,
+            vector("velocity"),
+            "{} velocity",
+            row["name"]
+        );
+        assert_eq!(pose.flags, expected["flags"].as_u64().unwrap() as u32);
+        assert_eq!(pose.yaw, expected["yaw"].as_i64().unwrap() as i32);
+        assert_eq!(pose.pitch, expected["pitch"].as_i64().unwrap() as i32);
+        assert_eq!(
+            pose.body_pitch,
+            expected["body_pitch"].as_i64().unwrap() as i32
+        );
+        assert_eq!(
+            pose.throttles,
+            serde_json::from_value::<[i8; 2]>(expected["throttles"].clone()).unwrap()
+        );
+        assert_eq!(
+            pose.input_throttles,
+            serde_json::from_value::<[i8; 2]>(expected["input_throttles"].clone()).unwrap()
+        );
+        assert_eq!(
+            pose.input_frame,
+            expected["input_frame"].as_u64().map(|n| n as u32)
+        );
+        assert_eq!(
+            pose.speed_scale,
+            expected["speed_scale"].as_f64().unwrap() as f32
+        );
+    }
 }

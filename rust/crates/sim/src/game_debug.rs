@@ -608,6 +608,8 @@ fn state_kind_summary(kind: StateKind) -> (&'static str, Option<u8>) {
         StateKind::SendMessage => ("SendMessage", None),
         StateKind::ProjectedSelfSend => ("ProjectedSelfSend", None),
         StateKind::PersistentSend(_) => ("PersistentSend", None),
+        StateKind::PersistentReceive { .. } => ("PersistentReceive", None),
+        StateKind::PersistentMessageSend => ("PersistentMessageSend", None),
         StateKind::CosmeticEntity => ("CosmeticEntity", None),
         StateKind::SprayPlacement(_) => ("SprayPlacement", None),
         StateKind::ChaseVar => ("ChaseVar", None),
@@ -646,6 +648,7 @@ fn state_kind_summary(kind: StateKind) -> (&'static str, Option<u8>) {
         StateKind::EntityAttach { .. } => ("EntityAttach", None),
         StateKind::ModifierControl { .. } => ("ModifierControl", None),
         StateKind::KinematicsControl { .. } => ("KinematicsControl", None),
+        StateKind::CameraOrbit(_) => ("CameraOrbit", None),
         StateKind::PlacementCast { .. } => ("PlacementCast", None),
         StateKind::TeleportEffect => ("TeleportEffect", None),
         StateKind::ProximityTrigger { .. } => ("ProximityTrigger", None),
@@ -655,5 +658,6 @@ fn state_kind_summary(kind: StateKind) -> (&'static str, Option<u8>) {
         StateKind::HeroOverride => ("HeroOverride", None),
         StateKind::AiTactic => ("AiTactic", None),
         StateKind::FieldDrivenState => ("FieldDrivenState", None),
+        StateKind::RailDrive => ("RailDrive", None),
     }
 }

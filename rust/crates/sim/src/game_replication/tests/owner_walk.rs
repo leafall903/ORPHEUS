@@ -1099,8 +1099,11 @@ fn prepared_bundle(widow_body: bool) -> (Vec<u8>, u64) {
     let item = trace_node["fields"]["m_0B1AA8CA"]["item"]
         .as_u64()
         .expect("authored trace state group");
-    // The synthetic T13f lane scenarios below pin eye-origin geometry ([0, 1.55, 0])
-    // without a skin-specific wrist hardpoint table.
+    // The synthetic lane scenarios below pin eye-origin geometry ([0, 1.55, 0])
+    // without a skin-specific wrist hardpoint table. The loader validates every
+    // reference frame against its reference position (catalog.rs), so the strip
+    // removes both sides of that pair; unmodeled frames would fail validation,
+    // and a frame whose position was removed looks like one.
     if let Some(bodies) = bundle
         .get_mut("bodies")
         .and_then(serde_json::Value::as_object_mut)
@@ -1113,6 +1116,7 @@ fn prepared_bundle(widow_body: bool) -> (Vec<u8>, u64) {
                 for entry in models {
                     if let Some(object) = entry.as_object_mut() {
                         object.remove("reference_positions");
+                        object.remove("reference_frames");
                     }
                 }
             }
@@ -2138,6 +2142,54 @@ fn owner_move_to_retired_body_cannot_drive_replacement_generation() {
 }
 
 #[test]
+fn natural_arrival_with_fresh_jump_retires_drive_velocity() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/owner-jump-cancel-v1.json"
+    ))
+    .unwrap();
+    let case = &fixture["arrival_frame"];
+    for jump in [false, true] {
+        let mut h = Harness::new(1, false, None);
+        for _ in 0..case["steps_before_arrival"].as_u64().unwrap() {
+            h.step(SECONDARY);
+        }
+        assert!(h.active(1));
+        assert!(h.player().mover.is_airborne());
+        assert!(
+            h.player().mover.pose().velocity[0] > case["minimum_drive_velocity"].as_f64().unwrap()
+        );
+        h.step(SECONDARY | if jump { crate::commands::JUMP } else { 0 });
+        assert_eq!(
+            h.player().mover.owner_move_result(h.frame).unwrap().1,
+            MoveOutcome::Arrived
+        );
+        assert!(h.active(2));
+        assert!(!h.active(1));
+        let pose = h.player().mover.pose();
+        assert!(
+            pose.velocity[0].abs() < case["retired_velocity_tolerance"].as_f64().unwrap(),
+            "natural arrival must retire the drive, jump={jump}, pose={pose:?}"
+        );
+    }
+}
+
+#[test]
+fn scope_exit_before_queued_arrival_keeps_jump_release() {
+    let mut h = Harness::new(1, false, None);
+    for _ in 0..25 {
+        h.step(SECONDARY);
+    }
+    h.step(crate::commands::JUMP);
+    assert_eq!(
+        h.player().mover.owner_move_result(h.frame).unwrap().1,
+        MoveOutcome::Arrived
+    );
+    assert!(h.active(3), "scope exit must precede the queued arrival");
+    assert!(!h.active(2), "stale arrival must not finish the state");
+    assert!(h.player().mover.pose().velocity[0] > 9.0);
+}
+
+#[test]
 fn owner_move_to_arrival_and_obstructions_use_the_production_pose() {
     for (instance, wall, peer_team, expected) in [
         (1, false, None, MoveOutcome::Arrived),
@@ -2204,7 +2256,17 @@ fn owner_move_to_arrival_and_obstructions_use_the_production_pose() {
 }
 
 #[test]
-fn owner_move_to_gap_exit_cancels_before_next_pose_and_inherits_velocity() {
+fn owner_move_to_gap_exit_cancels_before_next_pose_and_retires_drive_velocity() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/native-owner-move-to-v1.json"
+    ))
+    .unwrap();
+    let case = fixture["cases"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|case| case["name"] == "scope-exit-before-pose-retires-drive-velocity")
+        .unwrap();
     let mut h = Harness::new(7, false, None);
     h.step(SECONDARY);
     h.step(SECONDARY);
@@ -2219,7 +2281,15 @@ fn owner_move_to_gap_exit_cancels_before_next_pose_and_inherits_velocity() {
     assert!(h.active(3));
     assert!(!h.player().mover.scripted_motion_at(h.frame));
     assert!(h.player().mover.owner_move_result(h.frame).is_none());
-    assert!(after.velocity[0] > 0.0 && before.velocity[0] > 0.0);
+    assert!(
+        before.velocity[0] > 0.0,
+        "the earlier pose must have produced drive velocity"
+    );
+    assert_eq!(
+        after.velocity[0],
+        case["after_drive_velocity_x"].as_f64().unwrap(),
+        "an unposed scope release must retire the drive before free movement"
+    );
     assert!(after.position[0] < before.position[0] + 0.16);
     h.step(SECONDARY);
     let new = h.state(1).unwrap();
@@ -2990,13 +3060,21 @@ impl MineLane {
             .map(|_| mine_bot_mounted(bot_z, health, bot_graphs))
             .unwrap_or_default();
         let (bytes, _trace_group) = prepared_bundle(false);
-        let store = GraphStore::from_json(&bytes).unwrap();
+        let store = std::sync::Arc::new(GraphStore::from_json(&bytes).unwrap());
         let root = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
-        let codecs = CodecTable::load(root.join("data/statescript_codecs_174.json")).unwrap();
+        let codecs = std::sync::Arc::new(
+            CodecTable::load(root.join("data/statescript_codecs_174.json")).unwrap(),
+        );
         let hero = prepared_widowmaker_hero();
-        let factory =
-            PlayerBodyFactory::from_body(Arc::new(store), Arc::new(codecs), 0, &hero, None, false)
-                .unwrap();
+        let factory = PlayerBodyFactory::from_body(
+            Arc::clone(&store),
+            Arc::clone(&codecs),
+            0,
+            &hero,
+            None,
+            false,
+        )
+        .unwrap();
         let id = avatar(1, 1);
         let frame = 100;
         let mover = Mover::new(
@@ -3051,6 +3129,14 @@ impl MineLane {
             .stream
             .create_arrived();
         let mut scene = PreparedScene::fixture_for_bots(bots);
+        // game_service attaches the room script stores before the first tick;
+        // the mine presentation host needs them on the same seam.
+        scene
+            .simulation_mut()
+            .set_script_graphs(Arc::clone(&store), 0x0590_0000_0000_0012);
+        scene
+            .simulation_mut()
+            .set_script_codecs(Arc::clone(&codecs));
         if let Some(wall_z) = wall {
             // The same authored-shape panel the full-kit hook lane registers
             // on the scene's ray slot (fixture_for_bots keeps the queries
@@ -3064,7 +3150,18 @@ impl MineLane {
                 .unwrap()
                 .into();
             scene.fixture_set_movement_probe(Arc::clone(&panel));
-            scene.fixture_set_combat_rays(panel);
+            scene.fixture_set_combat_rays(Arc::clone(&panel));
+            // scene_assets' attach seam: the same room-spatial-frame enable
+            // the real server performs when the pack's graphs ask for it.
+            if store.uses_room_spatial_frame() {
+                scene.simulation_mut().enable_spatial_queries(
+                    false,
+                    Arc::clone(&panel),
+                    store
+                        .room_spatial_needs()
+                        .max(crate::script_graph::RoomSpatialNeeds::EntityTags),
+                );
+            }
         }
         scene
             .simulation_mut()
@@ -3247,6 +3344,11 @@ impl MineLane {
             stream.arrived(chunk.last);
             observer.advance_observed_projectiles(*now).unwrap();
             delivery.advance_observed_projectiles(*now).unwrap();
+            // game_service's per-tick settlement (room.rs `bots.finish_tick`):
+            // deployables, authored script requests, environment, respawn.
+            // The mine presentation arms inside this pass.
+            let (mining, queries) = scene.bot_simulation();
+            mining.finish_tick(&queries, *now, room_now).unwrap();
             delivery.sync_mines(scene.simulation()).unwrap();
             observer.sync_mines(scene.simulation()).unwrap();
             delivery.prepare_body_updates(scene.simulation_mut());
@@ -3506,6 +3608,7 @@ fn assert_deployed_mine_payload(updates: &[EntityUpdate], surface: &str) {
             queued: &actors,
             movements: &[],
             owner_correction: false,
+            priority_movements: 0,
             reliable_only: false,
         },
         |_| 0,
@@ -3546,6 +3649,201 @@ fn assert_deployed_mine_payload(updates: &[EntityUpdate], surface: &str) {
     }
     assert!(!reader.bit().unwrap()); // no velocity
     reader.advance(len - (reader.position() - start)).unwrap();
+}
+
+#[test]
+#[ignore = "requires an authorized 104319 runtime pack carrying the deployed-definition entity record at ORPHEUS_RUNTIME_DIR"]
+fn prepared_venom_mine_deploy_projects_frozen_idle_baseline_and_arrow_message() {
+    use crate::script_init::Snapshot;
+    use crate::script_wire::Value;
+
+    let mut lane = MineLane::full_kit(2.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    let actor = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .map(|mine| mine.entity)
+        .expect("the mine deploys an actor");
+    let known_wires: Vec<u32> = lane
+        .deployed_creates()
+        .iter()
+        .map(|&(wire, _)| wire)
+        .chain(std::iter::once(actor))
+        .collect();
+    let mentions_actor = move |snapshot: &Snapshot| {
+        let hit = |value: &Value| matches!(value, Value::Entity(id) if known_wires.contains(id));
+        snapshot.variables.values().any(hit)
+            || snapshot
+                .instances
+                .values()
+                .any(|instance| instance.graph == 0x0056 && instance.variables.values().any(hit))
+            || snapshot
+                .resolved_bindings
+                .values()
+                .any(|value| matches!(value, Value::Entity(id) if known_wires.contains(id)))
+    };
+    let mentions_room_actor = |snapshot: &Snapshot| {
+        snapshot.instances.values().any(|instance| {
+            instance.graph == 0x0056
+                && instance
+                    .variables
+                    .values()
+                    .any(|value| matches!(value, Value::Entity(id) if *id == actor))
+        })
+    };
+    assert!(
+        !mentions_room_actor(
+            lane.scene
+                .simulation()
+                .player_body(lane.id)
+                .unwrap()
+                .runtime
+                .as_ref()
+                .unwrap()
+                .snapshot()
+                .unwrap()
+        ),
+        "the creator body cannot name an actor that has not announced itself yet"
+    );
+    // The presentation arms on the first settle pass after the deploy tick
+    // (the handoff itself runs mid-tick, where no spatial frame is published).
+    lane.step(0);
+    // (1) The definition's entity record in this pack yields the frozen idle
+    // baseline, built over the record's presentation root plus the volley
+    // on-spawn script root (the authored two-root shape `0057` + `25B4`).
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(actor)
+        .expect("the pack's entity record yields the deployed idle baseline");
+    assert!(
+        baseline.snapshot.has_graph(0x0057) && baseline.snapshot.has_graph(0x25B4),
+        "the host runs both authored roots"
+    );
+    // (2) The arrow message arrives at the thrower's body VM: the `0056`
+    // listener stores the sender, so the actor's room identity appears in the
+    // owner snapshot. (The per-viewer re-key of exactly this reference is
+    // pinned by the synthetic contract.)
+    let mut seen_in_owner_vm = false;
+    for _ in 0..8 {
+        lane.step(0);
+        let runtime = lane
+            .scene
+            .simulation()
+            .player_body(lane.id)
+            .unwrap()
+            .runtime
+            .as_ref()
+            .unwrap();
+        if mentions_actor(runtime.snapshot().unwrap()) {
+            seen_in_owner_vm = true;
+            break;
+        }
+    }
+    assert!(
+        seen_in_owner_vm,
+        "the authored producer message reaches the thrower's body VM"
+    );
+    // (3) The owner's acknowledged create is followed by exactly one script
+    // section carrying the baseline.
+    let owner_wire = lane
+        .deployed_creates()
+        .first()
+        .map(|(entity, _)| *entity)
+        .expect("the owner saw the actor create");
+    let sections: Vec<_> = lane
+        .delivered
+        .iter()
+        .filter(|record| record.entity == owner_wire && record.chunk.is_some())
+        .collect();
+    assert_eq!(
+        sections.len(),
+        1,
+        "one idle section for the acknowledged actor"
+    );
+    // (4) A viewer that joins after the deploy still receives create-then-
+    // section on its own acknowledged wire (late join through the same pass).
+    let mut late = WorldDelivery::new(OWNER + 7);
+    late.started = Some(lane.now);
+    late.input.processed = Some(lane.now);
+    late.created.insert(OWNER + 7);
+    late.set_controller_data(lane.now);
+    late.remote_players
+        .insert(lane.id.entity, (lane.id, BotLifetime::Live));
+    late.created.insert(lane.id.entity);
+    let mut late_updates = Vec::new();
+    for _ in 0..2 {
+        lane.scene
+            .simulation_mut()
+            .prepare_spatial_frame(lane.now + 1)
+            .unwrap();
+        lane.step(0);
+        late.sync_mines(lane.scene.simulation()).unwrap();
+        MineLane::deliver(&mut late, &mut late_updates, lane.now);
+    }
+    let late_actor = late
+        .mine_seen
+        .get(&actor)
+        .map(|view| view.wire)
+        .expect("the late viewer reconciles the live actor");
+    assert!(
+        late_updates.iter().any(|record| record.entity == late_actor
+            && matches!(
+                &record.operation,
+                Some(crate::world::Operation::Create(create))
+                    if create.definition == PREPARED_MINE.deploy_definition
+            )),
+        "the late join receives the actor create on its own wire"
+    );
+    let late_sections: Vec<_> = late_updates
+        .iter()
+        .filter(|record| record.entity == late_actor && record.chunk.is_some())
+        .collect();
+    assert_eq!(
+        late_sections.len(),
+        1,
+        "the baseline follows once on the acknowledged late-join wire"
+    );
+    // (5) The host is presentation-only: the baseline is a single frozen
+    // snapshot and further room work neither re-projects it nor re-sends it.
+    for _ in 0..8 {
+        lane.step(0);
+        late.sync_mines(lane.scene.simulation()).unwrap();
+        MineLane::deliver(&mut late, &mut late_updates, lane.now);
+    }
+    assert!(
+        Arc::ptr_eq(
+            &baseline,
+            &lane
+                .scene
+                .simulation()
+                .mine_baseline(actor)
+                .expect("the baseline survives")
+        ),
+        "the room keeps one frozen baseline"
+    );
+    assert_eq!(
+        late_updates
+            .iter()
+            .filter(|record| record.entity == late_actor && record.chunk.is_some())
+            .count(),
+        1,
+        "the frozen host emits no further sections"
+    );
 }
 
 #[test]
@@ -4221,4 +4519,88 @@ fn prepared_venom_mine_kill_survives_ruleset_mounted_bots_when_pack_enriched() {
         "the mine lifecycle completed with a mounted bot in the room"
     );
     lane.complete();
+}
+
+impl HookLane {
+    fn position_vel(&self) -> ([f64; 3], [f64; 3]) {
+        let pose = self
+            .scene
+            .simulation()
+            .player_body(self.id)
+            .unwrap()
+            .mover
+            .pose();
+        (pose.position, pose.velocity)
+    }
+}
+
+/// An airborne jump on the processed command that cancels a live fixed-target
+/// hook drive keeps the measured velocity exactly once (no drive subtraction,
+/// no added impulse), while natural completion still retires to zero. Lanes run
+/// under gravity, so the preserved velocity must produce positive ballistic
+/// travel; the no-jump control must stop at the wall without preserved motion.
+/// The gap-exit and held-button negative controls are the lanes below.
+#[test]
+#[ignore = "requires an authorized 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
+fn prepared_hook_airborne_jump_cancel_preserves_momentum_once() {
+    const JUMP: u32 = 0x040;
+    const FIRE: u32 = 0x008;
+    let run = |jump: bool| -> ([f64; 3], [[f64; 3]; 3]) {
+        let mut lane = HookLane::flavors_from(true, panel_cache(4.0), 1.0, [0.0; 3]);
+        lane.step(0);
+        lane.step(FIRE);
+        let mut driving = false;
+        for _ in 0..20 {
+            lane.step(FIRE);
+            driving = lane
+                .states()
+                .iter()
+                .any(|state| state.move_to && state.active);
+            if driving {
+                break;
+            }
+        }
+        assert!(driving, "the authored hit branch must start the pull");
+        lane.step(FIRE);
+        if jump {
+            lane.step(FIRE | JUMP);
+        } else {
+            for _ in 0..60 {
+                lane.step(FIRE);
+                if lane
+                    .states()
+                    .iter()
+                    .all(|state| !(state.move_to && state.active))
+                {
+                    break;
+                }
+            }
+        }
+        let cancel = lane.position_vel().1;
+        let mut free = [([0.0; 3], [0.0; 3]); 3];
+        for frame in free.iter_mut() {
+            lane.step(FIRE);
+            *frame = lane.position_vel();
+        }
+        (cancel, free.map(|(_, velocity)| velocity))
+    };
+    let (cancel_vel, free) = run(true);
+    assert!(
+        cancel_vel[2] > 10.0 && free[0][2] > 10.0 && free[2][2] > 1.0,
+        "a fresh airborne jump cancel must keep the measured drive velocity and \
+         fly on ballistically: {cancel_vel:?} -> {free:?}"
+    );
+    assert!(
+        free[0][1] > free[1][1] && free[1][1] > free[2][1],
+        "gravity must decelerate the preserved vertical motion: {free:?}"
+    );
+    // The authored abort branch of this build's hook graph ends in a relocation
+    // node the extraction leaves unsupported, so position deltas after the
+    // cancel step are graph artifacts: velocity is the asserted contract.
+    let (cancel_vel, free) = run(false);
+    assert!(
+        cancel_vel.iter().all(|axis| axis.abs() < 0.6) && free[0][2] < 0.5,
+        "natural completion must retire the drive without preserved motion: \
+         {cancel_vel:?} -> {free:?}"
+    );
 }

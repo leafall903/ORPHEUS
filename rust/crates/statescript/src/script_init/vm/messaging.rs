@@ -1,6 +1,102 @@
 use super::*;
+use crate::script_init::component_ops::PublicationQuery;
 
 impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
+    pub(in crate::script_init) fn sample_room_publications(
+        &mut self,
+        query: PublicationQuery<'_>,
+        output: &mut Vec<crate::script_init::RoomPublication>,
+    ) -> Result<(), InitFault> {
+        use crate::script_init::{RoomPublication, shapes::sampled_room_publication};
+
+        if !self.world.samples_room_publications() {
+            return Ok(());
+        }
+        let mut active = Vec::new();
+        for (&instance, root) in &self.machine.snapshot.instances {
+            for (&raw, state) in &root.states {
+                let StateKind::PersistentSend(topic) = state.kind else {
+                    continue;
+                };
+                if matches!(query, PublicationQuery::Topics(ids) if !ids.contains(&topic)) {
+                    continue;
+                }
+                if state.active && !state.ending {
+                    active.push((state.start_ms, StateKey { instance, raw }, topic));
+                }
+            }
+        }
+        active.sort_by_key(|&(started, _, _)| started);
+        for (started_ms, key, topic) in active {
+            self.spend("room publication")?;
+            let Some(node) = self.graph(key.instance).state(usize::from(key.raw)) else {
+                continue;
+            };
+            if sampled_room_publication(node, |topic| {
+                self.world.samples_synchronized_room_publication(topic)
+            }) != Some(topic)
+                || !self.observed_server_path(key.instance, node)
+                || self.graphs.is_projected_message_topic(topic)
+            {
+                continue;
+            }
+            let source = self.site(key.instance, node);
+            let recipients = if let Some(target) = node.field("m_target.m_targets") {
+                let Some(value) = self.evaluate(key.instance, node, target, Some(key)) else {
+                    continue;
+                };
+                if matches!(query, PublicationQuery::DirectedTo(id) if value != Value::Entity(id)) {
+                    continue;
+                }
+                if !matches!(value, Value::Entity(_) | Value::Array(_) | Value::Null) {
+                    self.report(source, Issue::UnsupportedMessageRegistration);
+                    continue;
+                }
+                let mut pending = vec![&value];
+                let mut seen = HashSet::new();
+                let mut recipients = Vec::new();
+                while let Some(value) = pending.pop() {
+                    self.spend("room publication recipient")?;
+                    match value {
+                        Value::Array(values) => pending.extend(values.iter().rev()),
+                        Value::Entity(entity)
+                            if script_expr::valid_entity(*entity) && seen.insert(*entity) =>
+                        {
+                            recipients.push(*entity);
+                        }
+                        _ => {}
+                    }
+                }
+                if recipients.is_empty() {
+                    continue;
+                }
+                Some(recipients)
+            } else if matches!(query, PublicationQuery::DirectedTo(_)) {
+                continue;
+            } else {
+                None
+            };
+            let Some(parameters) = self.message_parameters(key.instance, node, Some(key))? else {
+                continue;
+            };
+            let publication = RoomPublication {
+                source,
+                started_ms,
+                recipients,
+                message: RoomMessage {
+                    id: topic,
+                    parameters,
+                },
+            };
+            if publication.is_valid() {
+                output.push(publication);
+            } else {
+                self.report(source, Issue::UnsupportedMessageRegistration);
+            }
+        }
+        Ok(())
+    }
+
     pub(in crate::script_init) fn deliver(
         &mut self,
         id: u16,
@@ -38,6 +134,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             let Some(state) = self.state(key).filter(|state| state.active) else {
                 return Ok(());
             };
+            if self.machine.room_subscriptions.contains_key(&key) {
+                return Ok(());
+            }
             if state.kind != StateKind::MessageIdle {
                 self.report(
                     self.site(id, node),
@@ -289,12 +388,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             let Some(value) = self.evaluate(id, node, field(row, "m_value"), None) else {
                 return Ok(None);
             };
-            let mut values = Vec::new();
-            let mut pending = match value {
-                Value::Array(items) => items,
-                Value::Null => Vec::new(),
-                item => vec![item],
+            let Value::Array(mut pending) = value else {
+                params.push((parameter, value));
+                continue;
             };
+            let mut values = Vec::new();
             pending.reverse();
             while let Some(item) = pending.pop() {
                 self.spend("PlayScript parameter item")?;
@@ -755,7 +853,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             .get("m_targets")
             .or_else(|| node.fields.get("m_target"))
             .unwrap_or(&Json::Null);
-        let value = if target.is_null() {
+        let session_actors =
+            (script_expr::native_shape(target, "STU_BD2D717B", Some("m_B257A3A4"))
+                && target.get("m_B257A3A4").and_then(Json::as_u64) == Some(0))
+            .then(|| self.world.placement_session_actors(site))
+            .flatten();
+        let value = if let Some(actors) = session_actors {
+            Value::Array(actors.into_iter().map(Value::Entity).collect())
+        } else if target.is_null() {
             Value::Entity(site.entity)
         } else {
             let Some(value) = self.evaluate(id, node, target, None) else {
@@ -797,6 +902,12 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.spend("game message routing")?;
             if entity == site.entity {
                 self.world.observe_local_game_message(site, message);
+                if self
+                    .world
+                    .route_local_game_message(site, message, &parameters)
+                {
+                    continue;
+                }
                 // A local relay can carry the authenticated identity of each
                 // event participant named by a typed parameter.
                 let health_context = self.forwarded_health_context(&parameters);

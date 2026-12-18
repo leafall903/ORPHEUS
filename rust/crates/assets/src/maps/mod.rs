@@ -15,7 +15,7 @@ use serde_json::{Map, Value as Json, json};
 
 use crate::{
     Install, Output, Result, asset_error, guid_from_parts, guid_hex, guid_name, guid_type,
-    prop_shapes::{self, MOVER, add32, dot32, rotate32, scale32, sub32, unrotate32},
+    prop_shapes::{self, add32, dot32, rotate32, scale32, sub32, unrotate32},
 };
 
 pub const GAME_MAPS: &str = "data/game_maps_174.json";
@@ -32,6 +32,7 @@ const MODEL_TYPE: u16 = 0x00C;
 
 const STU_MAP_HEADER: u32 = 0x0251_4B6A;
 const STU_MODEL_COMPONENT: u32 = 0x1918_35F9;
+const STU_MOVEMENT_COMPONENT: u32 = 0x4962_57B5;
 const STU_STATESCRIPT_COMPONENT: u32 = 0xFD02_4F42;
 const STU_STATESCRIPT_INSTANCE_DATA: u32 = 0x7552_6BC2;
 const STU_TARGET_TAG_INSTANCE_DATA: u32 = 0x6410_0592;
@@ -63,6 +64,10 @@ const ASSAULT_MODE: u32 = 0x14;
 const ESCORT_MODE: u32 = 0x15;
 const HYBRID_MODE: u32 = 0x16;
 const CONTROL_MODE: u32 = 0x17;
+const ELIMINATION_MODE: u32 = 0x1C;
+const TDM_MODE: u32 = 0x1D;
+const FFA_MODE: u32 = 0x1E;
+const CTF_MODE: u32 = 0x21;
 
 const FFA_TAG: u32 = 0x0413;
 const ROOM_PANEL_SIZE: f64 = 4.0;
@@ -108,7 +113,9 @@ struct ParsedMap {
 struct DefCache {
     components: HashMap<u32, HashSet<u32>>,
     models: HashMap<u32, u32>,
+    movers: HashSet<u32>,
     script_bindings: HashMap<u32, BTreeMap<u32, BTreeMap<u32, Json>>>,
+    target_tags: HashMap<u32, Vec<u64>>,
 }
 
 /// Selected maps (Practice Range, Junkenstein, and all non-lobby PvP maps) used by
@@ -177,7 +184,7 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
     // Parse all 95 maps once and collect all referenced 003 entity definitions.
     let mut parsed_maps: HashMap<u64, ParsedMap> = HashMap::with_capacity(active_headers.len());
     let mut needed_defs: BTreeSet<u64> = BTreeSet::new();
-    for (&map_guid, header) in &active_headers {
+    for &map_guid in active_headers.keys() {
         let idx = map_guid & 0xFFFF_FFFF;
         let light = raw_chunks
             .get(&(0x0DD0_0009_0000_0000 | idx))
@@ -188,11 +195,7 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
         let entity = raw_chunks
             .get(&(0x0DD0_000B_0000_0000 | idx))
             .ok_or_else(|| asset_error(format!("missing ENTITY chunk for map 0x{idx:04X}")))?;
-        let capture = header
-            .modes
-            .iter()
-            .any(|m| matches!(*m, ASSAULT_MODE | HYBRID_MODE | CONTROL_MODE));
-        let parsed = parse_map_chunks(light, area, entity, capture)?;
+        let parsed = parse_map_chunks(light, area, entity)?;
         for ent in &parsed.entities {
             if (ent.definition >> 48) == 0x0400 {
                 needed_defs.insert(ent.definition);
@@ -208,7 +211,7 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
         .into_iter()
         .filter_map(|(guid, res)| res.ok().map(|asset| (guid, asset)))
         .collect();
-    let def_cache = build_def_cache(&decoded_defs);
+    let def_cache = build_def_cache(&decoded_defs)?;
 
     let mut combined_maps = Map::new();
 
@@ -292,9 +295,14 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
     // 1c. PvP catalog (36 maps) with room & payload .00C physics shapes + room script bindings
     let mut pvp_needed_models: BTreeSet<u32> = BTreeSet::new();
     let mut pvp_def_models: HashMap<u32, u32> = HashMap::new();
+    let mut scene_candidates = HashMap::new();
+    let mut scene_model_ids = BTreeSet::new();
     for (&map_guid, header) in &pvp {
         let parsed = &parsed_maps[&map_guid];
         let preview = build_map_entry(header, parsed, &def_cache, &mode_ids, None, None)?;
+        let candidates = fixed_scene_candidates(&preview, parsed, &def_cache, &header.modes);
+        scene_model_ids.extend(candidates.values().copied());
+        scene_candidates.insert(map_guid, candidates);
         let mut room_and_cart_placeables = Vec::new();
         for mode_name in ["assault", "escort", "hybrid", "control"] {
             if let Some(rows) = preview
@@ -327,6 +335,7 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
         }
     }
 
+    pvp_needed_models.extend(scene_model_ids.iter().copied());
     let pvp_model_guids: Vec<u64> = pvp_needed_models
         .iter()
         .map(|&idx| guid_from_parts(MODEL_TYPE, u64::from(idx)))
@@ -342,6 +351,15 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
         })
         .collect::<Result<_>>()?;
 
+    let mut fixed_model_shapes = HashMap::new();
+    for model in scene_model_ids {
+        let shapes = prop_shapes::fixed_scene_shapes(&pvp_model_bytes[&model])
+            .map_err(|e| asset_error(format!("fixed scene model {model:04X}: {e}")))?;
+        if !shapes.is_empty() {
+            fixed_model_shapes.insert(model, shapes.iter().map(|shape| shape.to_json()).collect());
+        }
+    }
+
     let mut graph_roots: BTreeSet<u32> = BTreeSet::new();
     for (&map_guid, header) in &pvp {
         let parsed = &parsed_maps[&map_guid];
@@ -354,6 +372,9 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
             Some(&pvp_model_bytes),
         )?;
         collect_objective_placement_graphs(&entry, parsed, &def_cache, &mut graph_roots);
+        let mut scene_poses = Map::new();
+        let mut scene_collisions = Map::new();
+        let mut scene_models = Map::new();
         for &mode in &header.modes {
             let Some(prefix) = pvp_mode_prefix(mode) else {
                 continue;
@@ -375,6 +396,7 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
                     .collect();
                 entry.insert(scene_key, Json::Array(filtered));
             }
+            let room_key = format!("{prefix}_room_placeables");
             if matches!(prefix, "escort" | "hybrid") {
                 let rail_key = format!("{prefix}_rail");
                 if entry
@@ -387,12 +409,39 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
                         guid_hex(map_guid)
                     )));
                 }
-                let room_key = format!("{prefix}_room_placeables");
                 if let Some(Json::Array(rooms)) = entry.get_mut(&room_key) {
                     attach_room_scripts(rooms, parsed, &def_cache)?;
                 }
             }
+            if let Some(Json::Array(rooms)) = entry.get_mut(&room_key) {
+                attach_missing_door_scripts(rooms, parsed, &def_cache)?;
+            }
+            let mode_key = guid_hex(guid_from_parts(GAMEMODE_TYPE, u64::from(mode)));
+            scene_poses.insert(
+                mode_key.clone(),
+                Json::Array(scene_placement_poses(&entry, prefix, parsed, &def_cache)),
+            );
+            scene_collisions.insert(
+                mode_key,
+                Json::Array(fixed_scene_placements(
+                    &entry,
+                    prefix,
+                    parsed,
+                    &scene_candidates[&map_guid],
+                    &fixed_model_shapes,
+                    &mut scene_models,
+                )),
+            );
         }
+        entry.insert(
+            "scene_placement_poses_by_mode".into(),
+            Json::Object(scene_poses),
+        );
+        entry.insert(
+            "scene_collision_by_mode".into(),
+            Json::Object(scene_collisions),
+        );
+        entry.insert("scene_collision_models".into(), Json::Object(scene_models));
         combined_maps.insert(guid_hex(map_guid), Json::Object(entry));
     }
 
@@ -405,6 +454,65 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
         let parsed = &parsed_maps[&map_guid];
         let entry = build_map_entry(header, parsed, &def_cache, &mode_ids, None, None)?;
         combined_maps.insert(key, Json::Object(entry));
+    }
+    for (map, placements) in area_script_placements::derive(
+        install,
+        &active_headers,
+        &parsed_maps,
+        &def_cache,
+        &mode_ids,
+        &mut graph_roots,
+    ) {
+        if let Some(Json::Object(entry)) = combined_maps.get_mut(&guid_hex(map)) {
+            entry.insert("area_script_placements_by_mode".into(), placements);
+        }
+    }
+    for (map, rooms) in spawn_rooms::derive(
+        install,
+        &active_headers,
+        &parsed_maps,
+        &decoded_defs,
+        &def_cache,
+        &mode_ids,
+        &mut graph_roots,
+    )? {
+        if let Some(Json::Object(entry)) = combined_maps.get_mut(&guid_hex(map)) {
+            entry.insert("spawn_room_script_placements_by_mode".into(), rooms);
+        }
+    }
+    for (map, placements) in placed_voice::derive(
+        install,
+        &active_headers,
+        &parsed_maps,
+        &decoded_defs,
+        &def_cache,
+        &mode_ids,
+        &mut graph_roots,
+    )? {
+        if let Some(Json::Object(entry)) = combined_maps.get_mut(&guid_hex(map)) {
+            entry.insert("voice_script_placements_by_mode".into(), placements);
+        }
+    }
+    route_gate_notifications::attach(
+        install,
+        &pvp,
+        &parsed_maps,
+        &def_cache,
+        &mode_ids,
+        &mut combined_maps,
+        &mut graph_roots,
+    )?;
+
+    for entry in combined_maps.values() {
+        if let Some(packs) = entry["health_packs"].as_array() {
+            for pack in packs {
+                if let Some(bindings) = pack["script_bindings"].as_array() {
+                    graph_roots.extend(bindings.iter().filter_map(|row| {
+                        row["graph"].as_u64().and_then(|id| u32::try_from(id).ok())
+                    }));
+                }
+            }
+        }
     }
 
     // 2. collision_keys_174.json (0x11 collision chunk CASC records for all 95 maps)
@@ -453,40 +561,41 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
     }
 
     let cand_vec: Vec<u64> = candidate_models.iter().copied().collect();
-    let blocking: HashMap<u64, bool> = install
+    let coverage: HashMap<u64, (bool, bool)> = install
         .game()
         .read_all(&cand_vec)
         .into_iter()
         .map(|(guid, res)| {
             let bytes = res
                 .map_err(|e| asset_error(format!("missing root model {}: {e}", guid_hex(guid))))?;
-            let has_shapes = !prop_shapes::model_shapes(&bytes, MOVER)?.is_empty();
-            Ok((guid, has_shapes))
+            Ok((guid, prop_shapes::static_model_coverage(&bytes)?))
         })
         .collect::<Result<_>>()?;
 
     let mut defs_to_models = Map::new();
+    let mut ray_defs_to_models = Map::new();
     let mut prop_models = Map::new();
     for (def_guid, roots) in def_to_roots {
-        let movement_models: Vec<u64> = roots
-            .into_iter()
-            .filter(|model| blocking.get(model).copied().unwrap_or(false))
-            .collect();
-        if movement_models.len() > 1 {
-            return Err(asset_error(format!(
-                "prop definition {} has several blocking root models",
-                guid_hex(def_guid)
-            )));
-        }
-        if let Some(&model) = movement_models.first() {
+        for model in roots {
+            let (movement, ray) = coverage[&model];
+            let def_key = guid_hex(def_guid);
             let model_key = guid_hex(model);
-            defs_to_models.insert(guid_hex(def_guid), Json::String(model_key.clone()));
-            if !prop_models.contains_key(&model_key) {
+            for (has_shapes, index, category) in [
+                (movement, &mut defs_to_models, "movement"),
+                (ray, &mut ray_defs_to_models, "expanded ray"),
+            ] {
+                if has_shapes && index.insert(def_key.clone(), json!(model_key)).is_some() {
+                    return Err(asset_error(format!(
+                        "prop definition {def_key} has several {category} root models"
+                    )));
+                }
+            }
+            if ray && !prop_models.contains_key(&model_key) {
                 prop_models.insert(model_key, install.record_json(model)?);
             }
         }
     }
-    if prop_models.is_empty() {
+    if defs_to_models.is_empty() {
         return Err(asset_error(
             "the local map export produced no movement collision props",
         ));
@@ -507,9 +616,10 @@ fn build_all(install: &Install) -> Result<BuiltMaps> {
     }
 
     let collision_props = json!({
-        "_source": "Local build 104319 movement collision props",
+        "_source": "Local build 104319 static collision props",
         "maps": map_placements,
         "defs": defs_to_models,
+        "ray_defs": ray_defs_to_models,
         "models": prop_models,
         "modes": prop_modes,
     });
@@ -615,6 +725,10 @@ fn pvp_mode_prefix(mode: u32) -> Option<&'static str> {
         ESCORT_MODE => Some("escort"),
         HYBRID_MODE => Some("hybrid"),
         CONTROL_MODE => Some("control"),
+        ELIMINATION_MODE => Some("elimination"),
+        TDM_MODE => Some("tdm"),
+        FFA_MODE => Some("ffa"),
+        CTF_MODE => Some("ctf"),
         _ => None,
     }
 }
@@ -646,7 +760,7 @@ fn load_mode_ids(install: &Install) -> Result<BTreeMap<u32, Vec<u64>>> {
     Ok(out)
 }
 
-fn build_def_cache(decoded: &HashMap<u64, Asset>) -> DefCache {
+fn build_def_cache(decoded: &HashMap<u64, Asset>) -> Result<DefCache> {
     let mut cache = DefCache::default();
     for (&guid, asset) in decoded {
         let def_idx = (guid & 0xFFFF_FFFF) as u32;
@@ -672,6 +786,8 @@ fn build_def_cache(decoded: &HashMap<u64, Asset>) -> DefCache {
                             .entry(def_idx)
                             .or_insert((model & 0xFFFF_FFFF) as u32);
                     }
+                } else if comp.class == STU_MOVEMENT_COMPONENT {
+                    cache.movers.insert(def_idx);
                 } else if comp.class == STU_STATESCRIPT_COMPONENT {
                     if let Some(Value::Array(graphs)) = comp.get("m_B634821A") {
                         for graph_val in graphs {
@@ -687,8 +803,12 @@ fn build_def_cache(decoded: &HashMap<u64, Asset>) -> DefCache {
         if !scripts.is_empty() {
             cache.script_bindings.insert(def_idx, scripts);
         }
+        let tags = crate::graphs::target_tags_u64(asset)?;
+        if !tags.is_empty() {
+            cache.target_tags.insert(def_idx, tags);
+        }
     }
-    cache
+    Ok(cache)
 }
 
 fn read_placeables(data: &[u8]) -> Vec<(usize, u8)> {
@@ -717,12 +837,7 @@ fn read_placeables(data: &[u8]) -> Vec<(usize, u8)> {
     out
 }
 
-fn parse_map_chunks(
-    light_data: &[u8],
-    area_data: &[u8],
-    entity_data: &[u8],
-    collect_capture_areas: bool,
-) -> Result<ParsedMap> {
+fn parse_map_chunks(light_data: &[u8], area_data: &[u8], entity_data: &[u8]) -> Result<ParsedMap> {
     let mut light_count = 0u32;
     let mut area_count = 0u32;
     let mut capture_areas: HashMap<[u8; 16], Vec<[f64; 10]>> = HashMap::new();
@@ -734,31 +849,8 @@ fn parse_map_chunks(
                 light_count += 1;
             } else if kind == AREA {
                 area_count += 1;
-                if collect_capture_areas {
-                    let body = offset + 24;
-                    let end = offset + u32_le(data, offset + 20) as usize;
-                    if end >= body + 44 {
-                        let boxes = u16_le(data, body + 12) as usize;
-                        let other_shapes = (1..5).any(|i| u16_le(data, body + 12 + i * 2) != 0);
-                        let start = body + u32_le(data, body + 24) as usize;
-                        if boxes > 0
-                            && !other_shapes
-                            && start >= body + 44
-                            && start + boxes * 40 <= end
-                        {
-                            let mut uuid = [0u8; 16];
-                            uuid.copy_from_slice(&data[offset..offset + 16]);
-                            let mut box_list = Vec::with_capacity(boxes);
-                            for i in 0..boxes {
-                                let mut vals = [0.0f64; 10];
-                                for (j, slot) in vals.iter_mut().enumerate() {
-                                    *slot = f32_short(f32_le(data, start + i * 40 + j * 4));
-                                }
-                                box_list.push(vals);
-                            }
-                            capture_areas.insert(uuid, box_list);
-                        }
-                    }
+                if let Some((uuid, boxes)) = read_area_boxes(data, offset) {
+                    capture_areas.insert(uuid, boxes);
                 }
             }
             if kind != ENTITY {
@@ -872,6 +964,29 @@ fn parse_map_chunks(
         entities,
         capture_areas,
     })
+}
+
+fn read_area_boxes(data: &[u8], offset: usize) -> Option<([u8; 16], Vec<[f64; 10]>)> {
+    let body = offset + 24;
+    let end = offset + u32_le(data, offset + 20) as usize;
+    if end < body + 44 || end > data.len() {
+        return None;
+    }
+    let boxes = u16_le(data, body + 12) as usize;
+    let other_shapes = (1..5).any(|i| u16_le(data, body + 12 + i * 2) != 0);
+    let start = body + u32_le(data, body + 24) as usize;
+    if boxes == 0 || other_shapes || start < body + 44 || start + boxes * 40 > end {
+        return None;
+    }
+    let uuid = data[offset..offset + 16].try_into().ok()?;
+    let boxes = (0..boxes)
+        .map(|index| {
+            std::array::from_fn(|component| {
+                f32_short(f32_le(data, start + index * 40 + component * 4))
+            })
+        })
+        .collect();
+    Some((uuid, boxes))
 }
 
 fn is_rail_point_def(def: u64) -> bool {
@@ -1146,11 +1261,37 @@ fn extract_room_binding(asset: &Asset, graph_val: &Value) -> Option<(u32, BTreeM
             let class_name = override_obj.class_name().unwrap_or("");
             let scalar = match class_name {
                 "STUConfigVarBool" => override_obj.i64("m_value").map(|v| Json::Bool(v != 0)),
-                "STUConfigVarInt" => override_obj.i64("m_value").map(|v| json!(v)),
+                "STUConfigVarInt" | "STUConfigVarUInt" => {
+                    override_obj.i64("m_value").map(|v| json!(v))
+                }
                 "STUConfigVarFloat" => override_obj
                     .f32("m_value")
                     .and_then(|v| format!("{v}").parse::<f64>().ok())
                     .map(|v| json!(v)),
+                "STUConfigVarIdentifier" => Some(json!({
+                    "$": class_name,
+                    "m_identifier": guid_hex(override_obj.guid("m_identifier")),
+                })),
+                "STUConfigVarEffect" if override_obj.guid("m_resourceKey") == 0 => Some(json!({
+                    "$": class_name,
+                    "m_effect": guid_hex(override_obj.guid("m_effect")),
+                })),
+                "STUConfigVarVoiceStimulus" if override_obj.guid("m_resourceKey") == 0 => {
+                    Some(json!({
+                        "$": class_name,
+                        "m_voiceStimulus": guid_hex(override_obj.guid("m_voiceStimulus")),
+                    }))
+                }
+                "STUConfigVarUXDisplayText" if override_obj.guid("m_resourceKey") == 0 => {
+                    Some(json!({
+                        "$": class_name,
+                        "m_displayText": guid_hex(override_obj.guid("m_displayText")),
+                    }))
+                }
+                "STU_357DABBB" => Some(json!({
+                    "$": class_name,
+                    "m_7D7C86A1": guid_hex(override_obj.guid("m_7D7C86A1")),
+                })),
                 "STU_BD6CC023" => {
                     let raw = override_obj.i64("m_6CE7A900");
                     raw.and_then(|v| {
@@ -1172,7 +1313,11 @@ fn extract_room_binding(asset: &Asset, graph_val: &Value) -> Option<(u32, BTreeM
     Some(((graph_guid & 0xFFFF_FFFF) as u32, vars))
 }
 
+mod area_script_placements;
 mod builders;
 use builders::*;
 mod objectives;
 use objectives::*;
+mod placed_voice;
+mod route_gate_notifications;
+mod spawn_rooms;

@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, HashMap},
     io,
+    net::Ipv4Addr,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -67,6 +68,8 @@ pub(super) struct RoomPeer {
     pub login: PreparedLogin,
     pub card: Fields,
     pub can_transfer: bool,
+    pub reached_ip: Ipv4Addr,
+    pub peer_ip: Ipv4Addr,
     pub outgoing: mpsc::SyncSender<RoomEvent>,
     pub replaced: Arc<AtomicBool>,
 }
@@ -434,8 +437,9 @@ impl CustomRooms {
             self.publish(id, vec![self.rooms[&id].lobby.roster()]);
         }
         let endpoint = lobby.game.local_addr();
-        let host = endpoint.ip().to_string();
         for (&session, handoff) in &self.rooms[&id].game.as_ref().expect("new room game").seats {
+            let peer = &self.peers[&session];
+            let host = lobby.game_host_for(peer.reached_ip, peer.peer_ip);
             let messages = enter_game(
                 general_channel(),
                 match_channel(match_id),
@@ -443,7 +447,6 @@ impl CustomRooms {
                 &host,
                 endpoint.port(),
             )?;
-            let peer = &self.peers[&session];
             peer.send(RoomEvent::Enter(
                 LobbySeat {
                     account_lo: peer.login.account.account_lo,
@@ -495,12 +498,13 @@ impl CustomRooms {
 }
 
 fn prepare(room: &CustomRoom, lobby: &Lobby) -> Option<PreparedRoom> {
-    let candidates = room.enabled_map_candidates()?;
+    let candidates =
+        room.enabled_map_candidates(|mode| lobby.assets.supports_custom_encounter(mode))?;
     for candidate in candidates {
         let Some(mut map) = lobby.maps.game_map(
             candidate.map_guid,
             candidate.mode_guid,
-            candidate.mode_name,
+            &candidate.mode_name,
             candidate.ffa,
             &candidate.team_sizes,
         ) else {
@@ -525,7 +529,7 @@ fn prepare(room: &CustomRoom, lobby: &Lobby) -> Option<PreparedRoom> {
         }
         match lobby
             .assets
-            .prepare_custom(map, candidate.owner_slot, rules.start_mode())
+            .prepare_custom_room(map, candidate.owner_slot, &rules)
         {
             Ok(scene) if scene.movement_ready() => {
                 return Some(PreparedRoom {

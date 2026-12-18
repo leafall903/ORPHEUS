@@ -1,6 +1,6 @@
 //! StateScript state ticking, timers, watches, switches, registration, and teardown.
 
-use std::{num::NonZeroU32, sync::Arc};
+use std::num::NonZeroU32;
 
 use serde_json::Value as Json;
 
@@ -13,21 +13,14 @@ use crate::{
 
 use super::super::{
     SWITCH_TO_FALSE, SWITCH_TO_TRUE,
-    machine::{Event, ObservationInput, ObservedSample, Startup, StateKey, UnavailableSample},
+    machine::{Event, Startup, StateKey},
     shapes::{
         array_field, configured, field, is_unlinked_plug, parent_owned_graph_duration, pool_number,
-        same, source_key, stored,
+        required_target_operands,
     },
     types::{InitFault, Issue, StateKind},
-    world::Site,
 };
 use super::Vm;
-
-pub(in crate::script_init) enum ObservationResult {
-    Value(Value),
-    Unavailable,
-    Invalid,
-}
 
 impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     pub(in crate::script_init) fn tick_states(&mut self, id: u16) -> Result<bool, InitFault> {
@@ -59,6 +52,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 {
                     Some(StateKind::BooleanSwitch(_)) => {
                         self.check_switch(key, 0)?;
+                    }
+                    Some(StateKind::Stack { .. }) => {
+                        self.update_stack(key)?;
                     }
                     Some(StateKind::DelayedSwitch { .. }) => {
                         let node = self
@@ -151,6 +147,28 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     Some(StateKind::GenericModifyHealth {
                         continuous: true, ..
                     }) => {
+                        let node = self
+                            .graph(id)
+                            .state(usize::from(raw))
+                            .expect("generic modify health state");
+                        if super::effects::timed_health_spread(node) {
+                            // over-time effects stop applying when their period
+                            // elapses, then finish so `m_onFinishedPlug` runs.
+                            let period_ms = (self.modify_health_period(id, node) * 1000.0) as u64;
+                            let start = self.state(key).map_or(now, |state| state.start_ms);
+                            let end = start.saturating_add(period_ms);
+                            if now >= end || elapsed_ms >= 48 {
+                                let from = now.saturating_sub(elapsed_ms).max(start);
+                                let span = end.min(now).saturating_sub(from);
+                                if span > 0 {
+                                    self.apply_generic_modify_health(key, node, Some(span))?;
+                                }
+                                if now >= end {
+                                    self.post(id, Event::Finish(raw))?;
+                                }
+                                continue;
+                            }
+                        }
                         // Retail continuous beams (Winston Tesla, Zarya, Symmetra, Moira)
                         // settle at 20 Hz (~48 ms) rather than flooding 62.5 Hz hit notices.
                         if elapsed_ms < 48 {
@@ -164,10 +182,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                             }
                             continue;
                         }
-                        let node = self
-                            .graph(id)
-                            .state(usize::from(raw))
-                            .expect("generic modify health state");
                         self.apply_generic_modify_health(key, node, Some(elapsed_ms))?;
                     }
                     Some(StateKind::GenericModifyHealth { on_enter: true, .. }) => {
@@ -203,12 +217,26 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                             .expect("constant accel state");
                         self.tick_constant_accel(key, node, elapsed_ms)?;
                     }
+                    Some(StateKind::RailDrive) => {
+                        let node = self
+                            .graph(id)
+                            .state(usize::from(raw))
+                            .expect("rail drive state");
+                        self.refresh_rail_speed(key, node);
+                    }
                     Some(StateKind::WallClimb) => {
                         let node = self
                             .graph(id)
                             .state(usize::from(raw))
                             .expect("wall climb state");
-                        self.tick_wall_climb(key, node, elapsed_ms)?;
+                        if node.class == "STU_798B41F4"
+                            && configured(node, "m_BA4F8248")
+                            && configured(node, "m_24680BA9")
+                        {
+                            self.tick_wall_ride_legacy(key, node, elapsed_ms)?;
+                        } else {
+                            self.tick_wall_climb(key, node)?;
+                        }
                     }
                     Some(StateKind::Grapple) => {
                         let node = self
@@ -384,6 +412,20 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         if sampled_frame < self.machine.frame =>
                     {
                         self.sample_target_children(key)?;
+                    }
+                    Some(StateKind::PersistentMessageSend) => {
+                        let node = self
+                            .graph(id)
+                            .state(usize::from(raw))
+                            .expect("persistent sender");
+                        self.refresh_persistent_sender(key, node)?;
+                    }
+                    Some(StateKind::PersistentReceive { .. }) => {
+                        let node = self
+                            .graph(id)
+                            .state(usize::from(raw))
+                            .expect("persistent receiver");
+                        self.refresh_persistent_receiver(key, node, false, 0)?;
                     }
                     Some(StateKind::LivingBodyArray) => self.refresh_living_body_array(key)?,
                     Some(StateKind::AiFacing(Some(record))) => {
@@ -644,19 +686,32 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 }
             }
         }
+        let client_removes_literal = field(&node.fields, "m_154DBA91")["$"] == "STUConfigVarBool"
+            && (field(&node.fields, "m_154DBA91")["m_value"].as_u64() == Some(1)
+                || field(&node.fields, "m_154DBA91")["m_value"].as_bool() == Some(true));
         if authored_seconds.is_none()
-            && !looping.is_null()
             && self
                 .world
                 .admits_generic_player_runtime(self.site(id, node))
+            && (!looping.is_null()
+                || (field(&node.fields, "m_2DEAE6A9").is_null()
+                    && (!is_unlinked_plug(
+                        &node.fields,
+                        "m_onEndPlug",
+                        "STUStatescriptOutputPlug",
+                    ) || !is_unlinked_plug(
+                        &node.fields,
+                        "m_onFinishedPlug",
+                        "STUStatescriptOutputPlug",
+                    ) || client_removes_literal)))
             && (!is_unlinked_plug(&node.fields, "m_onEndPlug", "STUStatescriptOutputPlug")
-                || !is_unlinked_plug(&node.fields, "m_onFinishedPlug", "STUStatescriptOutputPlug"))
+                || !is_unlinked_plug(&node.fields, "m_onFinishedPlug", "STUStatescriptOutputPlug")
+                || client_removes_literal)
         {
             // Non-looping transition clips with an explicit end/finished link
-            // (e.g. Wrecking Ball 0x1203:Anim_41 -> looping Anim_40) need a
-            // fallback finish duration when no anim_timing_174.json table is
-            // present; otherwise the server keeps the one-shot active forever
-            // and the client reverts to idle pose when the clip finishes.
+            // or client-removed finite 1P clips need a fallback finish duration
+            // when no anim_timing_174.json table is present; otherwise the server
+            // keeps the one-shot active forever (hidden-gun freeze).
             authored_seconds = Some(0.4);
         }
         let Some(seconds) = authored_seconds else {
@@ -694,19 +749,25 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             return Ok(());
         }
         let removes_self = field(&node.fields, "m_154DBA91");
-        let client_ends = if removes_self.is_null() {
-            false
-        } else {
-            let Some(value) = self.evaluate(id, node, removes_self, None) else {
-                return Ok(());
-            };
-            truthy(&value)
-        };
+        if !removes_self.is_null() && self.evaluate(id, node, removes_self, None).is_none() {
+            return Ok(());
+        }
         let delay_ms = delay.max(0.0) as u64;
         self.post_after(id, delay_ms, Event::Timer(key.raw, 1))?;
-        if !client_ends {
-            self.post_after(id, delay_ms, Event::Finish(key.raw))?;
+        if self
+            .world
+            .native_model_animation_lifecycle(self.site(id, node))
+        {
+            let hold = field(&node.fields, "m_2DEAE6A9");
+            if !hold.is_null()
+                && self
+                    .evaluate(id, node, hold, None)
+                    .is_some_and(|value| truthy(&value))
+            {
+                return Ok(());
+            }
         }
+        self.post_after(id, delay_ms, Event::Finish(key.raw))?;
         Ok(())
     }
 
@@ -1021,6 +1082,29 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     }
 
     pub(in crate::script_init) fn changed(&mut self, key: StateKey) -> Result<(), InitFault> {
+        if let Some(kind) = self
+            .state(key)
+            .filter(|state| state.active)
+            .map(|state| state.kind)
+        {
+            if matches!(
+                kind,
+                StateKind::PersistentMessageSend | StateKind::PersistentReceive { .. }
+            ) {
+                self.state_mut(key)
+                    .expect("active message State")
+                    .pending_change = false;
+                let node = self
+                    .graph(key.instance)
+                    .state(usize::from(key.raw))
+                    .expect("message State");
+                return if kind == StateKind::PersistentMessageSend {
+                    self.refresh_persistent_sender(key, node)
+                } else {
+                    self.refresh_persistent_receiver(key, node, false, 0)
+                };
+            }
+        }
         if let Some(state) = self.state_mut(key) {
             state.pending_change = false;
             if state.active && matches!(state.kind, StateKind::Switch { .. }) {
@@ -1050,6 +1134,18 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .state(usize::from(key.raw))
                     .expect("movement modifier");
                 self.refresh_movement_modifier(key, node)?;
+            } else if state.active && matches!(state.kind, StateKind::TargetAura { .. }) {
+                let node = self
+                    .graph(key.instance)
+                    .state(usize::from(key.raw))
+                    .expect("active target aura");
+                self.refresh_target_aura(key, node, 0)?;
+            } else if state.active && state.kind == StateKind::RailDrive {
+                let node = self
+                    .graph(key.instance)
+                    .state(usize::from(key.raw))
+                    .expect("rail drive state");
+                self.refresh_rail_speed(key, node);
             } else if state.active && matches!(state.kind, StateKind::LogicalButton { .. }) {
                 let node = self
                     .graph(key.instance)
@@ -1072,6 +1168,18 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.check_watch(key)?;
             } else if state.active && state.kind == StateKind::LivingBodyArray {
                 self.refresh_living_body_array(key)?;
+            } else if state.active && state.kind == StateKind::FilterArray {
+                let node = self
+                    .graph(key.instance)
+                    .state(usize::from(key.raw))
+                    .expect("active filter array");
+                if self
+                    .world
+                    .entity_array_sample(self.site(key.instance, node), self.machine.now_ms)
+                    == Some(true)
+                {
+                    self.refresh_filter_array(key, node)?;
+                }
             } else if state.active && matches!(state.kind, StateKind::HealthPool { pool: Some(_) })
             {
                 let node = self
@@ -1090,7 +1198,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         if let Some(state) = self.state(key).filter(|state| state.active) {
             let graph = self.graph(key.instance);
             if let Some(node) = graph.state(usize::from(key.raw)) {
-                if state.kind == StateKind::Anim
+                let kind = state.kind;
+                if kind == StateKind::Plain
+                    && node.class == "STU_160F2578"
+                    && required_target_operands(node).is_some()
+                    && !self.begin_static_target(key, node)?
+                {
+                    return Ok(());
+                }
+                if kind == StateKind::Anim
                     || !array_field(&node.fields, "m_transitionPlug").is_empty()
                 {
                     self.try_complete(key, node, 0)?;
@@ -1140,313 +1256,5 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.try_complete(key, node, 0)?;
         }
         Ok(())
-    }
-
-    pub(in crate::script_init) fn sample_observed_value(
-        &mut self,
-        key: StateKey,
-    ) -> Result<bool, InitFault> {
-        let id = key.instance;
-        let frame = self.machine.frame;
-        let Some(node) = self.graph(id).state(usize::from(key.raw)) else {
-            return Ok(false);
-        };
-        let Some(state) = self
-            .state_mut(key)
-            .filter(|state| state.active && !state.ending)
-        else {
-            return Ok(false);
-        };
-        let activation = state.activation;
-        state.kind = StateKind::Observe {
-            sampled_frame: frame,
-        };
-        let site = self.site(id, node);
-        let value = match self.observation_result(site, field(&node.fields, "value")) {
-            ObservationResult::Value(value) => value,
-            ObservationResult::Unavailable => {
-                let has_hook = node
-                    .field("on_unavailable")
-                    .is_some_and(|plug| !plug.is_null());
-                if has_hook
-                    && self.state(key).is_some_and(|state| {
-                        state.active && !state.ending && state.activation == activation
-                    })
-                {
-                    self.post(
-                        id,
-                        Event::ObserveSample {
-                            raw: key.raw,
-                            activation,
-                            frame,
-                            available: false,
-                        },
-                    )?;
-                    return Ok(true);
-                }
-                return Ok(false);
-            }
-            ObservationResult::Invalid => return Ok(false),
-        };
-        let Some(state) = self
-            .state_mut(key)
-            .filter(|state| state.active && !state.ending && state.activation == activation)
-        else {
-            return Ok(false);
-        };
-        let changed = state.watch_seen.as_ref() != Some(&value);
-        let on_sample = node.field("on_sample").is_some_and(|plug| !plug.is_null());
-        if !changed && !on_sample {
-            return Ok(false);
-        }
-        let target = match script_expr::lvalue(field(&node.fields, "output")) {
-            Ok(Some(target)) => target,
-            Ok(None) => {
-                self.report(
-                    self.site(id, node),
-                    Issue::UnsupportedField("observe output"),
-                );
-                return Ok(false);
-            }
-            Err(error) => {
-                self.report(self.site(id, node), Issue::Expression(error));
-                return Ok(false);
-            }
-        };
-        state.watch_seen = Some(value.clone());
-        let output = source_key(id, target);
-        self.write(output, value)?;
-        if changed
-            && configured(node, "on_change")
-            && self.is_current_observation(key, activation, frame)
-        {
-            self.run_observation_callback(
-                ObservedSample {
-                    source: key,
-                    activation,
-                    frame,
-                    input: Some((output, self.machine.value(output, None))),
-                },
-                node,
-                "on_change",
-            )?;
-        }
-        if !self
-            .state(key)
-            .is_some_and(|state| state.active && !state.ending && state.activation == activation)
-        {
-            return Ok(false);
-        }
-        if on_sample {
-            self.post(
-                id,
-                Event::ObserveSample {
-                    raw: key.raw,
-                    activation,
-                    frame,
-                    available: true,
-                },
-            )?;
-            return Ok(true);
-        }
-        self.try_complete(key, node, 0)?;
-        Ok(false)
-    }
-
-    pub(in crate::script_init) fn deliver_observed_sample(
-        &mut self,
-        key: StateKey,
-        activation: u16,
-        frame: u32,
-        available: bool,
-    ) -> Result<(), InitFault> {
-        if !self.is_current_observation(key, activation, frame) {
-            return Ok(());
-        }
-        let activation_is_live = |vm: &Self| {
-            vm.state(key).is_some_and(|state| {
-                state.active && !state.ending && state.activation == activation
-            })
-        };
-        let Some(node) = self.graph(key.instance).state(usize::from(key.raw)) else {
-            return Ok(());
-        };
-        if available {
-            let Some(sample) = self.state(key).and_then(|state| state.watch_seen.clone()) else {
-                return Ok(());
-            };
-            let Ok(Some(output)) = script_expr::lvalue(field(&node.fields, "output")) else {
-                return Ok(());
-            };
-            let output = source_key(key.instance, output);
-            // Other ticks and earlier plugs may have reused the output before
-            // this callback reached the queue. Publish the sample through the
-            // ordinary write path so existing bindings keep their priority.
-            let mut visible = same(&self.machine.value(output, None), &sample);
-            if !visible && !same(&stored(&self.machine.snapshot, output), &sample) {
-                self.write(output, sample.clone())?;
-                if !activation_is_live(self) {
-                    return Ok(());
-                }
-                visible = same(&self.machine.value(output, None), &sample);
-            }
-            if visible {
-                self.run_observation_callback(
-                    ObservedSample {
-                        source: key,
-                        activation,
-                        frame,
-                        input: Some((output, sample)),
-                    },
-                    node,
-                    "on_sample",
-                )?;
-            } else {
-                self.report(self.site(key.instance, node), Issue::ObservationUnavailable);
-            }
-        } else {
-            self.run_observation_callback(
-                ObservedSample {
-                    source: key,
-                    activation,
-                    frame,
-                    input: None,
-                },
-                node,
-                "on_unavailable",
-            )?;
-        }
-        if activation_is_live(self) {
-            self.try_complete(key, node, 0)?;
-        }
-        Ok(())
-    }
-
-    pub(in crate::script_init) fn is_current_observation(
-        &self,
-        source: StateKey,
-        activation: u16,
-        frame: u32,
-    ) -> bool {
-        frame == self.machine.frame
-            && self.state(source).is_some_and(|state| {
-                state.active
-                    && !state.ending
-                    && state.activation == activation
-                    && state.kind
-                        == StateKind::Observe {
-                            sampled_frame: frame,
-                        }
-            })
-    }
-
-    pub(in crate::script_init) fn run_observation_callback(
-        &mut self,
-        sample: ObservedSample,
-        node: &Node,
-        path: &str,
-    ) -> Result<(), InitFault> {
-        let source = sample.source;
-        self.with_observation_input(
-            Some(ObservationInput {
-                sample: Arc::new(sample),
-                on_unavailable: UnavailableSample::CancelStart,
-            }),
-            |vm| {
-                vm.follow(source.instance, node, path, Some(source), 0)
-                    .map(|_| ())
-            },
-        )
-    }
-
-    pub(in crate::script_init) fn with_observation_input(
-        &mut self,
-        input: Option<ObservationInput>,
-        run: impl FnOnce(&mut Self) -> Result<(), InitFault>,
-    ) -> Result<(), InitFault> {
-        let previous = std::mem::replace(&mut self.observed_input, input);
-        let result = run(self);
-        self.observed_input = previous;
-        result
-    }
-
-    pub(in crate::script_init) fn resume_observed(
-        &mut self,
-        input: ObservationInput,
-        run: impl FnOnce(&mut Self) -> Result<(), InitFault>,
-    ) -> Result<(), InitFault> {
-        if self.observation_input_available(&input.sample) {
-            self.with_observation_input(Some(input), run)
-        } else if input.on_unavailable == UnavailableSample::ReadCurrent {
-            self.with_observation_input(None, run)
-        } else {
-            Ok(())
-        }
-    }
-
-    pub(in crate::script_init) fn observation_input_available(
-        &mut self,
-        sample: &ObservedSample,
-    ) -> bool {
-        if !self.is_current_observation(sample.source, sample.activation, sample.frame) {
-            return false;
-        }
-        if sample.input.as_ref().is_some_and(|(output, value)| {
-            self.machine
-                .links
-                .get(output)
-                .is_some_and(|entries| !entries.is_empty())
-                && !same(&self.machine.value(*output, None), value)
-        }) {
-            let source = sample.source;
-            if let Some(node) = self.graph(source.instance).state(usize::from(source.raw)) {
-                self.report(
-                    self.site(source.instance, node),
-                    Issue::ObservationUnavailable,
-                );
-            }
-            return false;
-        }
-        true
-    }
-
-    pub(in crate::script_init) fn observation_value(
-        &mut self,
-        site: Site,
-        value: &Json,
-    ) -> Option<Value> {
-        match self.observation_result(site, value) {
-            ObservationResult::Value(value) => Some(value),
-            ObservationResult::Unavailable | ObservationResult::Invalid => None,
-        }
-    }
-
-    pub(in crate::script_init) fn observation_result(
-        &mut self,
-        site: Site,
-        value: &Json,
-    ) -> ObservationResult {
-        match self.evaluate_with_context(site, value, None, Value::Null, false) {
-            Ok(value) => ObservationResult::Value(value),
-            Err(
-                script_expr::EvalError::UnavailableEntityPosition(_)
-                | script_expr::EvalError::UnavailableEntityDirection(_)
-                | script_expr::EvalError::UnavailableBodyEyePosition(_)
-                | script_expr::EvalError::UnavailableBodyBone { .. }
-                | script_expr::EvalError::UnavailableEntityVariable { .. }
-                | script_expr::EvalError::UnavailableSpatialCandidates
-                | script_expr::EvalError::UnavailableSpatialVisibility
-                | script_expr::EvalError::UnavailableSpatialRayCast
-                | script_expr::EvalError::UnavailableRoomEntityFacts,
-            ) => {
-                // A later sample can succeed as the scene updates.
-                self.report(site, Issue::ObservationUnavailable);
-                ObservationResult::Unavailable
-            }
-            Err(error) => {
-                self.report(site, Issue::Expression(error));
-                ObservationResult::Invalid
-            }
-        }
     }
 }

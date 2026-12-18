@@ -1,0 +1,67 @@
+{
+  "contract": "control-room-stage-rules",
+  "version": 1,
+  "scope": "Rust prepared 104319 room startup and second-round publication with synthetic override rows",
+  "input": {
+    "map": "0x08000000000004B7",
+    "rule": 9545,
+    "cases": [
+      {
+        "name": "fixed A replaces the stage supplied by compatibility",
+        "map_overrides": [],
+        "mode_overrides": [[9591, 3]],
+        "compatibility_stage": 2,
+        "selected": 0,
+        "second_round_point_changes": false
+      },
+      {
+        "name": "fixed B map override takes precedence over fixed A mode override",
+        "map_overrides": [[9592, 3]],
+        "mode_overrides": [[9591, 3]],
+        "compatibility_stage": 0,
+        "selected": 1,
+        "second_round_point_changes": false
+      },
+      {
+        "name": "fixed C ignores unrecognized or wrongly typed map overrides",
+        "map_overrides": [[9591, 2], [1, 3]],
+        "mode_overrides": [[9593, 3]],
+        "compatibility_stage": 0,
+        "selected": 2,
+        "second_round_point_changes": false
+      },
+      {
+        "name": "stock default enters the rotation watch and clears a stale fixed stage",
+        "map_overrides": [],
+        "mode_overrides": [],
+        "compatibility_stage": 1,
+        "selected": null,
+        "second_round_point_changes": true
+      },
+      {
+        "name": "explicit random map override takes precedence over fixed C mode override",
+        "map_overrides": [[9590, 3]],
+        "mode_overrides": [[9593, 3]],
+        "compatibility_stage": 2,
+        "selected": null,
+        "second_round_point_changes": true
+      },
+      {
+        "name": "direct fixed C remains available to the compatibility round",
+        "map_overrides": [],
+        "mode_overrides": [],
+        "direct_prepare": true,
+        "compatibility_stage": 2,
+        "selected": null
+      }
+    ]
+  },
+  "expected": {
+    "default": "0x0D80000000002576",
+    "selector": 42,
+    "rotation": 43,
+    "stage": 10146,
+    "stage_stack": 143,
+    "current_point": 9901
+  }
+}

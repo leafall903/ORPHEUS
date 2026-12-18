@@ -89,13 +89,14 @@ impl StaticGeometry {
     }
 }
 
+#[derive(Clone)]
 pub struct StaticShape {
     geometry: StaticGeometry,
     frame: Option<ContactFrame>,
     matrix: Option<CastFrame>,
     fat: Option<ContactBounds>,
     placement: Option<usize>,
-    breakable: bool,
+    breakable_placement: Option<usize>,
 }
 
 impl StaticShape {
@@ -128,13 +129,13 @@ impl StaticShape {
             matrix,
             fat,
             placement: None,
-            breakable: false,
+            breakable_placement: None,
         })
     }
 
-    pub fn with_breakable_placement(mut self, placement: usize, breakable: bool) -> Self {
+    fn with_placement(mut self, placement: usize, breakable: Option<u32>) -> Self {
         self.placement = Some(placement);
-        self.breakable = breakable;
+        self.breakable_placement = breakable.map(|id| id as usize);
         self
     }
 
@@ -143,7 +144,7 @@ impl StaticShape {
     }
 
     pub fn breakable_placement(&self) -> Option<usize> {
-        self.breakable.then_some(self.placement).flatten()
+        self.breakable_placement
     }
 
     pub fn geometry(&self) -> &StaticGeometry {
@@ -306,6 +307,10 @@ impl ContactWorld {
         self.base.as_ref().map_or(0, |base| base.shape_count())
     }
 
+    pub fn is_layer_shape(&self, id: u32) -> bool {
+        self.base.is_some() && (self.layer_start()..self.shape_count()).contains(&(id as usize))
+    }
+
     fn shape_count(&self) -> usize {
         self.layer_start() + self.shapes.len()
     }
@@ -379,10 +384,13 @@ impl ContactWorld {
                         expanded_rays,
                     )?),
                 };
-                let breakable = cache.header.is_breakable_shape(placement.model, slot);
+                let breakable =
+                    cache
+                        .header
+                        .breakable_placement(placement_index, placement.model, slot);
                 shapes.push(
                     StaticShape::new(geometry.clone(), Some(frame))?
-                        .with_breakable_placement(placement_index, breakable),
+                        .with_placement(placement_index, breakable),
                 );
             }
         }
@@ -421,6 +429,21 @@ impl ContactWorld {
         high: [f64; 3],
         breakables: Option<&BreakableState>,
     ) -> Vec<u32> {
+        let found = self.query_local_precise(low, high, breakables);
+        if let Some(base) = &self.base {
+            let mut both = base.query_precise(low, high, breakables);
+            both.extend(found);
+            return both;
+        }
+        found
+    }
+
+    fn query_local_precise(
+        &self,
+        low: [f64; 3],
+        high: [f64; 3],
+        breakables: Option<&BreakableState>,
+    ) -> Vec<u32> {
         if !valid_box(low, high) {
             return Vec::new();
         }
@@ -442,12 +465,8 @@ impl ContactWorld {
             }
         });
         found.sort_unstable();
-        if let Some(base) = &self.base {
-            let mut both = base.query_precise(low, high, breakables);
-            let offset = self.layer_start() as u32;
-            both.extend(found.into_iter().map(|id| id + offset));
-            return both;
-        }
+        let offset = self.layer_start() as u32;
+        found.iter_mut().for_each(|id| *id += offset);
         found
     }
 
@@ -462,7 +481,16 @@ impl ContactWorld {
         probe: MeshProbe<'_>,
         breakables: Option<&BreakableState>,
     ) -> Result<Option<WorldHit>, PointSetSize> {
-        self.sweep_with_skin(probe, SKIN, breakables)
+        self.sweep_with_skin(probe, SKIN, breakables, false)
+    }
+
+    /// Sweep only the current room layer. Map geometry is queried separately.
+    pub fn scene_layer_sweep(
+        &self,
+        probe: MeshProbe<'_>,
+        breakables: Option<&BreakableState>,
+    ) -> Result<Option<WorldHit>, PointSetSize> {
+        self.sweep_with_skin(probe, SKIN, breakables, true)
     }
 
     /// Sweep weapon geometry using its authored radius in place of movement padding.
@@ -476,7 +504,7 @@ impl ContactWorld {
         probe: MeshProbe<'_>,
         breakables: Option<&BreakableState>,
     ) -> Result<Option<WorldHit>, PointSetSize> {
-        self.sweep_with_skin(probe, 0.0, breakables)
+        self.sweep_with_skin(probe, 0.0, breakables, false)
     }
 
     fn sweep_with_skin(
@@ -484,9 +512,13 @@ impl ContactWorld {
         probe: MeshProbe<'_>,
         skin: f32,
         breakables: Option<&BreakableState>,
+        layer_only: bool,
     ) -> Result<Option<WorldHit>, PointSetSize> {
         if probe.points.is_empty() || probe.points.len() > usize::from(u8::MAX) {
             return Err(PointSetSize);
+        }
+        if layer_only && (self.base.is_none() || self.shapes.is_empty()) {
+            return Ok(None);
         }
         let translation = sub(probe.end, probe.start);
         let extent = probe
@@ -511,7 +543,12 @@ impl ContactWorld {
         };
         let mut nearest = None;
         let mut max_fraction = 1.0;
-        for id in self.query_precise(low, high, breakables) {
+        let candidates = if layer_only {
+            self.query_local_precise(low, high, breakables)
+        } else {
+            self.query_precise(low, high, breakables)
+        };
+        for id in candidates {
             let shape = self.shape(id).expect("shape from this world's query");
             if !crate::surface_mask::matches_category_mask(shape.geometry.mask(), probe.category) {
                 continue;
@@ -604,12 +641,23 @@ fn placed_geometry(
         Shape::Hull(hull) => {
             let mut hull = hull.clone();
             if scale != [1.0; 3] {
+                if !scale.into_iter().all(|axis| axis.is_finite() && axis > 0.0) {
+                    return Err(ContactWorldError::InvalidGeometry);
+                }
                 hull.centroid = mul(hull.centroid, scale);
                 for vertex in &mut hull.vertices {
                     *vertex = mul(*vertex, scale);
                 }
+                // With axis scaling the inverse transpose maps plane normals.
                 for plane in &mut hull.planes {
-                    plane[3] *= scale[0];
+                    let [nx, ny, nz, w] = *plane;
+                    let [sx, sy, sz] = [nx / scale[0], ny / scale[1], nz / scale[2]];
+                    let length = sx.hypot(sy).hypot(sz);
+                    if length > 0.0 && length.is_finite() {
+                        *plane = [sx / length, sy / length, sz / length, w / length];
+                    } else {
+                        plane[3] *= scale[0];
+                    }
                 }
             }
             Ok(StaticGeometry::Hull(Arc::new(hull)))
@@ -889,5 +937,52 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+
+    #[test]
+    fn placed_hull_transforms_slope_planes_under_non_uniform_scale() {
+        let inv_sqrt2 = std::f32::consts::FRAC_1_SQRT_2;
+        let wedge = Hull {
+            mask: 0x18,
+            centroid: [0.5, 0.5, 0.0],
+            vertices: vec![[0.0, 0.0, 0.0], [1.0, 1.0, 0.0], [1.0, 0.0, 0.0]],
+            planes: vec![[-inv_sqrt2, inv_sqrt2, 0.0, 0.0]],
+            faces: vec![],
+            half_edges: vec![],
+        };
+        let cache = CollisionCache {
+            header: serde_json::from_value(json!({
+                "meshes": [], "hulls": 0, "models": 1, "placements": 1, "identifiers": []
+            }))
+            .unwrap(),
+            meshes: vec![],
+            hulls: vec![],
+            models: vec![vec![Shape::Hull(wedge)]],
+            placements: vec![Placement {
+                model: 0,
+                group: 0,
+                translation: [0.0; 3],
+                scale: [2.0, 1.0, 1.0],
+                rotation: ContactFrame::IDENTITY.rotation,
+            }],
+        };
+        let world = ContactWorld::from_movement_cache(cache, &BTreeSet::new()).unwrap();
+        let StaticGeometry::Hull(placed) = world.shape(0).unwrap().geometry() else {
+            panic!("expected placed hull");
+        };
+        let [nx, ny, nz, w] = placed.planes[0];
+        let expected_len = (0.5_f32).hypot(1.0);
+        assert!(
+            (nx - (-0.5 / expected_len)).abs() < 1e-5,
+            "{:?}",
+            placed.planes[0]
+        );
+        assert!(
+            (ny - (1.0 / expected_len)).abs() < 1e-5,
+            "{:?}",
+            placed.planes[0]
+        );
+        assert!(nz.abs() < 1e-6);
+        assert!(w.abs() < 1e-6);
     }
 }

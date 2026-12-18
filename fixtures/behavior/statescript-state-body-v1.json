@@ -1,0 +1,21 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-state-body-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "condition": {"$": "STU_81A9AB10", "m_EE729DCB": 0},
+  "steps": [
+    {"op":"body",    "instance":1, "loaded":false, "active":[true,false],  "outputs":[[1,1]]},
+    {"op":"normal",  "instance":2, "loaded":false, "active":[true,true],   "outputs":[[2,1],[2,2]]},
+    {"op":"body",    "instance":1, "loaded":false, "active":[true,true],   "outputs":[]},
+    {"op":"restart", "instance":1, "loaded":false, "active":[true,true],   "outputs":[[1,1]]},
+    {"op":"poll",    "instance":1, "loaded":false, "active":[true,true],   "outputs":[]},
+    {"op":"end",     "instance":1, "loaded":false, "active":[false,true],  "outputs":[]},
+    {"op":"poll",    "instance":1, "loaded":true,  "active":[false,true],  "outputs":[]},
+    {"op":"body",    "instance":1, "loaded":false, "active":[true,true],   "outputs":[[1,1]]},
+    {"op":"poll",    "instance":1, "loaded":true,  "active":[false,true],  "outputs":[[1,4]]},
+    {"op":"poll",    "instance":1, "loaded":true,  "active":[false,true],  "outputs":[]},
+    {"op":"poll",    "instance":2, "loaded":true,  "active":[false,false], "outputs":[[2,4]]},
+    {"op":"body",    "instance":1, "loaded":true,  "active":[false,false], "outputs":[[1,1],[1,4]]}
+  ]
+}

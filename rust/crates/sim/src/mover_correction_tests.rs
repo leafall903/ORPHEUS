@@ -97,6 +97,7 @@ mod tests {
                 spring: [-13, 27],
                 spring_speed: 0.25,
                 fall: -0.125,
+                parent: None,
             }));
             let correction = history.candidate(7010, true).unwrap().to_entity_update();
             assert_eq!(correction.entity, ENTITY);
@@ -235,6 +236,7 @@ mod tests {
                 queued,
                 movements,
                 owner_correction: true,
+                priority_movements: 1,
                 reliable_only: false,
             }
         }

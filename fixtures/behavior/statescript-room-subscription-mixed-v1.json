@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-room-subscription-mixed-v1",
+  "target_build": 104319,
+  "source": "Synthetic GameMessageEntry subscriptions sharing one topic and separate instance variables.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "recipient": 500,
+    "default_value": 99,
+    "steps": [
+      [],
+      [[602,3,602,500],[601,2,601,500],[600,1,600,501]],
+      [[601,2,601,500],[602,3,602,500]],
+      [[601,2,603,500],[602,3,602,500]],
+      [[601,2,603,501],[602,3,602,500]],
+      [[602,3,602,501]],
+      [],
+      [[601,5,604,500]]
+    ]
+  },
+  "expected": [
+    {"values":[],"activations":0},
+    {"values":[601,602],"activations":1},
+    {"values":[601,602],"activations":1},
+    {"values":[603,602],"activations":1},
+    {"values":[602],"activations":2},
+    {"values":[],"activations":2},
+    {"values":[],"activations":2},
+    {"values":[604],"activations":3}
+  ]
+}

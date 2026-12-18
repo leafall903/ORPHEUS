@@ -1,0 +1,17 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-local-handoff.synthetic.v1",
+  "source": {
+    "basis": "The sender and both receivers in script-local-message-v1.json with one additional named argument."
+  },
+  "evidence": "synthetic-rust",
+  "entity": 4242,
+  "sender_node": 2,
+  "extra_parameter": {"m_B5051BCE": "0xF10000000000004F", "m_value": 31},
+  "topic": "0xF00000000000008A",
+  "parameters": {"61": 17, "79": 31},
+  "cases": [
+    {"accept": true, "receiver_variables": {}},
+    {"accept": false, "receiver_variables": {"20": 17, "21": 17, "22": 17}}
+  ]
+}

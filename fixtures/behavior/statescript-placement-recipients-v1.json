@@ -1,0 +1,21 @@
+{
+  "contract": "statescript-placement-recipients",
+  "version": 1,
+  "catalog": {
+    "0x0000000000000051": {
+      "modes": ["0x0000000000000002", "0x0000000000000003"],
+      "area_script_placements_by_mode": {
+        "0x0000000000000002": [
+          {"placeable": 5, "position": [1, 2, 3], "trigger_boxes": [], "target_tags": [],
+           "script_bindings": [{"graph": 4, "variables": {"7": 3}}]}
+        ]
+      }
+    }
+  },
+  "players": [[71, 0], [73, 1], [75, 0]],
+  "by_team": [[71, 75], [73]],
+  "scores": {
+    "29ba": [[1, [[31438, 9252], [261, 8959]]], [3, [[31439, 9252], [31350, 8959]]]],
+    "29bc": [[1, [[261, 8959], [31438, 9252]]], [3, [[31350, 8959], [31439, 9252]]]]
+  }
+}

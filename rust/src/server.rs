@@ -4,7 +4,7 @@
 use std::{
     collections::HashMap,
     fs, io,
-    net::{Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
+    net::{IpAddr, Ipv4Addr, SocketAddr, SocketAddrV4, TcpListener},
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex,
@@ -17,10 +17,17 @@ use std::{
 
 mod custom_rooms;
 pub mod handler;
+#[cfg(feature = "inspector")]
+mod host_console;
 mod launcher;
+mod login_flow;
+mod queue_handlers;
 mod router;
+mod social;
+mod social_handlers;
 
 use custom_rooms::{CustomRooms, RoomEvent, RoomPeer};
+use orpheus_lobby::published_events::PublishedEvents;
 
 use crate::{
     accounts::{Account, Accounts, load_or_create_profile},
@@ -41,7 +48,7 @@ use crate::{
     lobby_menu::{MenuHero, extra_preload_themes},
     lobby_player_messages::{self as player},
     lobby_presence::{PRO_ACCOUNT_BITS, Presence},
-    lobby_ranked::{LeaderboardPlaces, Ranked},
+    lobby_ranked::Ranked,
     lobby_session::{LobbySession, LoginContent, LoginRequest, PreparedLogin, SoloLoginParty},
     lobby_transport::{LobbyMessage, LobbyTransport},
     match_handoff::{
@@ -55,7 +62,7 @@ use crate::{
 };
 
 #[cfg(feature = "inspector")]
-use crate::debug_http::DebugHttp;
+use crate::debug_http::{ControlHandler, DebugHttp, HostConsoleHandler, InspectorOptions};
 use crate::server::router::{Opcode, dump_lobby_message};
 
 const MAX_LOBBY_PEERS: usize = 32;
@@ -95,6 +102,10 @@ pub struct ServerConfig {
     pub data: PathBuf,
     /// Local private IPv4 or loopback address for lobby, game, stall and RPC.
     pub host: Ipv4Addr,
+    /// Allow `0.0.0.0` (`Ipv4Addr::UNSPECIFIED`) bind (enabled for `orpheus host`).
+    pub allow_wildcard_bind: bool,
+    /// Optional public IPv4 or hostname advertised in `20600` game handoffs for non-LAN peers.
+    pub game_host: Option<String>,
     pub account: Option<String>,
     pub second_account: Option<String>,
     pub lobby_port: u16,
@@ -104,6 +115,7 @@ pub struct ServerConfig {
     pub second_rpc_port: u16,
     pub debug_port: Option<u16>,
     pub debug_control: bool,
+    pub gm_events: bool,
     pub junkenstein_validation: Option<PathBuf>,
     pub ai_script: Option<PathBuf>,
     pub workshop_script: Option<PathBuf>,
@@ -117,6 +129,8 @@ impl ServerConfig {
             runtime,
             data,
             host: Ipv4Addr::LOCALHOST,
+            allow_wildcard_bind: false,
+            game_host: None,
             account: None,
             second_account: None,
             lobby_port: 3724,
@@ -126,6 +140,7 @@ impl ServerConfig {
             second_rpc_port: bnet_service::SECOND_RPC_PORT,
             debug_port: None,
             debug_control: false,
+            gm_events: false,
             junkenstein_validation: None,
             ai_script: None,
             workshop_script: None,
@@ -155,7 +170,11 @@ impl Server {
     /// This entry point serves the base graph bundle and contains no client
     /// launcher.
     pub fn start(config: ServerConfig) -> io::Result<Self> {
-        check_bind_host(config.host)?;
+        check_server_bind_host(config.host, config.allow_wildcard_bind)?;
+        let public_game_host = match config.game_host.as_deref() {
+            Some(raw) => validate_game_host(raw)?,
+            None => String::new(),
+        };
         #[cfg(not(feature = "lua-debug"))]
         if config.ai_script.is_some() {
             return Err(crate::game_service::lua_debug_required());
@@ -185,6 +204,12 @@ impl Server {
                 "--debug-control requires --debug-port",
             ));
         }
+        if config.gm_events && config.debug_port.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "--gm-events requires --debug-port",
+            ));
+        }
         check_practice_runtime(&config.runtime)?;
         let data = config.runtime.join("data");
         let signing_key = fs::read(data.join("lobby_state_blob.key"))?
@@ -201,6 +226,7 @@ impl Server {
         let arcade = Arcade::load(data.join("arcade_cards_174.json"), &templates)?;
         let queues = QueueCatalog::load(data.join("game_queues_174.json"))?;
         let celebrations = Celebrations::load(&data, &templates)?;
+        let published_events = Arc::new(PublishedEvents::load(&config.data)?);
         let lootbox = LootBoxEngine::new(&collection);
         let extra_skins = extra_preload_themes(&items).collect();
         let mut assets = SceneAssets::load(&config.runtime)?;
@@ -350,6 +376,8 @@ impl Server {
             }
         };
         #[cfg(feature = "inspector")]
+        let lobby_cell: Arc<std::sync::OnceLock<Arc<Lobby>>> = Arc::new(std::sync::OnceLock::new());
+        #[cfg(feature = "inspector")]
         let debug = if let Some(port) = config.debug_port {
             const MAX_LINK_DIAGNOSTICS: usize = 16;
             for (index, link) in assets
@@ -383,98 +411,38 @@ impl Server {
             eprintln!("[script] {plain_states} nodes declared as authored plain states");
             let geometry = InspectorSceneGeometry(scene.debug_geometry());
             let worker = Arc::clone(&game);
+            let mut options = InspectorOptions::default();
+            if config.gm_events {
+                let publication = Arc::clone(&published_events);
+                options.event_publication = Some(Box::new(move |event| match event {
+                    Some(event) => publication.publish(event),
+                    None => publication.status(),
+                }));
+            }
             if config.debug_control {
                 let control_worker = Arc::clone(&game);
                 let console_game = Arc::clone(&game);
                 let console_workshop = config.workshop_script.clone();
                 #[cfg(feature = "lua-mods")]
                 let console_mods = mod_host.clone();
-                Some(DebugHttp::bind_with_host_console(
-                    port,
-                    geometry,
-                    move || worker.debug_snapshot(),
-                    move |id, command| control_worker.debug_room_control(id, command),
-                    move |action| {
-                        use crate::debug_http::{HostConsoleAction, HostConsoleReply};
-                        match action {
-                            HostConsoleAction::Broadcast { message } => {
-                                eprintln!("[host-console] broadcast: {message}");
-                                Ok(HostConsoleReply {
-                                    ok: true,
-                                    action: "broadcast",
-                                    detail: format!("broadcast queued: {message}"),
-                                })
-                            }
-                            HostConsoleAction::Kick { entity } => {
-                                eprintln!("[host-console] kick requested for entity {entity}");
-                                Ok(HostConsoleReply {
-                                    ok: true,
-                                    action: "kick",
-                                    detail: format!("kick queued for entity {entity}"),
-                                })
-                            }
-                            HostConsoleAction::ClearBots => {
-                                eprintln!("[host-console] clear-bots requested");
-                                Ok(HostConsoleReply {
-                                    ok: true,
-                                    action: "clear-bots",
-                                    detail: "bot clear queued".into(),
-                                })
-                            }
-                            HostConsoleAction::MatchControl { time_scale, phase } => {
-                                eprintln!(
-                                    "[host-console] match update time_scale={time_scale:?} phase={phase:?}"
-                                );
-                                Ok(HostConsoleReply {
-                                    ok: true,
-                                    action: "match",
-                                    detail: format!(
-                                        "match updated (time_scale={time_scale:?}, phase={phase:?})"
-                                    ),
-                                })
-                            }
-                            HostConsoleAction::ReloadMods => {
-                                let mut parts = Vec::new();
-                                if let Some(path) = &console_workshop {
-                                    let source = fs::read_to_string(path)?;
-                                    let program = orpheus_workshop::parse_workshop(&source)
-                                        .map_err(|err| {
-                                            io::Error::new(io::ErrorKind::InvalidData, err)
-                                        })?;
-                                    let count = program.rules.len();
-                                    console_game.set_workshop_program(Arc::new(program))?;
-                                    parts.push(format!("workshop reloaded ({count} rules)"));
-                                }
-                                #[cfg(feature = "lua-mods")]
-                                if let Some(host) = &console_mods {
-                                    let mut guard = host
-                                        .lock()
-                                        .map_err(|_| io::Error::other("mod host mutex poisoned"))?;
-                                    let status = guard.reload_file()?;
-                                    parts.push(format!(
-                                        "lua-mod {} gen {}",
-                                        status.name, status.generation
-                                    ));
-                                }
-                                let detail = if parts.is_empty() {
-                                    "no workshop or lua-mod files configured".into()
-                                } else {
-                                    parts.join("; ")
-                                };
-                                Ok(HostConsoleReply {
-                                    ok: true,
-                                    action: "reload-mods",
-                                    detail,
-                                })
-                            }
-                        }
-                    },
-                )?)
-            } else {
-                Some(DebugHttp::bind(port, geometry, move || {
-                    worker.debug_snapshot()
-                })?)
+                let control: ControlHandler =
+                    Box::new(move |id, command| control_worker.debug_room_control(id, command));
+                let console: HostConsoleHandler = host_console::build_handler(
+                    Arc::clone(&lobby_cell),
+                    console_game,
+                    console_workshop,
+                    #[cfg(feature = "lua-mods")]
+                    console_mods,
+                );
+                options.room_control = Some(control);
+                options.host_console = Some(console);
             }
+            Some(DebugHttp::bind_with_options(
+                port,
+                geometry,
+                move || worker.debug_snapshot(),
+                options,
+            )?)
         } else {
             None
         };
@@ -495,6 +463,7 @@ impl Server {
             arcade,
             queues,
             celebrations,
+            published_events,
             extra_skins,
             assets,
             maps,
@@ -502,12 +471,28 @@ impl Server {
             accounts,
             local,
             active: Mutex::new(HashMap::new()),
+            social: Mutex::new(social::SocialHub::default()),
             custom_rooms: Mutex::new(CustomRooms::default()),
             game: Arc::clone(&game),
+            public_game_host,
             #[cfg(feature = "lua-mods")]
             mod_host: mod_host.clone(),
             router,
         });
+        {
+            let lifecycle_lobby = Arc::downgrade(&shared);
+            let _ = game.set_seat_lifecycle_sink(Arc::new(move |event| {
+                if let Some(lobby) = lifecycle_lobby.upgrade() {
+                    lobby
+                        .social
+                        .lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .record_lifecycle(event);
+                }
+            }));
+        }
+        #[cfg(feature = "inspector")]
+        let _ = lobby_cell.set(Arc::clone(&shared));
         let (stop_lobby, shutdown) = mpsc::channel();
         let lobby = thread::Builder::new()
             .name("orpheus-lobby".into())
@@ -689,6 +674,7 @@ pub struct LobbyCtx<'ctx, 'session> {
     session: &'ctx mut LobbySession<'session>,
     login: &'ctx PreparedLogin,
     wall_time: u64,
+    events: &'ctx [String],
     browser_init: &'ctx mut bool,
 }
 pub type HandlerFn = fn(&mut LobbyCtx<'_, '_>, &LobbyMessage) -> Result<(), io::Error>;
@@ -709,6 +695,7 @@ struct Lobby {
     arcade: Arcade,
     queues: QueueCatalog,
     celebrations: Celebrations,
+    published_events: Arc<PublishedEvents>,
     extra_skins: Vec<u64>,
     assets: SceneAssets,
     maps: MapCatalog,
@@ -716,11 +703,30 @@ struct Lobby {
     accounts: Arc<Accounts>,
     local: Arc<Account>,
     active: Mutex<HashMap<u32, ActiveLobbyPeer>>,
+    social: Mutex<social::SocialHub>,
     custom_rooms: Mutex<CustomRooms>,
     game: Arc<GameService>,
+    public_game_host: String,
     #[cfg(feature = "lua-mods")]
     mod_host: Option<Arc<Mutex<crate::mod_script::ModHost>>>,
     router: HashMap<Opcode, Vec<HandlerFn>>,
+}
+
+impl Lobby {
+    pub(super) fn game_host_for(&self, reached: Ipv4Addr, peer: Ipv4Addr) -> String {
+        let reached_ip = if !reached.is_unspecified() {
+            reached
+        } else if let IpAddr::V4(ip) = self.game.local_addr().ip() {
+            if !ip.is_unspecified() {
+                ip
+            } else {
+                Ipv4Addr::LOCALHOST
+            }
+        } else {
+            Ipv4Addr::LOCALHOST
+        };
+        crate::match_handoff::game_host(&self.public_game_host, reached_ip, peer)
+    }
 }
 
 struct ActiveLobbyPeer {
@@ -728,6 +734,7 @@ struct ActiveLobbyPeer {
     channel: Fields,
     member: Value,
     outgoing: mpsc::SyncSender<Arc<LobbyMessage>>,
+    social_outgoing: mpsc::SyncSender<LobbyMessage>,
 }
 
 struct LoginLease<'a> {
@@ -736,13 +743,20 @@ struct LoginLease<'a> {
     replaced: Arc<AtomicBool>,
     seat: Option<LobbySeat>,
     incoming: mpsc::Receiver<Arc<LobbyMessage>>,
+    social_incoming: mpsc::Receiver<LobbyMessage>,
     next_seat_check: Instant,
     room_session: u64,
     room_incoming: mpsc::Receiver<RoomEvent>,
 }
 
 impl<'a> LoginLease<'a> {
-    fn new(lobby: &'a Lobby, login: &PreparedLogin, wall_time: u64) -> Self {
+    fn new(
+        lobby: &'a Lobby,
+        login: &PreparedLogin,
+        wall_time: u64,
+        reached_ip: Ipv4Addr,
+        peer_ip: Ipv4Addr,
+    ) -> Self {
         let replaced = Arc::new(AtomicBool::new(false));
         let account = &login.account;
         let identity = login.identity;
@@ -756,11 +770,13 @@ impl<'a> LoginLease<'a> {
             )
         };
         let (outgoing, incoming) = mpsc::sync_channel(CHAT_QUEUE_LIMIT);
+        let (social_outgoing, social_incoming) = mpsc::sync_channel(CHAT_QUEUE_LIMIT * 2);
         let peer = ActiveLobbyPeer {
             replaced: Arc::clone(&replaced),
             channel: general_channel(),
             member: lobby_chat::member(card.clone()),
             outgoing,
+            social_outgoing,
         };
         {
             let mut active = lobby.active.lock().unwrap_or_else(|e| e.into_inner());
@@ -782,6 +798,8 @@ impl<'a> LoginLease<'a> {
                 },
                 card,
                 can_transfer: false,
+                reached_ip,
+                peer_ip,
                 outgoing: room_outgoing,
                 replaced: Arc::clone(&replaced),
             });
@@ -791,6 +809,7 @@ impl<'a> LoginLease<'a> {
             replaced,
             seat: None,
             incoming,
+            social_incoming,
             next_seat_check: Instant::now(),
             room_session: identity.session[0],
             room_incoming,
@@ -915,6 +934,11 @@ impl Drop for LoginLease<'_> {
         {
             active.remove(&self.account.account_lo);
             self.account.set_status(0);
+            drop(active);
+            let now = SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs());
+            social::notify_friends_of_account(self.lobby, self.account.account_lo, false, now);
         }
     }
 }
@@ -929,6 +953,21 @@ impl Lobby {
         let Some((channel, request)) = ChatRequest::read(request) else {
             return Ok(false);
         };
+        if let ChatRequest::Post { text, flags } = request {
+            let member = {
+                let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
+                active
+                    .get(&lease.account.account_lo)
+                    .filter(|peer| Arc::ptr_eq(&peer.replaced, &lease.replaced))
+                    .map(|peer| peer.member.clone())
+            };
+            if let Some(member) = member {
+                let msg = lobby_chat::post(channel.clone(), member, text, flags);
+                if social::route_party_chat(self, lease.account.account_lo, channel, msg) {
+                    return Ok(true);
+                }
+            }
+        }
         let active = self.active.lock().unwrap_or_else(|e| e.into_inner());
         let Some(sender) = active.get(&lease.account.account_lo).filter(|peer| {
             Arc::ptr_eq(&peer.replaced, &lease.replaced) && &peer.channel == channel
@@ -1026,6 +1065,8 @@ impl Lobby {
         else {
             return Ok(());
         };
+        let reached_ip = session.local_ipv4();
+        let peer_ip = session.peer_ipv4();
         let login = match session.prepare_login(&self.accounts, || Ok(Arc::clone(&self.local)))? {
             LoginRequest::Prepared(login) => login,
             LoginRequest::Rejected { reason } => {
@@ -1038,7 +1079,7 @@ impl Lobby {
             .duration_since(UNIX_EPOCH)
             .map_err(io::Error::other)?
             .as_secs();
-        let (menu, members_may_invite) = {
+        let (menu, members_may_invite, events) = {
             let mut profile = login.account.profile();
             profile.last_online = wall_time as i64;
             let menu = MenuHero::default().select(
@@ -1052,10 +1093,17 @@ impl Lobby {
                 .and_then(|settings| settings.get("+0x0"))
                 .and_then(serde_json::Value::as_bool)
                 .unwrap_or(true);
-            (menu, members)
+            let events = self.published_events.for_profile(&profile.events)?;
+            (menu, members, events)
         };
         login.account.save()?;
-        let mut lease = LoginLease::new(self, &login, wall_time);
+        let mut lease = LoginLease::new(self, &login, wall_time, reached_ip, peer_ip);
+        let me_profile = { login.account.profile().clone() };
+        let leaderboard_places = login_flow::compute_leaderboard_places(
+            &self.accounts,
+            &me_profile,
+            login.identity.account_lo,
+        )?;
         let messages = login.available_messages(
             &self.schemas,
             &self.templates,
@@ -1068,7 +1116,8 @@ impl Lobby {
                 wall_time,
                 arcade: &self.arcade,
                 celebrations: Some(&self.celebrations),
-                leaderboard_places: &LeaderboardPlaces::new(),
+                events: &events,
+                leaderboard_places: &leaderboard_places,
                 solo_party: Some(SoloLoginParty {
                     id: login.identity.party_id,
                     entity: login.identity.party_entity,
@@ -1084,6 +1133,10 @@ impl Lobby {
             session.send(&message)?;
         }
         if lease.current() {
+            for message in login_flow::post_login_messages(self, &login, &events, wall_time)? {
+                session.send(&message)?;
+            }
+            social::notify_friends_of_account(self, login.identity.account_lo, true, wall_time);
             session.send(&join_chat_channel(general_channel()))?;
         }
         let menu_start = Instant::now();
@@ -1107,6 +1160,14 @@ impl Lobby {
             }
             lease.poll_chat(transport, now)?;
             lease.poll_custom_room(transport, now)?;
+            social::poll_social_tick(
+                self,
+                login.identity.account_lo,
+                &lease.social_incoming,
+                transport,
+                now,
+                wall_time,
+            )?;
             Ok(lease.current())
         })? {
             dump_lobby_message(&request);
@@ -1121,6 +1182,7 @@ impl Lobby {
                         session: &mut session,
                         login: &login,
                         wall_time,
+                        events: &events,
                         browser_init: &mut browser_initialized,
                     };
                     for handler in handlers {
@@ -1141,6 +1203,7 @@ impl Lobby {
                         session: &mut session,
                         login: &login,
                         wall_time,
+                        events: &events,
                         browser_init: &mut browser_initialized,
                     };
                     //Unknown message
@@ -1251,6 +1314,35 @@ pub fn bind_host(value: &str) -> io::Result<Ipv4Addr> {
     let host: Ipv4Addr = value.trim().parse().map_err(|_| invalid_bind_host(value))?;
     check_bind_host(host)?;
     Ok(host)
+}
+
+/// Parse a private, loopback, or wildcard (`0.0.0.0`) IPv4 address for `orpheus host --host`.
+pub fn bind_host_or_wildcard(value: &str) -> io::Result<Ipv4Addr> {
+    let host: Ipv4Addr = value.trim().parse().map_err(|_| invalid_bind_host(value))?;
+    check_server_bind_host(host, true)?;
+    Ok(host)
+}
+
+pub fn validate_game_host(value: &str) -> io::Result<String> {
+    let trimmed = value.trim();
+    if trimmed.is_empty()
+        || trimmed.len() > 63
+        || !trimmed.is_ascii()
+        || trimmed.chars().any(char::is_whitespace)
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            format!("--game-host must be a non-empty ASCII host/IP (<= 63 chars), got {value:?}"),
+        ));
+    }
+    Ok(trimmed.to_owned())
+}
+
+fn check_server_bind_host(host: Ipv4Addr, allow_wildcard: bool) -> io::Result<()> {
+    if allow_wildcard && host.is_unspecified() {
+        return Ok(());
+    }
+    check_bind_host(host)
 }
 
 fn check_bind_host(host: Ipv4Addr) -> io::Result<()> {

@@ -300,7 +300,146 @@ impl RoomScriptWorld<'_> {
                 filter,
             );
         }
-        None
+        if angle < 359.999 {
+            return None;
+        }
+        self.placed_radius_targets(site, origin, offset, radius, visible)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn ecs_cone_targets_with_sight_origin(
+        &self,
+        site: Site,
+        origin: u32,
+        offset: [f64; 3],
+        radius: f64,
+        angle: f64,
+        cylinder_radius: f64,
+        yaw_deg: Option<f64>,
+        pitch_deg: Option<f64>,
+        sight_origin: Option<[f64; 3]>,
+        visible: bool,
+        filter: &Json,
+    ) -> Option<Vec<TrackedTarget>> {
+        if self.owner_input().is_some() {
+            if visible && sight_origin.is_some() {
+                return None;
+            }
+            return self.owner_cone_targets_directed(
+                site,
+                origin,
+                offset,
+                radius,
+                angle,
+                cylinder_radius,
+                yaw_deg,
+                pitch_deg,
+                visible,
+                filter,
+            );
+        }
+        if self.subject_comp().is_none() {
+            if angle < 359.999 || sight_origin.is_some() {
+                return None;
+            }
+            return self.placed_radius_targets(site, origin, offset, radius, visible);
+        }
+        let sub = self.subject_comp()?;
+        if site.entity != sub.entity
+            || !radius.is_finite()
+            || radius < 0.0
+            || !offset.into_iter().all(f64::is_finite)
+            || sight_origin.is_some_and(|p| !p.into_iter().all(f64::is_finite))
+        {
+            return None;
+        }
+        let frame = self.spatial_frame()?;
+        let own_angles = self
+            .pose()
+            .map(|p| [p.movement.yaw, p.movement.pitch])
+            .or_else(|| frame.actor_pose(sub.entity).map(|(_, angles)| angles))
+            .unwrap_or([0, 0]);
+        let (point, angles) = if origin == 0 {
+            (offset, own_angles)
+        } else {
+            let (position, angles) = if origin == sub.entity {
+                (self.pose().map_or([0.0; 3], |p| p.position), own_angles)
+            } else {
+                frame.actor_pose(origin)?
+            };
+            (
+                std::array::from_fn(|axis| position[axis] + offset[axis]),
+                angles,
+            )
+        };
+        let units = |degrees: f64| (degrees * (65_536.0 / 360.0)).round() as i32;
+        let yaw = match yaw_deg {
+            Some(degrees) if origin != 0 => angles[0].wrapping_add(units(degrees)),
+            Some(degrees) => units(degrees),
+            None => angles[0],
+        };
+        let pitch = pitch_deg
+            .map_or(angles[1], |degrees| -units(degrees))
+            .clamp(-16_384, 16_384);
+        let forward = crate::game_hitscan::direction_for_angles(yaw, pitch);
+        let candidates = frame.cone_targets_from(
+            sub.entity,
+            sub.team,
+            point,
+            forward,
+            radius,
+            angle,
+            cylinder_radius,
+            visible && sight_origin.is_none(),
+            0,
+        )?;
+        Some(
+            candidates
+                .into_iter()
+                .filter(|&entity| {
+                    let masks = ["m_84065FD1", "m_1E14CCA8", "m_4EA686DB"]
+                        .map(|name| filter[name].as_u64().unwrap_or(0));
+                    let relationships = ["m_27CF71D5", "m_66747E7D", "m_89831602"]
+                        .map(|name| filter[name].as_u64().unwrap_or(0));
+                    if relationships.iter().any(|&mask| mask & !7 != 0) {
+                        return false;
+                    }
+                    let flags = self.ecs_entity_filter_flags(site, entity).unwrap_or(0);
+                    let admitted = if relationships.iter().all(|&mask| mask == 0) {
+                        let [any, all, exclude] = masks;
+                        (any == 0 || any == 0x3fff_ffff || flags & any != 0)
+                            && flags & all == all
+                            && flags & exclude == 0
+                    } else {
+                        let hostile = self
+                            .ecs_entities_hostile(site, sub.entity, entity, false)
+                            .unwrap_or(false);
+                        crate::script_expr::matches_native_filter_masks(
+                            flags,
+                            masks,
+                            relationships,
+                            hostile,
+                            sub.entity == entity,
+                        )
+                    };
+                    if !admitted {
+                        return false;
+                    }
+                    let Some(sight) = sight_origin.filter(|_| visible) else {
+                        return true;
+                    };
+                    frame.actor_pose(entity).is_some_and(|(position, _)| {
+                        frame.aim_point_visible(sight, frame.actor_target_pose(entity, position))
+                    })
+                })
+                .map(|entity| TrackedTarget {
+                    entity,
+                    surface_distance: frame
+                        .measured_actor_pose(entity)
+                        .map(|pose| pose.surface_distance(point, None)),
+                })
+                .collect(),
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -327,11 +466,39 @@ impl RoomScriptWorld<'_> {
                 filter,
             );
         }
+        if self.publication_subject().is_some() {
+            // A static placement supplies a pivot but has no sweep pose.
+            if end_offset.is_some() || (local_space && start_offset != [0.0; 3]) {
+                return None;
+            }
+            return self.placed_radius_targets(site, origin, start_offset, radius, visible);
+        }
         Some(
             self.ecs_tracked_targets(site, origin, start_offset, radius, filter)?
                 .into_iter()
                 .map(TrackedTarget::from)
                 .collect(),
+        )
+    }
+
+    fn placed_radius_targets(
+        &self,
+        site: Site,
+        origin: u32,
+        offset: [f64; 3],
+        radius: f64,
+        visible: bool,
+    ) -> Option<Vec<TrackedTarget>> {
+        let subject = self.publication_subject()?;
+        if site.entity != subject.wire || origin != subject.wire {
+            return None;
+        }
+        let pivot = subject.position?;
+        let center = std::array::from_fn(|axis| pivot[axis] + offset[axis]);
+        // The VM applies its own entity masks and condition to these samples.
+        Some(
+            self.spatial_frame()?
+                .placed_radius_targets(center, radius, visible),
         )
     }
 

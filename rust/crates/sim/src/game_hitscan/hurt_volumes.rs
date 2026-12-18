@@ -631,9 +631,66 @@ mod tests {
     use super::*;
     use crate::{
         game_hitscan::{DamageTags, HitDefinition, HitscanShot},
+        mover_settings::MoverCatalog,
         projectile_flight::{ProjectileBallistics, ProjectileFlight},
         scene_assets::PreparedScene,
     };
+
+    #[test]
+    #[ignore = "requires the generated 104319 mover and hurt-volume catalogs"]
+    fn prepared_tutorial_body_uses_the_model_hurt_capsules() {
+        let fixture: Value = serde_json::from_str(include_str!(
+            "../../../../../fixtures/behavior/alternate-body-mover-v1.json"
+        ))
+        .unwrap();
+        let case = &fixture["tutorial_hurt_volume"];
+        let body = parse_guid(case["body"].as_str().unwrap()).unwrap();
+        let runtime = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+        let movers = MoverCatalog::load(runtime.join("data/game_movers_174.json")).unwrap();
+        let mover = movers
+            .authored_for_body(body)
+            .expect("tutorial actor has an authored mover");
+        let capsule = &case["standing_capsule"];
+        assert_eq!(mover.stand_height, capsule["height"].as_f64().unwrap());
+        assert_eq!(mover.stand_radius, capsule["radius"].as_f64().unwrap());
+
+        let catalog =
+            HurtVolumeCatalog::load(&runtime.join("data/combat_hurt_volumes.json")).unwrap();
+        let movement = TargetPose {
+            feet: [0.0; 3],
+            height: mover.stand_height,
+            radius: mover.stand_radius,
+            eye: mover.eye_height(false),
+        };
+        let stance = SkeletalStance {
+            yaw: 0,
+            speed: 0.0,
+            crouched: false,
+            head_protected: false,
+            posture: HurtPosture::Standard,
+        };
+        let pose = catalog.pose(body, movement, false).with_stance(stance);
+        let capsules = pose
+            .active_profile()
+            .and_then(|profile| profile.capsules.as_ref())
+            .expect("tutorial actor has model capsules");
+        assert_eq!(capsules.len() as u64, case["capsules"].as_u64().unwrap());
+        let ray = |field: &str| serde_json::from_value(case[field].clone()).unwrap();
+        let direction = [0.0, 0.0, 1.0];
+        assert!(
+            pose.contact(ray("head_ray"), direction, 10.0, 0.0)
+                .expect("the ray crosses the model's head")
+                .head
+        );
+        let outside = ray("outside_model_ray");
+        assert!(pose.contact(outside, direction, 10.0, 0.0).is_none());
+        assert!(
+            HurtPose::from(movement)
+                .with_stance(stance)
+                .contact(outside, direction, 10.0, 0.0)
+                .is_some()
+        );
+    }
 
     #[test]
     fn crouched_hurt_pose_uses_matching_calibration_or_mover_shape() {

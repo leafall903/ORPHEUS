@@ -865,7 +865,7 @@ impl RoomSimulation {
                 let healed = state.vitals.heal(amount);
                 if healed > 0.0 {
                     if let Some(script) = &mut state.stock_script {
-                        script.on_heal(wire, state.vitals.total(), healed);
+                        script.on_heal(state.vitals.total());
                     }
                     Some(bot_health_update(state, false))
                 } else {

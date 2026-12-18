@@ -6,7 +6,10 @@
 //! scoped message entries. Input, combat and other authored actions still need
 //! their corresponding runtime.
 
-use std::{collections::BTreeMap, sync::Arc};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    sync::Arc,
+};
 
 #[cfg(test)]
 use orpheus_wire::commands::Command;
@@ -106,8 +109,9 @@ pub struct Root {
     pub graph: u32,
     pub variables: Variables,
     run_startup: bool,
-    initial_state: Option<u16>,
+    initial_states: Vec<u16>,
     server_only: bool,
+    nodes: Option<Arc<BTreeSet<u16>>>,
 }
 
 impl Root {
@@ -117,8 +121,9 @@ impl Root {
             graph,
             variables: Variables::new(),
             run_startup: true,
-            initial_state: None,
+            initial_states: Vec::new(),
             server_only: false,
+            nodes: None,
         }
     }
 
@@ -130,6 +135,35 @@ impl Root {
         }
     }
 
+    /// Mount an authored server path while the room still hosts other paths separately.
+    pub fn scoped_server_only(graph: u32, nodes: Arc<BTreeSet<u16>>) -> Self {
+        Self {
+            nodes: Some(nodes),
+            ..Self::server_only(graph)
+        }
+    }
+
+    /// Execute a scoped portion of a root that has a client wire instance.
+    pub fn scoped(id: u16, graph: u32, nodes: Arc<BTreeSet<u16>>) -> Self {
+        Self {
+            nodes: Some(nodes),
+            ..Self::new(id, graph)
+        }
+    }
+
+    /// Preserve the authored binding and visibility, but wait for an external
+    /// message instead of replaying spawn entries when attaching a listener.
+    pub fn into_listener(mut self) -> Self {
+        self.run_startup = false;
+        self
+    }
+
+    /// Queue the selected states in declaration order on this root after mounting.
+    pub fn with_initial_states(mut self, states: Vec<u16>) -> Self {
+        self.initial_states = states;
+        self
+    }
+
     pub fn is_server_only(&self) -> bool {
         self.server_only
     }
@@ -138,7 +172,7 @@ impl Root {
     pub fn listener(id: u16, graph: u32, initial_state: Option<u16>) -> Self {
         Self {
             run_startup: false,
-            initial_state,
+            initial_states: initial_state.into_iter().collect(),
             ..Self::new(id, graph)
         }
     }
@@ -225,6 +259,8 @@ pub const OWNER_HEALTH: u32 = 253;
 pub const HUD_HEALTH: u32 = 1732;
 #[doc(hidden)]
 pub const HUD_MAX_HEALTH: u32 = 1737;
+#[doc(hidden)]
+pub const ENTITY_MAX_HEALTH: u32 = 1762;
 
 pub fn player_entity_variables(body: &Body, health: f64, maximum_health: f64) -> Variables {
     let slots = body
@@ -233,19 +269,30 @@ pub fn player_entity_variables(body: &Body, health: f64, maximum_health: f64) ->
         .map(|weapon| Value::Bool(weapon.is_some()))
         .collect();
     let first = body.weapons.iter().position(Option::is_some).unwrap_or(0);
-    Variables::from([
+    let mut vars = Variables::from([
         (29, Value::Array(slots)),
         (16_515, Value::Integer(first as i64)),
         (OWNER_HEALTH, Value::Float(health)),
         (HUD_HEALTH, Value::Float(health)),
         (HUD_MAX_HEALTH, Value::Float(maximum_health)),
         (342, Value::Float(0.0)),
-    ])
+    ]);
+    for (&id, &flag) in &body.boolean_settings {
+        vars.entry(id).or_insert(Value::Bool(flag));
+    }
+    for (&id, &num) in &body.numeric_settings {
+        vars.entry(id).or_insert(Value::Float(num));
+    }
+    vars
 }
 
+mod component_events;
 mod component_ops;
+mod physics_contact;
+pub use physics_contact::PhysicsContact;
 mod knockback;
 mod machine;
+mod message_state;
 mod shapes;
 #[cfg(test)]
 mod tests;
@@ -257,23 +304,28 @@ mod world;
 mod world_types;
 pub use knockback::Knockback;
 pub use machine::component_random_at;
+pub use message_state::{
+    MAX_PERSISTENT_MESSAGE_PARAMETERS, PersistentMessagePolicy, PersistentMessagePriority,
+    PersistentMessageSender, PersistentMessageToken,
+};
 pub use types::{
-    AbilityCooldown, ChasePayload, Diagnostic, FrameAction, FrameCallout, InitFault, Instance,
-    Issue, MoveOutcome, MoveToKey, NodeObservations, PendingTimer, RandomCheckpoint, ReportedShot,
-    ShotEvent, Snapshot, SpawnSearch, SpawnSearchKey, StackBinding, State, StateKind,
-    UnknownsPolicy,
+    AbilityCooldown, CameraOrbitSettings, ChasePayload, Diagnostic, FrameAction, FrameCallout,
+    InitFault, Instance, Issue, MoveOutcome, MoveToKey, NodeObservations, PendingTimer,
+    RandomCheckpoint, ReportedShot, ShotEvent, ShotOwnerPresentation, Snapshot, SpawnSearch,
+    SpawnSearchKey, StackBinding, State, StateKind, UnknownsPolicy,
 };
 pub use types::{SprayAttachment, SprayPlacement, TetherConstraint};
 pub use world::{
-    AiBehaviorRequest, AiControlOverride, AiFacing, AiWeaponOverride, BeamContact, CombatModEntry,
-    ContactTarget, ContactVolume, CreationKind, DeflectState, EmptyWorld, EntityCreation,
-    GenericBeamContact, GroundWave, HealthTargetFacts, HitTags, HookPullGeometry, HostEvent,
-    HostHealthContext, LandingSelection, MovementSample, NamedPoolLoss, PetSpawn, PlayScript,
-    Relocation, RoomBodyIdentity, RoomCue, RoomCueSpeaker, RoomEntityStatus, RoomMessage,
-    ScriptedMotion, Site, SweptDisplacement, TargetTagEffect, TargetTagEffects, TargetTagSnapshot,
-    TrackedTarget, VelocityAxis, VelocityOp, ViewSightProfile, ViewTargetQuery, World,
-    named_pool_records,
+    AiBehaviorRequest, AiControlOverride, AiFacing, AiWeaponOverride, BeamContact,
+    CapsulePlacement, CombatModEntry, ContactTarget, ContactVolume, CreationKind, DeflectState,
+    EmptyWorld, EntityCreation, GenericBeamContact, GroundWave, HealthTargetFacts, HitTags,
+    HookPullGeometry, HostEvent, HostHealthContext, LandingSelection, MovementSample,
+    NamedPoolLoss, PetSpawn, PhysicsExplosion, PlayScript, Relocation, RoomBodyIdentity, RoomCue,
+    RoomCueSpeaker, RoomEntityStatus, RoomMessage, RoomPublication, ScriptedMotion, Site,
+    SweptDisplacement, TargetTagEffect, TargetTagEffects, TargetTagSnapshot, TrackedTarget,
+    VelocityAxis, VelocityOp, ViewSightProfile, ViewTargetQuery, World, named_pool_records,
 };
+pub use world_types::RailArrival;
 
 use machine::{Event, Machine, Startup, VarKey};
 use shapes::source_key;
@@ -355,7 +407,7 @@ impl Component {
             entity,
             entity_variables,
             roots,
-            frame,
+            frame_start(frame),
             world,
             (max_work, false, true),
         )
@@ -380,7 +432,7 @@ impl Component {
             entity,
             entity_variables,
             roots,
-            frame,
+            frame_start(frame),
             world,
             (max_work, false, strict),
         )
@@ -400,7 +452,28 @@ impl Component {
             entity,
             entity_variables,
             roots,
-            frame,
+            frame_start(frame),
+            world,
+            (max_work, true, true),
+        )
+    }
+
+    /// Start a public-schema component at the exact time of a room event.
+    /// The containing frame still determines the component seed.
+    pub fn start_with_public_schema_at(
+        graphs: Arc<GraphStore>,
+        entity: u32,
+        roots: Vec<Root>,
+        now_ms: u64,
+        world: &mut impl World,
+        max_work: usize,
+    ) -> Result<Self, InitFault> {
+        Self::start_with_options(
+            graphs,
+            entity,
+            Variables::new(),
+            roots,
+            now_ms,
             world,
             (max_work, true, true),
         )
@@ -420,7 +493,7 @@ impl Component {
             entity,
             entity_variables,
             roots,
-            frame,
+            frame_start(frame),
             world,
             (max_work, true, strict),
         )
@@ -443,7 +516,7 @@ impl Component {
             entity,
             entity_variables,
             roots,
-            frame,
+            frame_start(frame),
             world,
             (max_work, false, policy.is_refuse()),
         )
@@ -465,11 +538,14 @@ impl Component {
         entity: u32,
         entity_variables: Variables,
         roots: Vec<Root>,
-        frame: u32,
+        now_ms: u64,
         world: &mut impl World,
         (max_work, public_schemas, strict): (usize, bool, bool),
     ) -> Result<Self, InitFault> {
+        let frame = u32::try_from(now_ms / FRAME_MS).unwrap_or(u32::MAX);
         let mut machine = Machine::new(entity, entity_variables, frame, max_work)?;
+        machine.now_ms = now_ms;
+        machine.snapshot.now_ms = now_ms;
         machine.public_schemas = public_schemas;
         machine.strict = strict;
         machine.snapshot.strict = strict;
@@ -535,6 +611,12 @@ impl Component {
             }
         }
         false
+    }
+
+    /// Active `STU_582E0D5F` camera orbit anti-clipping settings (`m_F4669F53`
+    /// ground collision lift and `m_1A76C130` vertical clearance), if any.
+    pub fn active_camera_orbit(&self) -> Option<CameraOrbitSettings> {
+        self.snapshot()?.active_camera_orbit()
     }
 
     /// Inspect the component's random stream without drawing from it.
@@ -644,6 +726,11 @@ impl Component {
         Ok(())
     }
 
+    /// Consume the most recent move result accepted by its still-active state.
+    pub fn take_delivered_move_result(&mut self) -> Option<MoveToKey> {
+        self.machine.delivered_move_result.take()
+    }
+
     /// Consume reports only after the body graph path is ready for authority.
     pub fn take_shots(&mut self) -> Option<Vec<ShotEvent>> {
         Some(
@@ -713,6 +800,7 @@ impl Component {
                 node: Some(node.pos),
             },
             reads: Vec::new(),
+            priority_reads: Vec::new(),
             foreign_reads: Vec::new(),
             cycle_candidate: None,
             parameters: None,
@@ -799,11 +887,31 @@ impl Component {
         if self.halted {
             return Err(InitFault::Halted);
         }
-        Ok(self
-            .machine
-            .snapshot
-            .initialization_complete()
-            .then(|| self.machine.movement_modifiers.clone()))
+        Ok(self.machine.snapshot.initialization_complete().then(|| {
+            let mut mods = self.machine.movement_modifiers.clone();
+            if self.machine.control_blocked {
+                for (slot, index) in [(0usize, 17u8), (1, 18), (2, 19), (3, 20), (4, 21)] {
+                    mods.insert(
+                        ModifierKey {
+                            instance: u16::MAX,
+                            state: u16::MAX,
+                            slot,
+                        },
+                        Modifier {
+                            index,
+                            operation: crate::script_modifiers::Operation::Set,
+                            value: 0.0,
+                            priority: 999.0,
+                        },
+                    );
+                }
+            }
+            mods
+        }))
+    }
+
+    pub fn published_movement_modifiers(&self) -> Option<&BTreeMap<ModifierKey, Modifier>> {
+        (!self.halted).then_some(&self.machine.movement_modifiers)
     }
 
     /// Read active channel-2 `MOVE_DIRECTION` vector modifiers published by

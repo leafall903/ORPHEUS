@@ -278,6 +278,7 @@ impl ArmingEffects {
             entity,
             view: View::Observer,
             entity_exclusions: BTreeSet::new(),
+            default_health_exclusion: false,
             variables: ProjectedVariables::default(),
             instances,
             callout: 0,

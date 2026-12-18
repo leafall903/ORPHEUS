@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-rail-arrival",
+  "target_build": 104319,
+  "source": "Synthetic host feedback and ordered authored outputs of an active rail state",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "entity": 821,
+    "arrivals": [
+      { "target": 960, "progress": 0.25, "finished": false },
+      { "target": 0, "progress": 0.5, "finished": false },
+      { "target": 970, "progress": 1.125, "finished": true },
+      { "target": 970, "progress": 1.0, "finished": true },
+      { "target": 970, "progress": 1.0, "finished": true }
+    ]
+  },
+  "expected": {
+    "accepted": [true, false, false, true, false],
+    "active_after": [true, true, true, false, false],
+    "messages": [
+      { "target": 960, "progress": 0.25, "finished": false },
+      { "target": 970, "progress": 1.0, "finished": false },
+      { "target": 970, "progress": 1.0, "finished": true }
+    ],
+    "commands": [[0, 1.5], [0, null]]
+  }
+}

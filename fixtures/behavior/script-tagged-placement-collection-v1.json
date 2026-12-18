@@ -11,5 +11,17 @@
     {"inventory": [], "expected": []},
     {"inventory": null, "expected": null},
     {"inventory": [2147483689], "extra_exclusion": true, "expected": null}
-  ]
+  ],
+  "required_pair": {
+    "primary_tag": "0x0D6000000000D821",
+    "changed_tag": "0x0D6000000000D822",
+    "required_tag": "0x0D6000000000D826",
+    "empty_tag": "0x0D6000000000D827",
+    "missing_tag": "0x0D6000000000D828",
+    "primary_placements": [2147483689, 2147483675, 2147483694],
+    "changed_placements": [2147483679, 2147483689],
+    "required_placements": [2147483694, 2147483679, 2147483675],
+    "expected_primary": [2147483675, 2147483694],
+    "expected_changed": [2147483679]
+  }
 }

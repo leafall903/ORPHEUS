@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "case_id": "lobby.subtitle-config.v1",
+  "target_build": 104319,
+  "source": {
+    "revision": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/assets/src/lobby_templates.rs",
+      "rust/crates/lobby/src/retail_templates.rs"
+    ],
+    "basis": "104319 login CONFIG schema and the ShowClosedCaptionOption binding in the sound settings layout"
+  },
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "group": "1732EBF2",
+    "message": 36600
+  },
+  "expected": {
+    "entries": [
+      { "+0x0": 69369430, "+0x8": "[104319]" },
+      { "+0x0": 1171573243, "+0x8": "true" }
+    ]
+  }
+}

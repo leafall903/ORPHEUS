@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "case_id": "route-gate-tracking-receiver",
+  "target_build": 104319,
+  "source": {
+    "revision": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/sim/src/pvp_mode/cart_progress/arrivals.rs",
+      "rust/crates/sim/src/pvp_mode/route_gate_effects.rs"
+    ]
+  },
+  "evidence": "authored-graph-and-prepared-room",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x0800000000000756",
+    "mode": "0x0230000000000015",
+    "waypoint": 1251,
+    "rail_node": 29,
+    "escort_stage": 1,
+    "target_placement": 1341,
+    "other_placement": 2044
+  },
+  "expected": {
+    "graph": 3104,
+    "section_variable": 2054,
+    "section": 1,
+    "tracking_state": 5,
+    "count_variable": 1660,
+    "placement_team": 4,
+    "wire_instance": false
+  }
+}

@@ -542,6 +542,30 @@ fn prepared_world_delivery_all_32_heroes_full_ability_probe() {
                     fault_msg = Some(format!("advance_input({label}): {err}"));
                     break 'phases;
                 }
+                hitscan_n += world.take_hitscan(scene.simulation_mut()).len();
+                if let Some(state) = scene.simulation().player_body(body_id) {
+                    proj_n += state.launches.len();
+                    let p = state.mover.pose().position;
+                    let d = ((p[0] - start_pos[0]).powi(2)
+                        + (p[1] - start_pos[1]).powi(2)
+                        + (p[2] - start_pos[2]).powi(2))
+                    .sqrt();
+                    if d > max_disp {
+                        max_disp = d;
+                    }
+                    let _ = &mut start_pos;
+                }
+                {
+                    let (bots, queries) = scene.bot_simulation();
+                    if let Err(err) = bots.finish_tick(
+                        &queries,
+                        frame,
+                        Duration::from_millis(u64::from(frame) * 16),
+                    ) {
+                        fault_msg = Some(format!("finish_tick({label}@f{frame}): {err}"));
+                        break 'phases;
+                    }
+                }
                 if let Err(err) = world.present(&scene, frame) {
                     fault_msg = Some(format!("present({label}): {err}"));
                     break 'phases;
@@ -553,19 +577,6 @@ fn prepared_world_delivery_all_32_heroes_full_ability_probe() {
                         fault.frame, fault.error
                     ));
                     break 'phases;
-                }
-                if let Some(state) = scene.simulation().player_body(body_id) {
-                    hitscan_n += state.hitscan.len();
-                    proj_n += state.launches.len();
-                    let p = state.mover.pose().position;
-                    let d = ((p[0] - start_pos[0]).powi(2)
-                        + (p[1] - start_pos[1]).powi(2)
-                        + (p[2] - start_pos[2]).powi(2))
-                    .sqrt();
-                    if d > max_disp {
-                        max_disp = d;
-                    }
-                    let _ = &mut start_pos;
                 }
             }
         }

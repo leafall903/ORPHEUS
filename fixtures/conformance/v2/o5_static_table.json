@@ -1,0 +1,183 @@
+{
+  "schema_version": 1,
+  "oracle_source": "O5(game_graphs_174.json.gz)",
+  "total_graphs": 803,
+  "total_states": 21241,
+  "total_nodes": 42601,
+  "cooldown_nodes": 2482,
+  "modify_health_nodes": 186,
+  "cc_status_nodes": 2,
+  "surface_target_nodes": 1,
+  "weapon_nodes": 97,
+  "barrier_nodes": 0,
+  "sample_cooldown_durations": [
+    {
+      "graph_index": 21,
+      "node_pos": 35,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.5
+    },
+    {
+      "graph_index": 22,
+      "node_pos": 8,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.2
+    },
+    {
+      "graph_index": 25,
+      "node_pos": 98,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 26,
+      "node_pos": 25,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.25
+    },
+    {
+      "graph_index": 26,
+      "node_pos": 28,
+      "class_name": "STUStatescriptStateAbility",
+      "field_name": "m_246438AD",
+      "value": 0.15
+    },
+    {
+      "graph_index": 26,
+      "node_pos": 73,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 27,
+      "node_pos": 73,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.5
+    },
+    {
+      "graph_index": 27,
+      "node_pos": 89,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 4.0
+    },
+    {
+      "graph_index": 27,
+      "node_pos": 104,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.08
+    },
+    {
+      "graph_index": 27,
+      "node_pos": 120,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.25
+    },
+    {
+      "graph_index": 27,
+      "node_pos": 197,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 6,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 3.0
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 13,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.4
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 18,
+      "class_name": "STUStatescriptStateAbility",
+      "field_name": "m_246438AD",
+      "value": 0.15
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 41,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 1.0
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 48,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.4
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 52,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 2.5
+    },
+    {
+      "graph_index": 32,
+      "node_pos": 54,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 1.0
+    },
+    {
+      "graph_index": 35,
+      "node_pos": 48,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 36,
+      "node_pos": 34,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 2.0
+    },
+    {
+      "graph_index": 36,
+      "node_pos": 59,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 36,
+      "node_pos": 76,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.1
+    },
+    {
+      "graph_index": 37,
+      "node_pos": 2,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.2
+    },
+    {
+      "graph_index": 37,
+      "node_pos": 8,
+      "class_name": "STUStatescriptStateWait",
+      "field_name": "m_timeout",
+      "value": 0.2
+    }
+  ]
+}

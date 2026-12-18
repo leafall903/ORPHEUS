@@ -102,6 +102,16 @@ impl ModeRulesets {
         Ok(Self(modes))
     }
 
+    /// Iterate only unscoped settings. An absent profile is distinct from an empty one.
+    pub fn mode_defaults(&self, mode: u64) -> Option<impl Iterator<Item = (u32, RuleValue)> + '_> {
+        let rules = &self.0.get(&mode)?.rules;
+        Some(
+            rules
+                .iter()
+                .filter_map(|(&(body, id), &value)| body.is_none().then_some((id, value))),
+        )
+    }
+
     pub fn value(&self, mode: u64, body: u64, id: u32) -> Option<RuleValue> {
         let values = &self.0.get(&mode)?.rules;
         values

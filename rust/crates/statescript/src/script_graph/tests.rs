@@ -1,6 +1,43 @@
 use super::*;
 use serde_json::json;
 
+mod area_rules;
+
+#[test]
+fn ray_receiver_catalog_uses_an_explicit_empty_override() {
+    let contract: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/statescript-ray-receiver-v1.json"
+    ))
+    .unwrap();
+    let input = &contract["input"]["catalog"];
+    let mut bundle = fixture();
+    bundle["ray_receiver_catalog"] = input["table"].clone();
+    let graphs = GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let guid = |value: &str| u64::from_str_radix(value.trim_start_matches("0x"), 16).unwrap();
+    let definition = guid(
+        input["table"]["bindings"]
+            .as_object()
+            .unwrap()
+            .keys()
+            .next()
+            .unwrap(),
+    );
+    for (name, value) in input["profiles"].as_object().unwrap() {
+        let profile = guid(value.as_str().unwrap());
+        assert_eq!(
+            json!(graphs.ray_receiver_flags(definition, profile)),
+            contract["expected"][name]
+        );
+        assert_eq!(
+            json!(graphs.ray_receiver_flags(0, profile)),
+            contract["expected"]["unknown_definition"]
+        );
+    }
+
+    bundle["ray_receiver_catalog"]["receivers"] = json!({});
+    assert!(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).is_err());
+}
+
 fn fixture() -> Value {
     let node = |pos, rid, client_only, fields: Value| {
         json!({

@@ -1,13 +1,16 @@
 use super::*;
 
+mod assembly_controller;
 mod benchmark;
 mod bot_replacement;
 mod combat_audio;
 mod death_notice;
+mod encounter_room;
 pub(crate) mod harness;
 mod isolation;
 mod junkenstein_validation;
 mod npc_fire;
+mod placed_voice;
 mod playtest_audit;
 mod same_schedule;
 mod world_harness;
@@ -279,6 +282,89 @@ fn canceled_seat_is_rejected_before_tick_and_released() {
         .unwrap();
     assert_ne!(ticket.conn, retry.conn);
     server.stop().unwrap();
+}
+
+/// Roster budget contract (`fixtures/behavior/localized-roster-budget-v1.json`):
+/// a fitting roster message passes through byte-identical, an over-budget one is
+/// returned inside the datagram budget with names reduced (never grown), and
+/// the exact encoded size is pinned so the search cannot drift to a smaller
+/// ceiling unnoticed. Synthetic names; the pack supplies only schemas and map.
+#[test]
+#[ignore = "requires an authorized base 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
+fn roster_budget_contract_projects_localized_names_once() {
+    use crate::game_instance::{Instance, Member, SeatedBot};
+    use orpheus_sim::jam_codec::Schemas;
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../fixtures/behavior/localized-roster-budget-v1.json"
+    ))
+    .unwrap();
+    let root = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let schemas = Schemas::load(root.join("data/game_schemas_174.json")).unwrap();
+    let map = crate::game_content::GameMap::practice_range();
+    let members = [Member {
+        entity: 0xA0000100,
+        name: "Owner",
+        team: 0,
+        gone: false,
+        ranked: false,
+    }];
+    let framed = |message: &crate::game_messages::Message| -> usize {
+        crate::world::frame(
+            1,
+            1,
+            &[(
+                0,
+                crate::game_messages::encode(&schemas, message.id, &message.fields).unwrap(),
+            )],
+            &[],
+            &[],
+        )
+        .unwrap()
+        .len()
+    };
+    for (name, expected) in case["cases"].as_object().unwrap() {
+        let seats = expected["seats"].as_array().unwrap();
+        let bots: Vec<SeatedBot<'_>> = seats
+            .iter()
+            .enumerate()
+            .map(|(index, seat)| SeatedBot {
+                slot: index as u8 + 1,
+                controller: 0xB0000000 + index as u32 + 1,
+                name: seat.as_str().unwrap(),
+                team: 0,
+            })
+            .collect();
+        let build = |bots: &[SeatedBot<'_>]| {
+            Instance {
+                map: &map,
+                members: &members,
+                bots,
+            }
+            .update(0xA0000100)
+        };
+        let full = build(&bots);
+        let result = crate::game_instance::roster_fitting_budget(&schemas, &bots, build);
+        let expected_full = expected["expected_framed_len"].as_u64().unwrap() as usize;
+        let expected_result = expected["expected_result_framed_len"].as_u64().unwrap() as usize;
+        assert_eq!(framed(&full), expected_full, "{name}: full roster size");
+        assert_eq!(framed(&result), expected_result, "{name}: result size");
+        assert!(
+            expected_result <= crate::world::MAX_PAYLOAD,
+            "{name}: the contract itself must fit"
+        );
+        if !expected["projected"].as_bool().unwrap() {
+            assert_eq!(
+                crate::game_messages::encode(&schemas, result.id, &result.fields).unwrap(),
+                crate::game_messages::encode(&schemas, full.id, &full.fields).unwrap(),
+                "{name}: a fitting roster must pass through byte-identical"
+            );
+        } else {
+            assert!(
+                expected_result < expected_full,
+                "{name}: projection must reduce the payload"
+            );
+        }
+    }
 }
 
 #[test]

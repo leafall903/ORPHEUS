@@ -29,12 +29,15 @@ pub struct Variable {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum EntityRelation {
+    Participant,
     OwningController,
     CurrentPossessor,
     PossessedBody,
     AiControlEntity,
     ControllerBodyField,
     CreatorBody,
+    ScriptReferenceEntity,
+    ScriptOriginalSourceEntity,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -204,6 +207,24 @@ pub struct SceneFilterPolicy {
     pub predicate: FilterPredicate,
 }
 
+/// Native 104319 BCAAE0 combines class and relationship clauses in parallel.
+/// Relationship bits are friendly (1), hostile (2), and the source itself (4).
+pub fn matches_native_filter_masks(
+    flags: u64,
+    entity_masks: [u64; 3],
+    relationship_masks: [u64; 3],
+    hostile: bool,
+    same: bool,
+) -> bool {
+    let relation = if hostile && !same { 2 } else { 1 } | if same { 4 } else { 0 };
+    let [any, all, exclude] = entity_masks;
+    let [relation_any, relation_all, relation_exclude] = relationship_masks;
+    let any_match = any == 0x3fff_ffff || flags & any != 0 || relation & relation_any != 0;
+    let all_match = flags & all == all && relation & relation_all == relation_all;
+    let excluded = flags & exclude != 0 || relation & relation_exclude != 0;
+    any_match && all_match && !excluded
+}
+
 /// Priority assets documented by the 104319 reference evaluator.
 pub fn stack_priority(config: &Json) -> Result<StackPriority, EvalError> {
     let asset = child(config, "m_priority");
@@ -266,6 +287,11 @@ pub enum EquippedCosmetic {
 }
 
 pub trait Context {
+    /// Connection's playing team, -1 for no playing team, or None without a viewer context.
+    fn viewer_team(&mut self) -> Option<i8> {
+        None
+    }
+
     /// Record an unresolved native config expression handled via `UnknownsPolicy::Tolerate`.
     fn note_tolerated_config(&mut self, _class: &str) {}
 
@@ -332,6 +358,17 @@ pub trait Context {
         self.position(entity)
     }
 
+    /// World-space position of a named attachment on the current body.
+    fn body_hardpoint_position(&mut self, _entity: u32, _hardpoint: u64) -> Option<[f64; 3]> {
+        None
+    }
+
+    /// Point membership in the authored AREA attached to a placement.
+    /// `None` means the placement's geometry is unavailable.
+    fn point_in_placement_area(&mut self, _area: u32, _point: [f64; 3]) -> Option<bool> {
+        None
+    }
+
     /// A forward vector read by an authored room operand.
     fn authored_forward(&mut self, entity: u32) -> Option<[f64; 3]> {
         self.forward(entity)
@@ -350,6 +387,22 @@ pub trait Context {
 
     /// The host's eye anchor for this body, when available.
     fn body_eye_position(&mut self, _entity: u32) -> Option<[f64; 3]> {
+        None
+    }
+
+    /// World-space affine frame of a configured model hardpoint. Column vectors
+    /// sit at 0..3 (right), 4..7 (up), 8..11 (forward), and 12..15 (position).
+    fn body_hardpoint_frame(&mut self, _entity: u32, _hardpoint: u64) -> Option<[f64; 16]> {
+        None
+    }
+
+    /// Native position-only fallback when an admitted actor's model hardpoint
+    /// frame cannot be queried. This does not supply hardpoint membership or axes.
+    fn body_hardpoint_fallback_position(
+        &mut self,
+        _entity: u32,
+        _hardpoint: u64,
+    ) -> Option<[f64; 3]> {
         None
     }
 
@@ -412,11 +465,26 @@ pub trait Context {
         None
     }
 
+    /// Ordered live matches. An unavailable inventory is distinct from an empty one.
+    fn live_tag_targets(&mut self, _tag: u64) -> Option<Vec<u32>> {
+        None
+    }
+
     fn static_target(&mut self, _tag: u64) -> Option<u32> {
         None
     }
 
     fn random_u64(&mut self) -> Option<u64> {
+        None
+    }
+
+    /// Base index of the host's fixed random sequence, when available.
+    fn fixed_random_index(&mut self) -> Option<i64> {
+        None
+    }
+
+    /// Read an indexed sample in the inclusive bounds without advancing a stream.
+    fn fixed_random(&mut self, _index: i64, _low: i32, _high: i32) -> Option<i32> {
         None
     }
 
@@ -447,6 +515,16 @@ pub trait Context {
     }
 
     fn entity_hero(&mut self, _entity: u32) -> Option<u64> {
+        None
+    }
+
+    fn hero_gameplay_entity(&mut self, _hero: u64) -> Option<u64> {
+        None
+    }
+
+    /// Body definition a hero guid deploys as (the reverse of `entity_hero`
+    /// over the pack's body records), used by hero-definition comparisons.
+    fn hero_definition(&mut self, _hero: u64) -> Option<u64> {
         None
     }
 
@@ -515,7 +593,22 @@ pub trait Context {
         None
     }
 
+    /// native friendly relationship, distinct from hostile negation.
+    fn entities_friendly(&mut self, _source: u32, _target: u32, _option: bool) -> Option<bool> {
+        None
+    }
+
     fn body_on_fire(&mut self, _entity: u32) -> Option<OnFire> {
+        None
+    }
+
+    /// Whether a playing seat has loaded. Spectators do not count.
+    fn has_loaded_players(&mut self) -> Option<bool> {
+        None
+    }
+
+    /// Loaded playing seats and capacity for the requested team.
+    fn team_slots(&mut self, _team: u8) -> Option<(usize, usize)> {
         None
     }
 
@@ -525,6 +618,11 @@ pub trait Context {
 
     fn ruleset(&mut self, _id: u32) -> Value {
         Value::Null
+    }
+
+    /// None means the host has no complete ruleset for this context.
+    fn ruleset_present(&mut self, _id: u32) -> Option<bool> {
+        None
     }
 
     /// A rule explicitly qualified by an entity. Only a host with its mode and
@@ -682,6 +780,20 @@ pub(crate) fn evaluate_with_initial(
     initial: Value,
 ) -> Result<Value, EvalError> {
     evaluate_with_budget_and_initial(config, context, MAX_EXPRESSION_STEPS, initial)
+}
+
+/// The candidate parameter is local to one filter invocation, including
+/// nested lookups of that candidate's entity variables.
+pub(crate) fn evaluate_target_condition(
+    config: &Json,
+    target: u32,
+    context: &mut impl Context,
+) -> Result<bool, EvalError> {
+    let mut evaluator = Evaluator::new(MAX_EXPRESSION_STEPS, context);
+    evaluator.scoped_parameters.push((8, Value::Entity(target)));
+    evaluator
+        .scalar_config(config, context, 0, Value::Bool(true))
+        .map(|value| truthy(&value))
 }
 
 pub(crate) fn evaluate_compiled_with_initial(
@@ -847,7 +959,34 @@ pub fn body_space_point(
     world.iter().all(|v| v.is_finite()).then_some(world)
 }
 
-fn first_scalar(mut value: &Value) -> Option<&Value> {
+pub const IDENTITY_FRAME: [f64; 16] = [
+    1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 1.0,
+];
+
+pub fn body_space_frame(
+    origin: [f64; 3],
+    forward: Option<[f64; 3]>,
+    local: [f64; 16],
+) -> Option<[f64; 16]> {
+    if !local.iter().all(|v| v.is_finite())
+        || [local[3], local[7], local[11], local[15]] != [0.0, 0.0, 0.0, 1.0]
+    {
+        return None;
+    }
+    let mut world = [0.0; 16];
+    for base in [0, 4, 8, 12] {
+        let point = body_space_point(
+            if base == 12 { origin } else { [0.0; 3] },
+            forward,
+            [local[base], local[base + 1], local[base + 2]],
+        )?;
+        world[base..base + 3].copy_from_slice(&point);
+    }
+    world[15] = 1.0;
+    Some(world)
+}
+
+pub(crate) fn first_scalar(mut value: &Value) -> Option<&Value> {
     while let Value::Array(items) = value {
         value = items.first()?;
     }

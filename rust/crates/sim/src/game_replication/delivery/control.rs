@@ -1,7 +1,9 @@
 use super::*;
 use crate::{
     pvp_mode::{
-        AudioTimeline, ControlRound, match_speech,
+        AudioTimeline, ControlRound,
+        control_hud::OWNER,
+        match_speech,
         presentation::{self, control},
         stage_room_visual,
     },
@@ -45,7 +47,7 @@ impl WorldDelivery {
                 )
             },
             |entry| {
-                mode_ready
+                let visible = mode_ready
                     && matches!(
                         phase,
                         MatchPhase::Waiting
@@ -54,7 +56,8 @@ impl WorldDelivery {
                             | MatchPhase::Unlock
                             | MatchPhase::Active
                     )
-                    && stage_room_visual(phase, stage, entry, team)
+                    && stage_room_visual(phase, stage, entry, team);
+                (visible, None)
             },
         )?;
         let mut descriptors_ready = true;
@@ -153,16 +156,19 @@ impl WorldDelivery {
             seconds: remaining.ceil() as i64,
             overtime: round.overtime,
             winner: round.winner,
-            near_finish: false,
             control_wins: Some(round.round_wins.map(|wins| wins as u8)),
             round_winner: round.round_winner,
         };
         let previous = self.payload_mode_view.as_ref();
         let old_audio = self.payload_audio.as_ref();
+        let hud = scene
+            .simulation()
+            .control_hud()
+            .ok_or_else(|| invalid("missing Control HUD script output"))?;
         let owner_changed = previous
             .and_then(|view| view.instance_variables(1))
-            .and_then(|vars| vars.get(&0x1332))
-            != Some(&Value::Integer(i64::from(round.owner)));
+            .and_then(|vars| vars.get(&OWNER.id))
+            != Some(&hud.owner.input);
         if owner_changed
             && old_phase == Some(MatchPhase::Active)
             && phase == MatchPhase::Active
@@ -170,15 +176,24 @@ impl WorldDelivery {
         {
             return Ok(());
         }
+        if !hud
+            .spawn_candidates
+            .iter()
+            .flatten()
+            .all(|&entity| self.identity_ready(entity))
+        {
+            return Ok(());
+        }
         let mut snapshot = control::mode(
             graphs,
-            scene.map(),
-            round,
+            scene.map().mode_guid,
+            (round, hud),
             presentation::ObjectiveClock { now, remaining },
             team,
             (previous, old_audio),
             self.command_ack(tick),
         )?;
+        snapshot.callouts.clone_from(&hud.owner.cues);
         let chunk = if let (Some(previous), Some(old_audio)) = (previous, old_audio) {
             let old_clock = previous
                 .instance_variables(1)
@@ -200,9 +215,9 @@ impl WorldDelivery {
                 old_clock,
             )?);
             let Some(frame) = encoder
-                .mounted_delta_with_actions(
-                    Some(previous),
-                    &snapshot,
+                .mounted_vm_delta(
+                    previous,
+                    &mut snapshot,
                     self.mode.latest_data() + 1,
                     &actions,
                 )
@@ -212,6 +227,9 @@ impl WorldDelivery {
             };
             self.mode.reliable_delta(&frame).map_err(invalid)?
         } else {
+            // A full baseline starts at the current owner without replaying earlier effects.
+            snapshot.callout = snapshot.callouts.last().map_or(0, |cue| cue.callout.serial);
+            snapshot.callouts.clear();
             self.mode
                 .full(&encoder.full(&snapshot).map_err(invalid)?)
                 .map_err(invalid)?
@@ -221,7 +239,7 @@ impl WorldDelivery {
         self.payload_cues.extend(cues);
         self.payload_mode_view = Some(snapshot);
         self.payload_audio = Some(audio);
-        self.custom_mode_view = Some((phase, seconds));
+        self.note_custom_mode_view(Some((phase, seconds)));
         self.update_assembly_controller(scene, tick, team, old_phase, phase)
     }
 

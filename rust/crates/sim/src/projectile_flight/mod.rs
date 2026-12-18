@@ -12,10 +12,15 @@ pub use crate::script_init::Knockback;
 #[path = "knockback.rs"]
 mod knockback_tests;
 
+mod deflection;
+
 use crate::{
     collision_index::IndexError,
     game_clock::TICK_PERIOD,
-    game_hitscan::{HitDefinition, HitTargetPolicy, HurtPose, Impact, ImpactGeometry, TargetPose},
+    game_hitscan::{
+        HitDefinition, HitTargetPolicy, HurtPose, Impact, ImpactGeometry, RayAmplification,
+        SurfaceCrossing, TargetPose,
+    },
     game_projectiles::authored_number,
     script_expr::EvalError,
     script_graph::Node,
@@ -74,6 +79,7 @@ impl ProjectileBallistics {
         Self::from_fields_with_critical(&node.fields, default_critical, evaluate)
     }
 
+    #[cfg(test)]
     pub(crate) fn from_fields(
         fields: &Json,
         evaluate: impl FnMut(&Json) -> Result<Value, EvalError>,
@@ -81,7 +87,7 @@ impl ProjectileBallistics {
         Self::from_fields_with_critical(fields, 1.0, evaluate)
     }
 
-    fn from_fields_with_critical(
+    pub(crate) fn from_fields_with_critical(
         fields: &Json,
         default_critical: f64,
         mut evaluate: impl FnMut(&Json) -> Result<Value, EvalError>,
@@ -215,7 +221,12 @@ pub(crate) struct TerrainRebound {
     limit: u32,
     normal_retention: f64,
     tangent_retention: f64,
+    sideways_retention: f64,
+    uphill_retention: f64,
     tangent_loss: f64,
+    sideways_loss: f64,
+    uphill_loss: f64,
+    downhill_loss: f64,
 }
 
 impl TerrainRebound {
@@ -232,11 +243,7 @@ impl TerrainRebound {
         if !crate::script_expr::truthy(&evaluate(enabled)?) {
             return Ok(None);
         }
-        let (Some(limit), Some(normal)) = (
-            config.get("m_360294F0").filter(|config| !config.is_null()),
-            config.get("m_0D20DAFD").filter(|config| !config.is_null()),
-        ) else {
-            // The native defaults for these operands are not established.
+        let Some(limit) = config.get("m_360294F0").filter(|config| !config.is_null()) else {
             return Ok(None);
         };
         let Value::Integer(limit) = evaluate(limit)? else {
@@ -244,13 +251,25 @@ impl TerrainRebound {
         };
         let limit = u32::try_from(limit)
             .map_err(|_| EvalError::MalformedConfig("projectile rebound count"))?;
-        let normal_retention = authored_number(Some(normal), -1.0, evaluate)?;
+        let normal_retention = authored_number(config.get("m_0D20DAFD"), 1.0, evaluate)?;
         let tangent_retention = authored_number(config.get("m_C29D35E8"), 1.0, evaluate)?;
+        let sideways_retention = authored_number(config.get("m_2F054D7D"), 1.0, evaluate)?;
+        let uphill_retention = authored_number(config.get("m_A28234C2"), 1.0, evaluate)?;
         let tangent_loss = authored_number(config.get("m_CE33458D"), 0.0, evaluate)? * 0.016;
-        if !(0.0..=1.0).contains(&normal_retention)
-            || !(0.0..=1.0).contains(&tangent_retention)
-            || !tangent_loss.is_finite()
-            || tangent_loss < 0.0
+        let sideways_loss = authored_number(config.get("m_F28BB504"), 0.0, evaluate)? * 0.016;
+        let uphill_loss = authored_number(config.get("m_7D58A06F"), 0.0, evaluate)? * 0.016;
+        let downhill_loss = authored_number(config.get("m_446C07E6"), 0.0, evaluate)? * 0.016;
+        if [
+            normal_retention,
+            tangent_retention,
+            sideways_retention,
+            uphill_retention,
+        ]
+        .into_iter()
+        .any(|retention| !(0.0..=1.0).contains(&retention))
+            || [tangent_loss, sideways_loss, uphill_loss, downhill_loss]
+                .into_iter()
+                .any(|loss| !loss.is_finite() || loss < 0.0)
         {
             return Err(EvalError::MalformedConfig(
                 "projectile rebound coefficients",
@@ -260,7 +279,12 @@ impl TerrainRebound {
             limit,
             normal_retention,
             tangent_retention,
+            sideways_retention,
+            uphill_retention,
             tangent_loss,
+            sideways_loss,
+            uphill_loss,
+            downhill_loss,
         }))
     }
 
@@ -269,18 +293,57 @@ impl TerrainRebound {
         if approach >= 0.0 {
             return incident;
         }
-        let tangent = along(incident, normal, -approach);
-        let speed = norm(tangent);
-        let retained = if speed > 0.0 {
-            self.tangent_retention * (1.0 - self.tangent_loss / speed).max(0.0)
+        let mut tangent = along(incident, normal, -approach);
+        let original_upward = tangent[1];
+        let projected_up = along([0.0, 1.0, 0.0], normal, -normal[1]);
+        let up_length = norm(projected_up);
+        let up = if up_length > EPSILON {
+            projected_up.map(|axis| axis / up_length)
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let shrink = |vector: Vec3, loss: f64| {
+            let speed = norm(vector);
+            let scale = if speed > 0.0 {
+                (1.0 - loss / speed).max(0.0)
+            } else {
+                0.0
+            };
+            vector.map(|axis| axis * scale)
+        };
+        let dot =
+            |left: Vec3, right: Vec3| left.into_iter().zip(right).map(|(a, b)| a * b).sum::<f64>();
+        let has_sideways = |vector: Vec3| norm(vector) - vector[1].abs() > 0.004;
+        tangent = shrink(tangent, self.tangent_loss);
+        if self.sideways_loss > 0.0 && has_sideways(tangent) {
+            let vertical = dot(tangent, up);
+            let sideways = shrink(along(tangent, up, -vertical), self.sideways_loss);
+            tangent = along(sideways, up, vertical);
+        }
+        let vertical = dot(tangent, up);
+        let loss = if original_upward > 0.0 {
+            self.uphill_loss
+        } else if original_upward < 0.0 {
+            self.downhill_loss
         } else {
             0.0
         };
-        along(
-            tangent.map(|axis| axis * retained),
-            normal,
-            -approach * self.normal_retention,
-        )
+        let after_loss = vertical.signum() * (vertical.abs() - loss).max(0.0);
+        tangent = along(tangent, up, after_loss - vertical);
+        tangent = tangent.map(|axis| axis * self.tangent_retention);
+        if has_sideways(tangent) {
+            let vertical = dot(tangent, up);
+            tangent = along(
+                along(tangent, up, -vertical).map(|axis| axis * self.sideways_retention),
+                up,
+                vertical,
+            );
+        }
+        if original_upward > 0.0 {
+            let vertical = dot(tangent, up);
+            tangent = along(tangent, up, vertical * (self.uphill_retention - 1.0));
+        }
+        along(tangent, normal, -approach * self.normal_retention)
     }
 }
 
@@ -338,6 +401,15 @@ pub struct ProjectileFlight {
     hit_actors: Vec<u32>,
     piercing_impacts: Vec<Impact>,
     target_policy: HitTargetPolicy,
+    pub(crate) source_volley: Option<crate::script_init::ShotEvent>,
+    #[allow(dead_code)]
+    pub(crate) script_entity: Option<u32>,
+    amplification: RayAmplification,
+    deflected_owner: Option<(u32, u8)>,
+    contact_interceptors: Vec<u32>,
+    recent_positions: Vec<Vec3>,
+    tether_slow_speed: Option<f64>,
+    effect_pool: Option<f64>,
 }
 
 #[derive(Debug, PartialEq)]
@@ -361,6 +433,10 @@ enum Segment {
 }
 
 impl ProjectileFlight {
+    pub(crate) fn definition(&self) -> Option<u64> {
+        self.ballistics.definition
+    }
+
     pub(crate) fn affects_shooter(&self) -> bool {
         self.ballistics
             .blast
@@ -409,8 +485,29 @@ impl ProjectileFlight {
         self.position
     }
 
+    pub(crate) fn inherit_continuation(&mut self, parent: &Self) {
+        self.source_volley = parent.source_volley;
+        self.target_policy = parent.target_policy;
+        self.amplification = parent.amplification.clone();
+        self.deflected_owner = parent.deflected_owner;
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn amplification(&self) -> &RayAmplification {
+        &self.amplification
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn travelled_seconds(&self) -> f64 {
+        self.travelled
+    }
+
     pub(crate) fn velocity(&self) -> Vec3 {
         self.velocity
+    }
+
+    pub(crate) fn has_rebounded(&self) -> bool {
+        self.terrain_rebounds > 0
     }
 
     pub(crate) fn is_piercing(&self) -> bool {
@@ -418,16 +515,116 @@ impl ProjectileFlight {
     }
 
     pub(crate) fn barrier_impact_damage(&self) -> f64 {
+        let amplified = |hit: HitDefinition, distance| {
+            let mut impact = Impact {
+                boost_sources: Default::default(),
+                tags: hit.tags,
+                entity: 0,
+                distance,
+                damage: hit.damage_at(distance, false),
+                critical: false,
+                loadout: hit.loadout,
+                impulse: None,
+                geometry: None,
+            };
+            self.amplification.apply(&mut impact, false);
+            impact.damage
+        };
         let direct = self
             .ballistics
             .direct
-            .map_or(0.0, |h| h.damage_at(self.distance_travelled, false));
+            .map_or(0.0, |hit| amplified(hit, self.distance_travelled));
         let blast = self
             .ballistics
             .blast
             .as_ref()
-            .map_or(0.0, |b| b.hit.damage_at(0.0, false));
+            .map_or(0.0, |blast| amplified(blast.hit, 0.0));
         direct.max(blast)
+    }
+
+    pub(crate) fn recent_lag_comp_segment(&self) -> (Vec3, Vec3) {
+        (
+            self.recent_positions
+                .first()
+                .copied()
+                .unwrap_or(self.position),
+            self.position,
+        )
+    }
+
+    pub(crate) fn is_stuck(&self) -> bool {
+        self.stuck.is_some()
+    }
+
+    pub(crate) fn stuck_anchor(&self) -> Option<u32> {
+        self.stuck.and_then(|s| s.anchor.map(|(w, _)| w))
+    }
+
+    pub(crate) fn attach_stuck_anchor(&mut self, anchor: u32, hit_point: Vec3, anchor_pos: Vec3) {
+        if let Some(stuck) = &mut self.stuck {
+            stuck.anchor = Some((
+                anchor,
+                [
+                    hit_point[0] - anchor_pos[0],
+                    hit_point[1] - anchor_pos[1],
+                    hit_point[2] - anchor_pos[2],
+                ],
+            ));
+        }
+    }
+
+    pub(crate) fn detach_stuck_barrier(&mut self) {
+        if let Some(stuck) = &mut self.stuck {
+            stuck.anchor = None;
+        }
+    }
+
+    pub fn with_tether_slow_speed(mut self, slow_speed: Option<f64>) -> Self {
+        self.tether_slow_speed = slow_speed.filter(|s| s.is_finite() && *s > 0.0);
+        self
+    }
+
+    pub fn with_effect_pool(mut self, pool: Option<f64>) -> Self {
+        self.effect_pool = pool.filter(|p| p.is_finite() && *p > 0.0);
+        self
+    }
+
+    pub fn apply_tether_slowdown(&mut self, tethered: bool) {
+        let Some(slow) = self.tether_slow_speed else {
+            return;
+        };
+        let target_speed = if tethered {
+            slow.min(self.ballistics.speed)
+        } else {
+            self.ballistics.speed
+        };
+        self.velocity = self.direction.map(|axis| axis * target_speed);
+    }
+
+    /// Consume from the finite effect pool; returns `true` if the pool is now exhausted.
+    pub fn consume_effect_pool(&mut self, amount: f64) -> bool {
+        let Some(pool) = &mut self.effect_pool else {
+            return false;
+        };
+        if amount.is_finite() && amount > 0.0 {
+            *pool = (*pool - amount).max(0.0);
+        }
+        if *pool <= 1e-6 {
+            self.ended = true;
+            true
+        } else {
+            false
+        }
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn terrain_radius(&self) -> f32 {
+        self.ballistics.terrain_radius
+    }
+
+    #[allow(dead_code)]
+    pub(crate) fn direct_profile_amount(&self) -> Option<f64> {
+        self.ballistics.direct.map(|hit| hit.amount)
     }
 
     pub(crate) fn direct_effect(&self) -> Option<u64> {
@@ -496,6 +693,14 @@ impl ProjectileFlight {
             hit_actors: Vec::new(),
             piercing_impacts: Vec::new(),
             target_policy: HitTargetPolicy::default(),
+            source_volley: None,
+            script_entity: None,
+            amplification: RayAmplification::default(),
+            deflected_owner: None,
+            contact_interceptors: Vec::new(),
+            recent_positions: vec![position],
+            tether_slow_speed: None,
+            effect_pool: None,
         })
     }
 
@@ -521,14 +726,34 @@ impl ProjectileFlight {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn advance_combat<T: Clone + Into<HurtPose>>(
         &mut self,
         tick: u32,
         targets: &[(u32, T)],
         shooter: Option<(u32, HurtPose)>,
-        mut wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<SurfaceHit>, IndexError>,
+        wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<SurfaceHit>, IndexError>,
     ) -> Result<Option<FlightEnd>, IndexError> {
-        self.advance_with_wall(
+        self.advance_combat_amplified(
+            tick,
+            targets,
+            shooter,
+            wall,
+            |_, _, _| Vec::new(),
+            |_| false,
+        )
+    }
+
+    pub(crate) fn advance_combat_amplified<T: Clone + Into<HurtPose>>(
+        &mut self,
+        tick: u32,
+        targets: &[(u32, T)],
+        shooter: Option<(u32, HurtPose)>,
+        mut wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<SurfaceHit>, IndexError>,
+        crossings: impl FnMut(Vec3, Vec3, f64) -> Vec<SurfaceCrossing>,
+        healing: impl Fn(u32) -> bool,
+    ) -> Result<Option<FlightEnd>, IndexError> {
+        self.advance_with_wall_amplified(
             tick,
             targets,
             shooter,
@@ -540,6 +765,8 @@ impl ProjectileFlight {
                     }),
                 )
             },
+            crossings,
+            &healing,
         )
     }
 
@@ -548,7 +775,26 @@ impl ProjectileFlight {
         tick: u32,
         targets: &[(u32, T)],
         shooter: Option<(u32, HurtPose)>,
+        wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<WallContact>, IndexError>,
+    ) -> Result<Option<FlightEnd>, IndexError> {
+        self.advance_with_wall_amplified(
+            tick,
+            targets,
+            shooter,
+            wall,
+            |_, _, _| Vec::new(),
+            &|_| false,
+        )
+    }
+
+    fn advance_with_wall_amplified<T: Clone + Into<HurtPose>>(
+        &mut self,
+        tick: u32,
+        targets: &[(u32, T)],
+        shooter: Option<(u32, HurtPose)>,
         mut wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<WallContact>, IndexError>,
+        mut crossings: impl FnMut(Vec3, Vec3, f64) -> Vec<SurfaceCrossing>,
+        healing: &impl Fn(u32) -> bool,
     ) -> Result<Option<FlightEnd>, IndexError> {
         if self.ended {
             return Ok(None);
@@ -582,6 +828,7 @@ impl ProjectileFlight {
                     targets,
                     shooter,
                     &mut wall,
+                    healing,
                 )?;
                 return Ok(Some(self.finish(
                     impacts,
@@ -615,7 +862,15 @@ impl ProjectileFlight {
                 if kinetic && speed > EPSILON {
                     self.direction = velocity.map(|axis| axis / speed);
                 }
-                match self.advance_segment(duration, speed, targets, shooter.clone(), &mut wall)? {
+                match self.advance_segment(
+                    duration,
+                    speed,
+                    targets,
+                    shooter.clone(),
+                    &mut wall,
+                    &mut crossings,
+                    healing,
+                )? {
                     Segment::Complete => {
                         if self.stuck.is_some() {
                             return Ok(None);
@@ -627,10 +882,15 @@ impl ProjectileFlight {
                     Segment::Ended(end) => return Ok(Some(end)),
                 }
             }
+            self.recent_positions.push(self.position);
+            if self.recent_positions.len() > 6 {
+                self.recent_positions.remove(0);
+            }
         }
         Ok(None)
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn advance_segment<T: Clone + Into<HurtPose>>(
         &mut self,
         duration: f64,
@@ -638,6 +898,8 @@ impl ProjectileFlight {
         targets: &[(u32, T)],
         shooter: Option<(u32, HurtPose)>,
         mut wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<WallContact>, IndexError>,
+        mut crossings: impl FnMut(Vec3, Vec3, f64) -> Vec<SurfaceCrossing>,
+        healing: &impl Fn(u32) -> bool,
     ) -> Result<Segment, IndexError> {
         let step = speed * duration;
         let range_left = self
@@ -646,8 +908,11 @@ impl ProjectileFlight {
             .map(|range| (range - self.distance_travelled).max(0.0));
         let reach = range_left.map_or(step, |range| step.min(range));
         let mut closest = None;
-        if !self.piercing {
+        if !self.piercing || !self.contact_interceptors.is_empty() {
             for (entity, target) in targets {
+                if self.piercing && !self.contact_interceptors.contains(entity) {
+                    continue;
+                }
                 if let Some(contact) = target.clone().into().contact(
                     self.position,
                     self.direction,
@@ -673,11 +938,30 @@ impl ProjectileFlight {
                     .as_ref()
                     .is_none_or(|(best, _)| hit.distance < *best)
         });
+        let segment_limit = wall_hit.map_or_else(
+            || closest.as_ref().map_or(reach, |(distance, _)| *distance),
+            |hit| hit.distance,
+        );
+        let mut crossed = crossings(self.position, self.direction, segment_limit);
+        crossed.retain(|hit| {
+            hit.distance.is_finite() && (0.0..=segment_limit).contains(&hit.distance)
+        });
+        crossed.sort_by(|a, b| {
+            a.distance
+                .total_cmp(&b.distance)
+                .then_with(|| a.receiver.cmp(&b.receiver))
+        });
+        let mut crossed = crossed.into_iter().peekable();
         if self.piercing {
-            let actor_limit = wall_hit.map_or(reach, |hit| hit.distance);
+            let actor_limit = wall_hit
+                .map_or(reach, |hit| hit.distance)
+                .min(closest.as_ref().map_or(reach, |(distance, _)| *distance));
+            let mut contacts = Vec::new();
             if let Some(direct) = self.ballistics.direct.filter(|hit| hit.amount > 0.0) {
                 for &(entity, ref target) in targets {
-                    if self.hit_actors.contains(&entity) {
+                    if self.hit_actors.contains(&entity)
+                        || self.contact_interceptors.contains(&entity)
+                    {
                         continue;
                     }
                     if let Some(contact) = target.clone().into().contact(
@@ -690,7 +974,8 @@ impl ProjectileFlight {
                         let point = along(self.position, self.direction, distance);
                         let critical = contact.head && direct.critical > 1.0;
                         self.hit_actors.push(entity);
-                        self.piercing_impacts.push(Impact {
+                        contacts.push(Impact {
+                            boost_sources: Default::default(),
                             tags: direct.tags,
                             entity,
                             distance,
@@ -708,6 +993,18 @@ impl ProjectileFlight {
                     }
                 }
             }
+            contacts.sort_by(|a, b| a.distance.total_cmp(&b.distance));
+            for mut impact in contacts {
+                while let Some(hit) = crossed.next_if(|hit| hit.distance <= impact.distance) {
+                    self.amplification.cross(hit);
+                }
+                let is_healing = healing(impact.entity);
+                self.amplification.apply(&mut impact, is_healing);
+                self.piercing_impacts.push(impact);
+            }
+        }
+        for crossing in crossed {
+            self.amplification.cross(crossing);
         }
         if let Some(hit) = wall_hit {
             closest = Some((hit.distance, None));
@@ -724,7 +1021,14 @@ impl ProjectileFlight {
             self.remaining -= spent;
             if self.remaining <= 0.0 || range_left == Some(reach) {
                 let impacts = if self.expiry_blast {
-                    self.splash(self.position, self.position, targets, shooter, &mut wall)?
+                    self.splash(
+                        self.position,
+                        self.position,
+                        targets,
+                        shooter,
+                        &mut wall,
+                        healing,
+                    )?
                 } else {
                     Vec::new()
                 };
@@ -738,6 +1042,24 @@ impl ProjectileFlight {
         } else {
             0.0
         };
+        if target
+            .as_ref()
+            .is_some_and(|(entity, _)| self.contact_interceptors.contains(entity))
+        {
+            self.position = point;
+            self.distance_travelled += distance;
+            self.travelled += spent;
+            self.remaining = (self.remaining - spent).max(0.0);
+            if self.gravity != 0.0 {
+                self.velocity = gravity_step(self.velocity, self.gravity, spent);
+            }
+            return Ok(Segment::Ended(self.finish(
+                Vec::new(),
+                false,
+                target.map(|(entity, _)| entity),
+                None,
+            )));
+        }
         let rebound = self.ballistics.terrain_rebound.filter(|response| {
             spent > 0.0
                 && spent < self.remaining
@@ -775,7 +1097,8 @@ impl ProjectileFlight {
             self.ballistics.direct.filter(|hit| hit.amount > 0.0),
         ) {
             let critical = contact.head && direct.critical > 1.0;
-            impacts.push(Impact {
+            let mut impact = Impact {
+                boost_sources: Default::default(),
                 tags: direct.tags,
                 entity: *entity,
                 distance,
@@ -789,7 +1112,10 @@ impl ProjectileFlight {
                     direction: self.direction,
                     normal: contact.hit.normal,
                 }),
-            });
+            };
+            let is_healing = healing(impact.entity);
+            self.amplification.apply(&mut impact, is_healing);
+            impacts.push(impact);
         }
         if let Some(delay) = self
             .sticky_delay
@@ -848,7 +1174,7 @@ impl ProjectileFlight {
             ),
             None => point,
         };
-        impacts.extend(self.splash(point, origin, targets, shooter, &mut wall)?);
+        impacts.extend(self.splash(point, origin, targets, shooter, &mut wall, healing)?);
         self.position = point;
         self.distance_travelled += distance;
         self.travelled += spent;
@@ -873,6 +1199,7 @@ impl ProjectileFlight {
         targets: &[(u32, T)],
         shooter: Option<(u32, HurtPose)>,
         mut wall: impl FnMut(Vec3, Vec3, f64, f32) -> Result<Option<WallContact>, IndexError>,
+        healing: &impl Fn(u32) -> bool,
     ) -> Result<Vec<Impact>, IndexError> {
         let mut impacts = Vec::new();
         if let Some(blast) = self
@@ -922,7 +1249,8 @@ impl ProjectileFlight {
                 })? {
                     continue;
                 }
-                impacts.push(Impact {
+                let mut impact = Impact {
+                    boost_sources: Default::default(),
                     tags: blast.hit.tags,
                     entity,
                     distance: surface.distance,
@@ -931,7 +1259,9 @@ impl ProjectileFlight {
                     loadout: blast.hit.loadout,
                     impulse,
                     geometry: Some(ImpactGeometry::Blast { origin: point }),
-                });
+                };
+                self.amplification.apply(&mut impact, healing(entity));
+                impacts.push(impact);
             }
         }
         Ok(impacts)
@@ -957,6 +1287,27 @@ impl ProjectileFlight {
     }
 }
 
+pub(crate) fn posed_projectile_origin(
+    node: &Node,
+    body_position: Vec3,
+    body_yaw: i32,
+    fallback: Vec3,
+    mut evaluate: impl FnMut(&Json) -> Result<Value, EvalError>,
+) -> Vec3 {
+    let offset = node
+        .field("m_5EC1EB38.m_1C78B91C")
+        .filter(|config| !config.is_null())
+        .and_then(|config| match evaluate(config).ok()? {
+            Value::Vector(offset) if offset.iter().all(|value| value.is_finite()) => Some(offset),
+            _ => None,
+        });
+    let angle = f64::from(body_yaw) * std::f64::consts::TAU / 65_536.0;
+    let forward = [angle.sin(), 0.0, angle.cos()];
+    offset
+        .and_then(|local| crate::script_expr::body_space_point(body_position, Some(forward), local))
+        .unwrap_or(fallback)
+}
+
 /// A direct single shot uses the sampled command pose with any authored lift bias.
 pub(crate) fn posed_projectile_direction(
     node: &Node,
@@ -969,9 +1320,8 @@ pub(crate) fn posed_projectile_direction(
         return None;
     }
     if let Some(aim) = node.field("m_aimID").filter(|config| !config.is_null()) {
-        // Retail 1.74 weapons use aim channels 0..=3 (0/1 primary/alt, 2 thrown abilities
-        // such as Biotic Grenade/Graviton/Barrier/Lamp, 3 secondary ability aim).
-        if !matches!(evaluate(aim).ok()?, Value::Integer(0..=3)) {
+        // Retail 1.74 weapons use aim channels 0..=3 (and Null resolves to default channel 0).
+        if !matches!(evaluate(aim).ok()?, Value::Integer(0..=3) | Value::Null) {
             return None;
         }
     }

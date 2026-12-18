@@ -137,6 +137,81 @@ impl RoomSimulation {
         (1.0, 1.0, 1.0, 1.0, false)
     }
 
+    fn actor_critical_profile(&self, wire: u32) -> Option<u64> {
+        if let Some(&entity) = self.actors_index().players_by_wire.get(&wire) {
+            return self
+                .world
+                .get::<PlayerBodyState>(entity)
+                .and_then(|s| s.runtime.as_ref())
+                .and_then(|r| r.active_critical_profile());
+        }
+        if let Some(&entity) = self.actors_index().by_wire.get(&wire) {
+            return self
+                .world
+                .get::<BotState>(entity)
+                .and_then(|s| s.stock_script.as_ref())
+                .and_then(|s| s.active_critical_profile());
+        }
+        self.actors_index()
+            .pet_entities
+            .get(&wire)
+            .or_else(|| self.actors_index().deployable_entities.get(&wire))
+            .and_then(|&e| {
+                self.world
+                    .get::<crate::room_script_world::components::ScriptTagsAndModsComponent>(e)
+            })
+            .and_then(|t| {
+                t.combat_mods
+                    .values()
+                    .rev()
+                    .find_map(|entry| entry.critical_profile)
+            })
+    }
+
+    fn actor_body_definition(&self, wire: u32) -> u64 {
+        if let Some(&entity) = self.actors_index().players_by_wire.get(&wire) {
+            if let Some(state) = self.world.get::<PlayerBodyState>(entity) {
+                return state.hero;
+            }
+        }
+        if let Some(&entity) = self.actors_index().by_wire.get(&wire) {
+            if let Some(state) = self.world.get::<BotState>(entity) {
+                return state.bot.spawn.body;
+            }
+        }
+        self.actors_index()
+            .pet_entities
+            .get(&wire)
+            .or_else(|| self.actors_index().deployable_entities.get(&wire))
+            .and_then(|&e| {
+                self.world
+                    .get::<crate::room_script_world::components::ScriptSubjectComponent>(e)
+                    .map(|s| s.body_definition)
+            })
+            .unwrap_or(0)
+    }
+
+    pub(super) fn actor_critical_profile_multiplier(
+        &self,
+        source: u32,
+        target: u32,
+    ) -> Option<f64> {
+        let graphs = self.script_graphs()?;
+        let profile = self
+            .actor_critical_profile(target)
+            .or_else(|| self.actor_critical_profile(source))?;
+        let override_mult = graphs.critical_multiplier(profile)?;
+        let source_body = self.actor_body_definition(source);
+        let baseline = graphs
+            .entity_critical_multiplier(source_body)
+            .unwrap_or(2.0);
+        if baseline.is_finite() && baseline > 0.0 {
+            Some(override_mult / baseline)
+        } else {
+            None
+        }
+    }
+
     pub(super) fn check_player_deflect(
         &self,
         target_wire: u32,
@@ -163,6 +238,133 @@ impl RoomSimulation {
         }
         let eye = player.script_eye_position().unwrap_or(pose.position);
         Some((deflect.reflect, eye, aim))
+    }
+
+    pub(super) fn intersect_absorption_obb(
+        origin: Vec3,
+        direction: Vec3,
+        reach: f64,
+        eye: Vec3,
+        aim: Vec3,
+        range: f64,
+        width: f64,
+    ) -> Option<f64> {
+        let up_ref = if aim[1].abs() > 0.99 {
+            [1.0, 0.0, 0.0]
+        } else {
+            [0.0, 1.0, 0.0]
+        };
+        let rx = aim[1] * up_ref[2] - aim[2] * up_ref[1];
+        let ry = aim[2] * up_ref[0] - aim[0] * up_ref[2];
+        let rz = aim[0] * up_ref[1] - aim[1] * up_ref[0];
+        let r_len = rx.hypot(ry).hypot(rz);
+        if r_len <= 1e-6 {
+            return None;
+        }
+        let right = [rx / r_len, ry / r_len, rz / r_len];
+        let up = [
+            right[1] * aim[2] - right[2] * aim[1],
+            right[2] * aim[0] - right[0] * aim[2],
+            right[0] * aim[1] - right[1] * aim[0],
+        ];
+        let rel = [origin[0] - eye[0], origin[1] - eye[1], origin[2] - eye[2]];
+        let dot = |a: Vec3, b: Vec3| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        let p = [dot(rel, right), dot(rel, up), dot(rel, aim)];
+        let d = [
+            dot(direction, right),
+            dot(direction, up),
+            dot(direction, aim),
+        ];
+        let mins = [-width, -width, 0.0];
+        let maxs = [width, width, range];
+        let mut t_min = 0.0_f64;
+        let mut t_max = reach;
+        for axis in 0..3 {
+            if d[axis].abs() < 1e-8 {
+                if p[axis] < mins[axis] || p[axis] > maxs[axis] {
+                    return None;
+                }
+            } else {
+                let inv = 1.0 / d[axis];
+                let mut t1 = (mins[axis] - p[axis]) * inv;
+                let mut t2 = (maxs[axis] - p[axis]) * inv;
+                if t1 > t2 {
+                    std::mem::swap(&mut t1, &mut t2);
+                }
+                t_min = t_min.max(t1);
+                t_max = t_max.min(t2);
+                if t_min > t_max {
+                    return None;
+                }
+            }
+        }
+        (t_min >= 0.0 && t_min <= reach).then_some(t_min)
+    }
+
+    pub(super) fn absorption_matrix_volumes(&self) -> Vec<(u32, u8, Vec3, Vec3, f64, f64)> {
+        self.actors_index()
+            .players_by_wire
+            .iter()
+            .filter_map(|(&wire, &entity)| {
+                let player = self.world.get::<PlayerBodyState>(entity)?;
+                if !player.alive() {
+                    return None;
+                }
+                let deflect = player.runtime.as_deref()?.deflect_state()?;
+                if deflect.reflect || deflect.range <= 0.0 || deflect.width <= 0.0 {
+                    return None;
+                }
+                let pose = player.mover.pose();
+                let eye = player.script_eye_position().unwrap_or(pose.position);
+                let aim = crate::game_hitscan::direction_for_angles(pose.yaw, pose.pitch);
+                Some((wire, player.team, eye, aim, deflect.range, deflect.width))
+            })
+            .collect()
+    }
+
+    pub(super) fn probe_absorption_matrix_volumes(
+        volumes: &[(u32, u8, Vec3, Vec3, f64, f64)],
+        shooter: u32,
+        shooter_team: Option<u8>,
+        ffa: bool,
+        origin: Vec3,
+        direction: Vec3,
+        reach: f64,
+    ) -> Option<(u32, f64)> {
+        let mut best: Option<(u32, f64)> = None;
+        for &(wire, team, eye, aim, range, width) in volumes {
+            if wire == shooter || (!ffa && shooter_team == Some(team)) {
+                continue;
+            }
+            let limit = best.map_or(reach, |(_, d)| d);
+            if let Some(dist) =
+                Self::intersect_absorption_obb(origin, direction, limit, eye, aim, range, width)
+            {
+                best = Some((wire, dist));
+            }
+        }
+        best
+    }
+
+    pub(super) fn probe_absorption_matrix(
+        &self,
+        shooter: u32,
+        shooter_team: Option<u8>,
+        ffa: bool,
+        origin: Vec3,
+        direction: Vec3,
+        reach: f64,
+    ) -> Option<(u32, f64)> {
+        let volumes = self.absorption_matrix_volumes();
+        Self::probe_absorption_matrix_volumes(
+            &volumes,
+            shooter,
+            shooter_team,
+            ffa,
+            origin,
+            direction,
+            reach,
+        )
     }
 
     pub(super) fn is_biotic_over_time_status_effect(&self, effect_guid: Option<u64>) -> bool {
@@ -258,6 +460,30 @@ impl RoomSimulation {
         context: ShotContext,
         visible: impl Fn(u32) -> bool,
     ) -> Result<Option<BotHit>, CombatError> {
+        self.hitscan_with_policy_reflections(
+            queries,
+            shot,
+            policy,
+            context,
+            &visible,
+            8,
+            0.0,
+            crate::game_hitscan::RayAmplification::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn hitscan_with_policy_reflections(
+        &mut self,
+        queries: &BotQueries<'_>,
+        shot: PosedHitscan,
+        policy: crate::game_hitscan::HitTargetPolicy,
+        context: ShotContext,
+        visible: &impl Fn(u32) -> bool,
+        reflections_left: u8,
+        path_distance: f64,
+        amplification: crate::game_hitscan::RayAmplification,
+    ) -> Result<Option<BotHit>, CombatError> {
         let shooter_owner = policy
             .affects_enemies
             .then(|| {
@@ -265,10 +491,12 @@ impl RoomSimulation {
                     .map(|(owner, _)| owner)
             })
             .flatten();
-        if let Some(owner) = shooter_owner {
-            self.services_mut()
-                .scoreboard
-                .record_shot_fired(owner, Self::sim_now_secs(context.tick));
+        if reflections_left == 8 {
+            if let Some(owner) = shooter_owner {
+                self.services_mut()
+                    .scoreboard
+                    .record_shot_fired(owner, Self::sim_now_secs(context.tick));
+            }
         }
         let view = ViewFrame::from_command(&shot.command, context.quanta);
         let ray = HitscanShot::with_direction(shot.origin, shot.direction, shot.reach, shot.hit);
@@ -277,6 +505,9 @@ impl RoomSimulation {
         let ffa = queries.free_for_all() || self.mod_friendly_fire();
         #[cfg(not(feature = "lua-mods"))]
         let ffa = queries.free_for_all();
+        let mut amplification = amplification;
+        let surfaces =
+            self.amplification_surfaces(shot.source, Some(context.team), ffa, context.tick);
         let mut candidates = Vec::with_capacity(
             self.actors_index().by_wire.len() + self.actors_index().players_by_wire.len(),
         );
@@ -352,14 +583,27 @@ impl RoomSimulation {
         } else {
             None
         };
-        let effective_reach = barrier_probe.map_or(ray.reach, |(_, _, d, _)| d);
+        let barrier_reach = barrier_probe.map_or(ray.reach, |(_, _, d, _)| d);
+        let matrix_probe = if !policy.healing && policy.affects_enemies {
+            self.probe_absorption_matrix(
+                shot.source,
+                Some(context.team),
+                ffa,
+                ray.origin,
+                ray.direction,
+                barrier_reach,
+            )
+        } else {
+            None
+        };
+        let effective_reach = matrix_probe.map_or(barrier_reach, |(_, d)| d.min(barrier_reach));
         let ray =
             HitscanShot::with_direction(shot.origin, shot.direction, effective_reach, shot.hit);
         #[cfg(any(test, feature = "inspector", feature = "test-support"))]
         let mut blocking_wall = None;
         let mut last_wall = None;
         let mut breakable_hits = Vec::new();
-        let Some(impact) = ray.resolve_combat(candidates, |origin, direction, reach| {
+        let Some(mut impact) = ray.resolve_combat(candidates, |origin, direction, reach| {
             let weapon_hit = queries.combat_weapon_ray(origin, direction, reach)?;
             breakable_hits = weapon_hit.breakables;
             last_wall = weapon_hit.wall;
@@ -393,14 +637,42 @@ impl RoomSimulation {
                     })
             };
             let wall_dist = wall.map_or(ray.reach, |s| s.distance);
+            if let Some((defender, m_dist)) = matrix_probe {
+                if m_dist <= wall_dist && m_dist < barrier_reach {
+                    let blocked_damage = shot.hit.damage_at(path_distance + m_dist, false);
+                    if let Some((blocker_owner, _)) = self.resolve_player_owner(defender) {
+                        let now_secs = Self::sim_now_secs(context.tick);
+                        self.services_mut().scoreboard.record_damage_blocked(
+                            blocker_owner,
+                            blocked_damage,
+                            now_secs,
+                        );
+                    }
+                    return Ok(None);
+                }
+            }
             if let Some((b_wire, b_is_pet, b_dist, _)) = barrier_probe {
                 if b_dist <= wall_dist {
-                    let dmg = shot.hit.damage_at(b_dist, false);
+                    let mut impact = Impact {
+                        boost_sources: Default::default(),
+                        tags: shot.hit.tags,
+                        entity: b_wire,
+                        distance: b_dist,
+                        damage: shot.hit.damage_at(path_distance + b_dist, false),
+                        critical: false,
+                        loadout: shot.hit.loadout,
+                        impulse: None,
+                        geometry: None,
+                    };
+                    for crossing in surfaces.crossings(shot.origin, shot.direction, b_dist) {
+                        amplification.cross(crossing);
+                    }
+                    amplification.apply(&mut impact, false);
                     let (out_dmg, _, _, _, _) = self.actor_combat_modifiers(shot.source);
                     self.damage_barrier_or_deployable(
                         b_wire,
                         b_is_pet,
-                        dmg * out_dmg,
+                        impact.damage * out_dmg,
                         shot.source,
                         context.tick,
                         context.now,
@@ -473,7 +745,52 @@ impl RoomSimulation {
             || (policy.affects_allies
                 && !ffa
                 && self.actor_team(impact.entity) == Some(context.team));
+        if !is_ally_heal && impact.entity != shot.source {
+            if let Some((reflect, _eye, aim)) =
+                self.check_player_deflect(impact.entity, shot.direction)
+            {
+                if !reflect || reflections_left == 0 {
+                    return Ok(None);
+                }
+                let remaining = shot.reach - impact.distance;
+                if remaining <= 0.0 {
+                    return Ok(None);
+                }
+                let source = impact.entity;
+                let point = crate::static_ray::along(ray.origin, ray.direction, impact.distance);
+                let reflected = PosedHitscan {
+                    source,
+                    origin: crate::static_ray::along(point, aim, 0.001),
+                    direction: aim,
+                    reach: remaining,
+                    ..shot
+                };
+                let context = ShotContext {
+                    team: self.actor_team(source).unwrap_or(context.team),
+                    ..context
+                };
+                return self.hitscan_with_policy_reflections(
+                    queries,
+                    reflected,
+                    policy,
+                    context,
+                    visible,
+                    reflections_left - 1,
+                    path_distance + impact.distance,
+                    amplification,
+                );
+            }
+        }
+        for crossing in surfaces.crossings(shot.origin, shot.direction, impact.distance) {
+            amplification.cross(crossing);
+        }
         let is_over_time_dart = self.is_biotic_over_time_status_effect(policy.status_effect);
+        if path_distance > 0.0 {
+            impact.damage = shot
+                .hit
+                .damage_at(path_distance + impact.distance, impact.critical);
+        }
+        amplification.apply(&mut impact, is_ally_heal);
         if is_ally_heal {
             let death = Death {
                 time: context.now.as_secs_f64(),
@@ -537,24 +854,6 @@ impl RoomSimulation {
             .players_by_wire
             .contains_key(&impact.entity)
         {
-            if let Some((reflect, _, _)) = self.check_player_deflect(impact.entity, shot.direction)
-            {
-                if reflect && impact.damage > 0.0 && shot.source != impact.entity {
-                    let death = Death {
-                        time: context.now.as_secs_f64(),
-                        frame: context.tick,
-                        killer: impact.entity,
-                    };
-                    let _ = self.apply_health(
-                        shot.source,
-                        HealthEffect::Damage(impact.damage),
-                        death,
-                        context.now,
-                        None,
-                    );
-                }
-                return Ok(None);
-            }
             return self.apply_player_impact(shot.source, shot.shot_frame, context, &impact);
         }
         self.apply_bot_impact(shot.source, shot.shot_frame, context, &impact)
@@ -646,7 +945,7 @@ impl RoomSimulation {
                 continue;
             }
             if let Some(script) = &mut state.stock_script {
-                script.on_heal(source.map_or(0, |s| s.wire), state.vitals.total(), healed);
+                script.on_heal(state.vitals.total());
             }
             let update = bot_health_update(state, false);
             self.events_mut().scripted_health.push(update);
@@ -732,667 +1031,5 @@ impl RoomSimulation {
             targets
         };
         Ok(targets)
-    }
-
-    pub fn advance_projectiles(
-        &mut self,
-        queries: &BotQueries<'_>,
-        connection: u32,
-        owner: BodyId,
-        launches: Vec<AdmittedFlight>,
-        context: ShotContext,
-        visible: impl Fn(u32) -> bool,
-    ) -> Result<(Vec<FlightOutcome>, Vec<BotHit>), CombatError> {
-        if !self.player_body_generation_current(owner) {
-            return Ok((Vec::new(), Vec::new()));
-        }
-        if let Some((batch_owner, batch_order)) =
-            self.player_flight_entities_by_connection(connection)
-        {
-            // Body generations are monotonic within a live connection. Late
-            // work cannot inspect, advance or retire the replacement's batch.
-            if owner.generation < batch_owner.generation {
-                return Ok((Vec::new(), Vec::new()));
-            }
-            if owner.generation == batch_owner.generation && owner.entity != batch_owner.entity {
-                return Err(CombatError::FlightOwnerIdentity {
-                    connection,
-                    generation: owner.generation,
-                    expected: batch_owner.entity,
-                    actual: owner.entity,
-                });
-            }
-            for entity in batch_order {
-                if self.world.get::<AdmittedFlight>(entity).is_none() {
-                    return Err(CombatError::MissingFlight { connection, entity });
-                }
-            }
-            if batch_owner != owner {
-                self.retire_projectiles(connection);
-            }
-        }
-        let proj_shooter_owner = self.resolve_player_owner(owner.entity).map(|(o, _)| o);
-        if let Some(p_owner) = proj_shooter_owner {
-            let now_secs = Self::sim_now_secs(context.tick);
-            for launch in &launches {
-                if launch.flight.target_policy().affects_enemies {
-                    self.services_mut()
-                        .scoreboard
-                        .record_shot_fired(p_owner, now_secs);
-                }
-            }
-        }
-        self.spawn_admitted_launches(connection, owner, launches);
-        let order = self
-            .player_flight_entities_by_connection(connection)
-            .map_or_else(Vec::new, |(_, order)| order);
-        let mut outcomes = Vec::new();
-        let mut hits = Vec::new();
-        if order.is_empty() {
-            return Ok((outcomes, hits));
-        }
-
-        self.activate_combat();
-        #[cfg(feature = "lua-mods")]
-        let ffa = queries.free_for_all() || self.mod_friendly_fire();
-        #[cfg(not(feature = "lua-mods"))]
-        let ffa = queries.free_for_all();
-        let all_weapon_targets = self.weapon_targets(queries, context.tick)?;
-        let mut killed_in_tick: Vec<u32> = Vec::new();
-        let mut candidates: Vec<(u32, crate::game_hitscan::HurtPose)> =
-            Vec::with_capacity(all_weapon_targets.len());
-        for entity in order {
-            let (policy, piercing, mine_handoff) = self.world.get::<AdmittedFlight>(entity).map_or(
-                (Default::default(), false, false),
-                |active| {
-                    (
-                        active.flight.target_policy(),
-                        active.flight.is_piercing(),
-                        active.mine.is_some(),
-                    )
-                },
-            );
-            candidates.clear();
-            for target in &all_weapon_targets {
-                if !visible(target.wire)
-                    || target.wire == owner.entity
-                    || killed_in_tick.contains(&target.wire)
-                {
-                    continue;
-                }
-                let same_team = !ffa && target.team == context.team;
-                let allowed = if same_team {
-                    policy.affects_allies
-                } else {
-                    policy.affects_enemies
-                };
-                // A thrown mine ignores actors: the reference lane ray-casts
-                // the solid world only, and its shot never detonates on a
-                // contact the client cannot have predicted.
-                if allowed && !mine_handoff {
-                    candidates.push((target.wire, target.pose.clone()));
-                }
-            }
-            // The shooter can receive splash (or self-heal splash) without blocking its own flight.
-            let shooter = if self
-                .world
-                .get::<AdmittedFlight>(entity)
-                .is_some_and(|active| active.flight.affects_shooter())
-            {
-                self.player_body(owner)
-                    .filter(|state| state.alive())
-                    .map(|state| {
-                        (
-                            owner.entity,
-                            queries.hurt_pose(state.body_template, state.target_pose()),
-                        )
-                    })
-            } else {
-                None
-            };
-            let check_barriers = !piercing
-                && !mine_handoff
-                && policy.affects_enemies
-                && (!self.actors_index().pet_entities.is_empty()
-                    || !self.actors_index().deployable_entities.is_empty());
-            let barrier_entries = if check_barriers {
-                self.barrier_probe_entries()
-            } else {
-                Vec::new()
-            };
-            let mut hit_barrier: Option<(u32, bool, f64)> = None;
-            let (
-                token,
-                launch_frame,
-                stun,
-                hit_effect,
-                impact_spawn,
-                mine,
-                blast_radius,
-                direct_effect,
-                blast_effect,
-                proj_barrier_damage,
-                proj_dir,
-                piercing_impacts,
-                result,
-            ) = {
-                let barrier_probe_fn = |origin: Vec3, direction: Vec3, reach: f64| {
-                    if check_barriers {
-                        Self::probe_barrier_ray_entries(
-                            &barrier_entries,
-                            Some(context.team),
-                            ffa,
-                            origin,
-                            direction,
-                            reach,
-                        )
-                    } else {
-                        None
-                    }
-                };
-                let mut active = self
-                    .world
-                    .get_mut::<AdmittedFlight>(entity)
-                    .ok_or(CombatError::MissingFlight { connection, entity })?;
-                let blast_radius = active.flight.blast_radius();
-                let direct_effect = active.flight.direct_effect();
-                let blast_effect = active.flight.blast_effect();
-                let proj_barrier_damage = active.flight.barrier_impact_damage();
-                let proj_dir = active.flight.velocity();
-                let result = active.flight.advance_combat(
-                    context.tick,
-                    &candidates,
-                    shooter,
-                    |origin, direction, reach, radius| {
-                        let world_hit =
-                            queries.projectile_wall(origin, direction, reach, radius)?;
-                        let limit = world_hit.map_or(reach, |w| w.distance);
-                        if let Some((b_wire, b_is_pet, b_dist, b_normal)) =
-                            barrier_probe_fn(origin, direction, limit)
-                        {
-                            hit_barrier = Some((b_wire, b_is_pet, b_dist));
-                            return Ok(Some(crate::static_ray::SurfaceHit {
-                                distance: b_dist,
-                                normal: b_normal,
-                            }));
-                        }
-                        Ok(world_hit)
-                    },
-                );
-                let piercing_impacts = active.flight.drain_piercing_impacts();
-                (
-                    active.token,
-                    active.launch_frame,
-                    active.stun,
-                    active.hit_effect,
-                    active.impact_spawn,
-                    active.mine,
-                    blast_radius,
-                    direct_effect,
-                    blast_effect,
-                    proj_barrier_damage,
-                    proj_dir,
-                    piercing_impacts,
-                    result,
-                )
-            };
-            if let (Some((b_wire, b_is_pet, _)), Ok(Some(end))) = (hit_barrier, &result) {
-                if end.impact && end.contact.is_none() && proj_barrier_damage > 0.0 {
-                    let (out_dmg, _, _, _, _) = self.actor_combat_modifiers(owner.entity);
-                    self.damage_barrier_or_deployable(
-                        b_wire,
-                        b_is_pet,
-                        proj_barrier_damage * out_dmg,
-                        owner.entity,
-                        context.tick,
-                        context.now,
-                    );
-                }
-            }
-            for impact in &piercing_impacts {
-                let is_ally_heal = policy.healing
-                    || (policy.affects_allies
-                        && !ffa
-                        && self.actor_team(impact.entity) == Some(context.team));
-                if is_ally_heal {
-                    let death = Death {
-                        time: context.now.as_secs_f64(),
-                        frame: context.tick,
-                        killer: owner.entity,
-                    };
-                    if let Some(outcome) = self.apply_health(
-                        impact.entity,
-                        HealthEffect::Heal(impact.damage),
-                        death,
-                        context.now,
-                        None,
-                    )? {
-                        if outcome.delta > 0.0 {
-                            self.deliver_applied_heal(owner.entity, impact.entity, outcome.delta);
-                        }
-                    }
-                } else if self
-                    .actors_index()
-                    .players_by_wire
-                    .contains_key(&impact.entity)
-                {
-                    if let Some(hit) =
-                        self.apply_player_impact(owner.entity, launch_frame, context, impact)?
-                    {
-                        if let Some(p_owner) = proj_shooter_owner {
-                            self.services_mut()
-                                .scoreboard
-                                .record_shot_hit(p_owner, Self::sim_now_secs(context.tick));
-                        }
-                        hits.push(hit);
-                    }
-                } else if let Some(hit) =
-                    self.apply_bot_impact(owner.entity, launch_frame, context, impact)?
-                {
-                    if let Some(p_owner) = proj_shooter_owner {
-                        self.services_mut()
-                            .scoreboard
-                            .record_shot_hit(p_owner, Self::sim_now_secs(context.tick));
-                    }
-                    hits.push(hit);
-                }
-                if let Some(effect_guid) = direct_effect {
-                    self.apply_projectile_status_effect(
-                        effect_guid,
-                        owner.entity,
-                        impact.entity,
-                        is_ally_heal,
-                        context.tick,
-                    );
-                }
-            }
-            let mut completed_impact = false;
-            let mut completed_point = None;
-            match result {
-                Ok(None) => {
-                    continue;
-                }
-                Ok(Some(end)) => {
-                    completed_impact = end.impact;
-                    completed_point = Some(end.point);
-                    if end.impact || (end.expired && impact_spawn.is_some()) {
-                        if let Some(spawn) = impact_spawn {
-                            if let Some(actor) = mine {
-                                // The thrown model sticks to the first world
-                                // contact (a surface normal is required) and
-                                // expires silently; the room deploys the
-                                // contract's actor with the accepted movement
-                                // create instead of a catalog deployable.
-                                if let (false, Some(normal)) = (end.expired, end.normal) {
-                                    let actor_entity = mine_room::deploy_mine_ecs(
-                                        &mut self.world,
-                                        &actor,
-                                        mine_room::MineDeployer {
-                                            owner: owner.entity,
-                                            body: owner.entity,
-                                            team: context.team,
-                                            skin: crate::world::SkinTheme::default(),
-                                        },
-                                        end.point,
-                                        normal,
-                                        context.tick,
-                                    )?;
-                                    outcomes.push(FlightOutcome::Handoff(token, actor_entity));
-                                    self.report_projectile_handoff(entity, actor_entity);
-                                }
-                            } else {
-                                let yaw = self
-                                    .player_body(owner)
-                                    .map(|state| state.mover.pose().yaw)
-                                    .unwrap_or(0);
-                                self.spawn_impact_deployable(
-                                    owner.entity,
-                                    context.team,
-                                    spawn,
-                                    end.point,
-                                    yaw,
-                                    context.tick,
-                                );
-                            }
-                        }
-                        if end.impact && blast_radius > 0.0 {
-                            queries.break_in_sphere(end.point, blast_radius);
-                        }
-                        if end.impact {
-                            self.services_mut().interactive_props.hit_props_in_sphere(
-                                end.point,
-                                blast_radius.max(1.5),
-                                14.0,
-                            );
-                        }
-                    }
-                    #[cfg(any(test, feature = "inspector", feature = "test-support"))]
-                    self.record_debug_ray(crate::game_debug::DebugRay {
-                        tick: context.tick,
-                        source: owner.entity,
-                        kind: "projectile",
-                        origin: crate::static_ray::along(
-                            end.point,
-                            {
-                                let len = crate::static_ray::norm(proj_dir);
-                                if len > 1e-6 {
-                                    proj_dir.map(|v| v / len)
-                                } else {
-                                    [0.0, 0.0, 1.0]
-                                }
-                            },
-                            -end.travelled.min(5.0),
-                        ),
-                        end: end.point,
-                        hit: if end.contact.is_some() {
-                            "actor"
-                        } else if end.expired {
-                            "none"
-                        } else {
-                            "world"
-                        },
-                        target: end.contact,
-                        critical: end.impacts.iter().any(|i| i.critical),
-                        surface: None,
-                        script: None,
-                    });
-                    #[cfg(feature = "inspector")]
-                    {
-                        let surface = if end.expired {
-                            "expiry"
-                        } else if end.contact.is_some() {
-                            "actor"
-                        } else {
-                            "world"
-                        };
-                        crate::owner_trace::playtest(format_args!(
-                            "projectile event=ended peer={connection} owner={:08x} token={token:?} tick={} surface={surface} contact={:?} point={:?} travelled_s={} impacts={}",
-                            owner.entity,
-                            context.tick,
-                            end.contact,
-                            end.point,
-                            end.travelled,
-                            end.impacts.len()
-                        ));
-                    }
-                    let mut recorded_hit = false;
-                    let mut record_projectile_hit =
-                        |scoreboard: &mut crate::game_progression::MatchScoreboard| {
-                            if !recorded_hit {
-                                recorded_hit = true;
-                                if let Some(p_owner) = proj_shooter_owner {
-                                    scoreboard
-                                        .record_shot_hit(p_owner, Self::sim_now_secs(context.tick));
-                                }
-                            }
-                        };
-                    for impact in &end.impacts {
-                        #[cfg(feature = "inspector")]
-                        crate::owner_trace::playtest(format_args!(
-                            "projectile event=impact peer={connection} owner={:08x} token={token:?} tick={} target={:08x} raw_damage={} distance={}",
-                            owner.entity,
-                            context.tick,
-                            impact.entity,
-                            impact.damage,
-                            impact.distance
-                        ));
-                        if let Some(delta) = impact.impulse {
-                            self.queue_combat_impulse(impact.entity, context.tick, delta)?;
-                        }
-                        let is_ally_heal = policy.healing
-                            || (policy.affects_allies
-                                && (impact.entity == owner.entity
-                                    || (!ffa
-                                        && self.actor_team(impact.entity) == Some(context.team))));
-                        let effect_guid = match impact.geometry {
-                            Some(crate::game_hitscan::ImpactGeometry::Blast { .. }) => {
-                                blast_effect.or(direct_effect)
-                            }
-                            _ => direct_effect.or(blast_effect),
-                        };
-                        // A declared recipient graph owns the status lifecycle. Legacy
-                        // flights may carry only the old physical control descriptor.
-                        let stun = stun.filter(|_| {
-                            !effect_guid.is_some_and(|effect| {
-                                crate::script_control::LEGACY_PROJECTILE_CONTROL
-                                    .has_effect_marker(&crate::script_wire::Value::Asset(effect))
-                                    && self.config().status_scripts.graph_for(effect).is_some()
-                            })
-                        });
-                        if impact.damage == 0.0 {
-                            if let Some(effect_guid) = effect_guid {
-                                self.apply_projectile_status_effect(
-                                    effect_guid,
-                                    owner.entity,
-                                    impact.entity,
-                                    is_ally_heal,
-                                    context.tick,
-                                );
-                            }
-                            continue;
-                        }
-                        let is_over_time_dart = !matches!(
-                            impact.geometry,
-                            Some(crate::game_hitscan::ImpactGeometry::Blast { .. })
-                        ) && self
-                            .is_biotic_over_time_status_effect(effect_guid);
-                        if is_ally_heal {
-                            let death = Death {
-                                time: context.now.as_secs_f64(),
-                                frame: context.tick,
-                                killer: owner.entity,
-                            };
-                            let instant_heal = if is_over_time_dart {
-                                let rem = impact.damage * 0.75;
-                                if let Some(mut entry) = self.actor_status_mut(impact.entity) {
-                                    entry.hot_ticks = 37;
-                                    entry.hot_per_tick = rem / 37.0;
-                                    entry.hot_source = owner.entity;
-                                }
-                                impact.damage * 0.25
-                            } else {
-                                impact.damage
-                            };
-                            if let Some(outcome) = self.apply_health(
-                                impact.entity,
-                                HealthEffect::Heal(instant_heal),
-                                death,
-                                context.now,
-                                None,
-                            )? {
-                                if outcome.delta > 0.0 {
-                                    self.deliver_applied_heal(
-                                        owner.entity,
-                                        impact.entity,
-                                        outcome.delta,
-                                    );
-                                }
-                            }
-                            if let Some(effect_guid) = effect_guid {
-                                self.apply_projectile_status_effect(
-                                    effect_guid,
-                                    owner.entity,
-                                    impact.entity,
-                                    true,
-                                    context.tick,
-                                );
-                            }
-                            continue;
-                        }
-                        if is_over_time_dart {
-                            let mut dot_impact = *impact;
-                            dot_impact.damage = impact.damage * 0.25;
-                            let rem = impact.damage * 0.75;
-                            if let Some(mut entry) = self.actor_status_mut(impact.entity) {
-                                entry.dot_ticks = 37;
-                                entry.dot_per_tick = rem / 37.0;
-                                entry.dot_source = owner.entity;
-                            }
-                            if self
-                                .actors_index()
-                                .players_by_wire
-                                .contains_key(&impact.entity)
-                            {
-                                if let Some(hit) = self.apply_player_impact(
-                                    owner.entity,
-                                    launch_frame,
-                                    context,
-                                    &dot_impact,
-                                )? {
-                                    record_projectile_hit(&mut self.services_mut().scoreboard);
-                                    hits.push(hit);
-                                }
-                            } else if let Some(hit) = self.apply_bot_impact(
-                                owner.entity,
-                                launch_frame,
-                                context,
-                                &dot_impact,
-                            )? {
-                                record_projectile_hit(&mut self.services_mut().scoreboard);
-                                hits.push(hit);
-                            }
-                            continue;
-                        }
-                        if self
-                            .actors_index()
-                            .players_by_wire
-                            .contains_key(&impact.entity)
-                        {
-                            if impact.entity != owner.entity {
-                                if let Some((reflect, _, _)) =
-                                    self.check_player_deflect(impact.entity, proj_dir)
-                                {
-                                    if reflect && impact.damage > 0.0 {
-                                        let death = Death {
-                                            time: context.now.as_secs_f64(),
-                                            frame: context.tick,
-                                            killer: impact.entity,
-                                        };
-                                        let _ = self.apply_health(
-                                            owner.entity,
-                                            HealthEffect::Damage(impact.damage),
-                                            death,
-                                            context.now,
-                                            None,
-                                        );
-                                    }
-                                    continue;
-                                }
-                            }
-                            if let Some(hit) = self.apply_player_impact(
-                                owner.entity,
-                                launch_frame,
-                                context,
-                                impact,
-                            )? {
-                                if impact.entity != owner.entity {
-                                    record_projectile_hit(&mut self.services_mut().scoreboard);
-                                }
-                                if hit.notices[1].is_some() {
-                                    killed_in_tick.push(impact.entity);
-                                }
-                                hits.push(hit);
-                            }
-                            if let Some(stun) = stun {
-                                self.apply_actor_stun(impact.entity, context.tick, stun.ticks);
-                            }
-                            if let Some(effect_guid) = effect_guid {
-                                self.apply_projectile_status_effect(
-                                    effect_guid,
-                                    owner.entity,
-                                    impact.entity,
-                                    false,
-                                    context.tick,
-                                );
-                            }
-                            continue;
-                        }
-                        if let Some(hit) =
-                            self.apply_bot_impact(owner.entity, launch_frame, context, impact)?
-                        {
-                            record_projectile_hit(&mut self.services_mut().scoreboard);
-                            if hit.notices[1].is_some() {
-                                killed_in_tick.push(impact.entity);
-                            }
-                            if let Some(stun) = stun {
-                                if let Some(state) = self.state_mut(impact.entity)? {
-                                    let mut control_allowed = true;
-                                    let reaction =
-                                        hit_effect.filter(|_| !state.bot.dead).and_then(|caller| {
-                                            state
-                                                .enemy
-                                                .as_mut()
-                                                .filter(|enemy| enemy.fault.is_none())
-                                                .map(|enemy| (caller, enemy))
-                                        });
-                                    if let Some((caller, enemy)) = reaction {
-                                        match enemy.scripts.apply_legacy_projectile_control(
-                                            &enemy.graphs,
-                                            &enemy.binding,
-                                            caller,
-                                        ) {
-                                            Ok(allowed) => control_allowed = allowed,
-                                            Err(error) => {
-                                                control_allowed = false;
-                                                enemy.halt(&mut state.bot, error);
-                                            }
-                                        }
-                                    }
-                                    if control_allowed {
-                                        state.bot.stun_for(context.tick, stun.ticks);
-                                    }
-                                }
-                            }
-                            if let Some(effect_guid) = effect_guid {
-                                self.apply_projectile_status_effect(
-                                    effect_guid,
-                                    owner.entity,
-                                    impact.entity,
-                                    false,
-                                    context.tick,
-                                );
-                            }
-                            hits.push(hit);
-                        }
-                    }
-                    outcomes.push(FlightOutcome::Ended {
-                        token,
-                        travelled: end.travelled,
-                        impact: end.impact,
-                    });
-                }
-                // A query exceeding the bounded ray budget cancels only this
-                // flight. Broken geometry and ECS ownership are room faults.
-                Err(error) => {
-                    #[cfg(feature = "inspector")]
-                    crate::owner_trace::playtest(format_args!(
-                        "projectile event=failed peer={connection} owner={:08x} token={token:?} tick={} reason={error:?}",
-                        owner.entity, context.tick
-                    ));
-                    if matches!(error, IndexError::RayTraversalLimit) {
-                        outcomes.push(FlightOutcome::Failed(token));
-                    } else {
-                        return Err(error.into());
-                    }
-                }
-            }
-            self.complete_observed_projectile(
-                entity,
-                context.tick,
-                completed_impact,
-                completed_point,
-            );
-            if let Some(wire) = self
-                .world
-                .get::<ServerProjectileWireComponent>(entity)
-                .map(|w| w.0)
-            {
-                self.events_mut().retired_enemies.push(wire);
-            }
-            if !self.world.despawn(entity) {
-                return Err(CombatError::MissingFlight { connection, entity });
-            }
-        }
-        Ok((outcomes, hits))
     }
 }

@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "case_id": "timed-point-guidance",
+  "target_build": 104319,
+  "source": "104319 timed mode objective dispatch and the original mode announcer",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "rooms": [
+      { "map": "0x08000000000000D4", "mode": "0x0230000000000016", "name": "Hybrid", "has_point_b": false },
+      { "map": "0x0800000000000165", "mode": "0x0230000000000014", "name": "Assault", "has_point_b": true }
+    ]
+  },
+  "expected": {
+    "message": "0x0240000000000120",
+    "parameter_id": "0x0A40000000000055",
+    "wait_ms": 100,
+    "point_a": { "parameter": 1, "state": 23, "remote": 2 },
+    "point_b": { "parameter": 2, "state": 21, "remote": 1 },
+    "retired_lines": ["0x05F5", "0x05F8", "0x05F6", "0x05FA"]
+  }
+}

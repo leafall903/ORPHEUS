@@ -4,6 +4,8 @@
 //! `InteractivePropRuntime`, `DynamicBarrierRegistry`, and `RoomVoiceRouter`) are strictly
 //! data-driven with zero map/hero/prop GUID hardcoding.
 
+mod spline_motion;
+
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use orpheus_statescript::script_wire::Value;
@@ -145,6 +147,17 @@ pub fn rotate_vec(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
 
 pub fn unrotate_vec(q: [f64; 4], v: [f64; 3]) -> [f64; 3] {
     rotate_vec([-q[0], -q[1], -q[2], q[3]], v)
+}
+
+pub(crate) fn placement_movement(position: [f64; 3], rotation: [f64; 4]) -> crate::world::Movement {
+    let [x, y, z] = rotate_vec(rotation, [0.0, 0.0, 1.0]);
+    let units = 65536.0 / std::f64::consts::TAU;
+    crate::world::Movement {
+        position,
+        yaw: i32::from((x.atan2(z) * units).round_ties_even() as i32 as i16),
+        body_pitch: ((-y).atan2(x.hypot(z)) * units).round_ties_even() as i32,
+        ..Default::default()
+    }
 }
 
 pub fn quat_mul(a: [f64; 4], b: [f64; 4]) -> [f64; 4] {
@@ -349,6 +362,29 @@ pub struct SplineStepEvents {
     pub reached_checkpoints: Vec<u32>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct RailCommand {
+    pub(crate) speed: f64,
+    pub(crate) start: f64,
+}
+
+pub(crate) struct RailCommands {
+    pub(crate) player: Option<RailCommand>,
+    pub(crate) automatic_speed: Option<f64>,
+    pub(crate) retreat: RailRetreat,
+}
+
+pub(crate) enum RailRetreat {
+    Compatibility,
+    Authored(Option<RailCommand>),
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum RailDrive {
+    Player,
+    Automatic,
+}
+
 #[derive(Clone, Debug, PartialEq)]
 pub struct SplineMover {
     pub track: SplineTrack,
@@ -478,106 +514,37 @@ impl SplineMover {
     }
 
     pub fn step_sampled(&mut self, now: f64, end: f64) -> SplineStepEvents {
-        let mut events = SplineStepEvents {
-            open_gates: Vec::new(),
-            close_gates: Vec::new(),
-            gate_impact_at: None,
-            reached_checkpoints: Vec::new(),
-        };
-        let prev_distance = self.distance;
-        let elapsed = (now.min(end) - self.last_update.max(self.route_wait_until)).max(0.0);
-        let route_driving = prev_distance < self.route_drive_end;
-        let auto_end = self.auto_drive_end.max(self.route_drive_end);
-        let auto_driving = prev_distance < auto_end;
-        self.last_step_scripted = auto_driving || now < self.route_wait_until || route_driving;
-        let mut push_dist = 0.0;
-
-        if auto_driving && elapsed > 0.0 {
-            push_dist = (elapsed * self.curve.auto_drive_speed * self.curve.speed_scale)
-                .min((auto_end - prev_distance).max(0.0));
-            self.last_attacker = now;
-        } else if now < self.route_wait_until {
-            self.last_attacker = now;
-        } else if !self.pushers.is_empty() && now < end {
-            self.last_attacker = now;
-            if self.blockers.is_empty() {
-                let count = self.pushers.len().min(3);
-                push_dist = elapsed * self.curve.speeds[count] * self.curve.speed_scale;
-            }
-        } else if now > self.last_attacker + self.curve.rollback_delay {
-            let rb_dt = elapsed.min(now - self.last_attacker - self.curve.rollback_delay);
-            let floor = self.rollback_floor.max(self.route_rollback_floor);
-            self.distance = (self.distance
-                - rb_dt * self.curve.rollback_speed * self.curve.speed_scale)
-                .max(floor);
-        }
-
-        self.last_update = now;
-        if push_dist > 0.0 {
-            let mut dest = (self.distance + push_dist).min(self.track.total_length);
-            while self.next_route_event < self.track.nodes.len() {
-                let marker = self.track.node_distances[self.next_route_event];
-                if dest + 1e-9 < marker {
-                    break;
-                }
-                let node = &self.track.nodes[self.next_route_event];
-                self.next_route_event += 1;
-                if let Some(tag) = node.open_gate {
-                    events.open_gates.push((tag, node.wait_seconds));
-                }
-                if let Some(tag) = node.close_gate {
-                    events.close_gates.push(tag);
-                    self.route_rollback_floor = self.route_rollback_floor.max(marker);
-                }
-                if node.gate_impact {
-                    events.gate_impact_at = Some(now);
-                }
-                if let Some(idx) = node.auto_drive_to {
-                    if let Some(&target_d) = self.track.node_distances.get(idx) {
-                        self.route_drive_end = target_d;
-                    }
-                }
-                if node.wait_seconds > 0.0 || node.auto_drive_to.is_some() {
-                    self.route_wait_until = now + node.wait_seconds;
-                    dest = marker;
-                    break;
-                }
-            }
-            for (idx, node) in self.track.nodes.iter().enumerate() {
-                if let Some(cp) = node.checkpoint {
-                    let marker = self.track.node_distances[idx];
-                    if prev_distance + 1e-9 < marker && dest + 1e-9 >= marker {
-                        self.rollback_floor = self.rollback_floor.max(marker);
-                        events.reached_checkpoints.push(cp);
-                    }
-                }
-            }
-            self.distance = dest;
-            if self.active_auto_drive && self.distance >= self.auto_drive_end {
-                self.active_auto_drive = false;
-                self.rollback_floor = self.rollback_floor.max(self.auto_drive_end);
-            }
-            if route_driving && self.distance >= self.route_drive_end {
-                self.route_rollback_floor = self.route_rollback_floor.max(self.route_drive_end);
-            }
-        }
-
-        self.speed = if elapsed > 0.0 {
-            (self.distance - prev_distance) / elapsed
-        } else {
-            0.0
-        };
-        if now < self.route_wait_until || route_driving && self.distance >= self.route_drive_end {
-            self.speed = 0.0;
-        }
-        self.direction = if self.distance > prev_distance + 1e-9 {
-            1
-        } else if self.distance + 1e-9 < prev_distance {
-            -1
-        } else {
-            0
-        };
+        let Ok(events) = self.step_with_rail_commands(
+            now,
+            end,
+            self.compatibility_rail_commands(),
+            |_, _, _| Ok::<_, std::convert::Infallible>(None),
+        );
+        self.commit_checkpoints(&events.reached_checkpoints);
         events
+    }
+
+    pub(crate) fn commit_checkpoints(&mut self, checkpoints: &[u32]) {
+        for (index, node) in self.track.nodes.iter().enumerate() {
+            if node.checkpoint.is_some_and(|id| checkpoints.contains(&id)) {
+                self.rollback_floor = self.rollback_floor.max(self.track.node_distances[index]);
+            }
+        }
+    }
+
+    pub(crate) fn compatibility_rail_commands(&self) -> RailCommands {
+        RailCommands {
+            player: (!self.pushers.is_empty()).then(|| RailCommand {
+                speed: self.curve.speeds[self.pushers.len().min(3)] * self.curve.speed_scale,
+                start: if self.blockers.is_empty() {
+                    f64::NEG_INFINITY
+                } else {
+                    f64::INFINITY
+                },
+            }),
+            automatic_speed: Some(self.curve.auto_drive_speed * self.curve.speed_scale),
+            retreat: RailRetreat::Compatibility,
+        }
     }
 }
 
@@ -1108,6 +1075,7 @@ impl BarrierEntry {
 pub struct DynamicBarrierRegistry {
     pub entries: Vec<BarrierEntry>,
     pub gate_commands: BTreeMap<u32, RouteGateCommand>,
+    pub(crate) scripted_gate_passability: BTreeMap<u32, bool>,
     pub debris_started: BTreeMap<u32, f64>,
     pub debris_seconds: f64,
 }
@@ -1117,6 +1085,7 @@ impl DynamicBarrierRegistry {
         Self {
             entries,
             gate_commands: BTreeMap::new(),
+            scripted_gate_passability: BTreeMap::new(),
             debris_started: BTreeMap::new(),
             debris_seconds: 3.0,
         }
@@ -1151,6 +1120,9 @@ impl DynamicBarrierRegistry {
         stage: usize,
         is_active_or_unlocked: bool,
     ) -> bool {
+        if let Some(&passable) = self.scripted_gate_passability.get(&entity) {
+            return passable;
+        }
         if let Some(cmd) = self.gate_commands.get(&entity) {
             return cmd.opened == (now >= cmd.collision_at);
         }
@@ -1160,7 +1132,9 @@ impl DynamicBarrierRegistry {
     pub fn request_route_gate(&mut self, tag: u32, opened: bool, now: f64, wait: f64) -> bool {
         let mut changed = false;
         for entry in &self.entries {
-            if entry.gate_tag != Some(tag) {
+            if entry.gate_tag != Some(tag)
+                || self.scripted_gate_passability.contains_key(&entry.entity)
+            {
                 continue;
             }
             let currently_open = self

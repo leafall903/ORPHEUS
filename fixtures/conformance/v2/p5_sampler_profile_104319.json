@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "build": 104319,
+  "calibration_status": "uncalibrated_template",
+  "sample_hz": 62,
+  "pe_time_date_stamp": null,
+  "pe_size_of_image": null,
+  "g2_pos_chain": null,
+  "g2_vel_chain": null,
+  "g3_reticle_chain": null,
+  "notes": "P5 passive read-only template. Offsets remain null until empirically calibrated against a live Overwatch.exe (104319) session."
+}

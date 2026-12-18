@@ -218,6 +218,16 @@ impl VelocityChange {
         )
     }
 
+    pub fn is_post_vector_cap_op(self) -> bool {
+        matches!(
+            self,
+            Self::CapAxisSpeed {
+                axis: VelocityAxis::VerticalUp,
+                ..
+            }
+        )
+    }
+
     pub fn valid(self) -> bool {
         match self {
             Self::Delta(delta) | Self::Impulse(delta) | Self::SetVelocity(delta) => {

@@ -158,6 +158,8 @@ pub fn ensure_pack_with_progress(
     pack: &Path,
     sink: &dyn ProgressSink,
 ) -> Result<()> {
+    let normalized = normalize_install_candidate(install).unwrap_or_else(|| install.to_path_buf());
+    let install = normalized.as_path();
     let expected = stamp(install, locale)?;
     let is_current = |dir: &Path| {
         dir.join(MANIFEST).is_file()
@@ -201,6 +203,8 @@ pub fn ensure_pack_auto_with_progress(
     pack: &Path,
     sink: &dyn ProgressSink,
 ) -> Result<PackStatus> {
+    let normalized = normalize_install_candidate(install).unwrap_or_else(|| install.to_path_buf());
+    let install = normalized.as_path();
     let (version, key) = read_build_identity(install)?;
     if let Some((locale, speech_locale)) =
         matches_current_stamp(pack, &version, &key, preferred_locale)

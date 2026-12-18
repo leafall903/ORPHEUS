@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "case_id": "custom-assembly-seat-lifecycle-v1",
+  "target_build": "104319",
+  "source": "104319 controller shared selection 940 and picker assembly subscription with synthetic seats, hero choices, packet loss and replacement admission.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "hero": "0x02E000000000006E",
+    "team_sizes": [2, 2],
+    "new_team": 1,
+    "new_seat": 1
+  },
+  "expected": {
+    "seat_components": [26, 74, 44, 75],
+    "refresh_first_frame": 0,
+    "hero_selection_open": true,
+    "assembling": true,
+    "readmitted_controller_span": 1
+  }
+}

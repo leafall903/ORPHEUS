@@ -47,7 +47,6 @@ mod tests;
 
 const HUD_HEALTH: u32 = 1732;
 const RESET_MESSAGE: u64 = 0x0240_0000_0000_0013;
-const HEALED_MESSAGE: u64 = 0x0240_0000_0000_003e;
 const RESURRECTED_MESSAGE: u64 = 0x0240_0000_0000_006b;
 const HELLO_MESSAGE: u64 = 0x0240_0000_0000_0b9c;
 const YAW_UNITS: f64 = 65_536.0;
@@ -60,5 +59,6 @@ pub(crate) struct StockBotCatalog {
     pub(crate) anim_timing: Option<Arc<crate::anim_timing::AnimationTiming>>,
 }
 
+mod nameplate;
 mod script;
 pub(in crate::game_combat) use script::{BodyEntry, StockBotScript};

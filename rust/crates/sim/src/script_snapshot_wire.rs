@@ -32,8 +32,11 @@ pub struct CountdownFrame {
 
 mod arming;
 mod encode;
+mod owner_volley;
+
 pub(crate) use arming::ArmingEffects;
 pub(crate) use arming::{inactive_gate, initial_operand, runs_at_creation};
+use owner_volley::{OwnerVolley, OwnerVolleyState};
 #[cfg(test)]
 pub(crate) mod identity_test_reader;
 mod projection;
@@ -57,7 +60,8 @@ pub const FIXTURE_CODECS: &str = r#"{"classes":{
     "12340003":{"name":"STU_37D754C8","codec":"subscript","stec":false,"status":"VERIFIED",
         "layout":[{"op":"if","c":"H","then":[{"op":"w_u16","f":"child"},{"op":"bits","f":"flag","n":1}],"else":[]}]},
     "12340004":{"name":"STUStatescriptStateGameMessageEntry","codec":"message","stec":false,"status":"VERIFIED",
-        "layout":[{"op":"if","c":"H","then":[{"op":"bits","f":"has_sender","n":1}],"else":[]},
+        "layout":[{"op":"if","c":"H","then":[{"op":"bits","f":"has_sender","n":1},
+                  {"op":"if","c":"has_sender","then":[{"op":"bits","f":"sender_kind","n":1},{"op":"var_b","f":"sender"}],"else":[]}],"else":[]},
                   {"op":"bits","f":"stacked","n":1}]},
     "12340005":{"name":"STUStatescriptStateWait","codec":"none","stec":false,"status":"VERIFIED","layout":[]},
     "594C2D80":{"name":"STUStatescriptStateStack","codec":"stack","stec":false,"status":"VERIFIED",
@@ -115,6 +119,7 @@ pub struct ProjectedSnapshot {
     pub(super) entity: u32,
     pub(super) view: View,
     pub(super) entity_exclusions: BTreeSet<u32>,
+    pub(super) default_health_exclusion: bool,
     pub(super) variables: ProjectedVariables,
     pub(super) instances: BTreeMap<u16, Arc<ProjectedInstance>>,
     pub(super) callout: u32,
@@ -122,7 +127,51 @@ pub struct ProjectedSnapshot {
     pub(super) emit_events: bool,
 }
 
+fn map_entity_value(value: &mut Value, resolve: &impl Fn(u32) -> Option<u32>) {
+    match value {
+        Value::Entity(id) => {
+            if let Some(alias) = resolve(*id) {
+                *id = alias;
+            }
+        }
+        Value::Array(items) => {
+            for item in items {
+                map_entity_value(item, resolve);
+            }
+        }
+        Value::Map(items) => {
+            for (key, item) in items {
+                map_entity_value(key, resolve);
+                map_entity_value(item, resolve);
+            }
+        }
+        Value::IdentifierMap(map) => {
+            for item in map.values_mut() {
+                map_entity_value(item, resolve);
+            }
+        }
+        _ => {}
+    }
+}
+
 impl FrozenVolley {
+    /// Compare a captured launch against the peer's projected inputs without
+    /// changing the authoritative memento used by other peers or later retries.
+    pub(crate) fn map_entity_references(&mut self, resolve: impl Fn(u32) -> Option<u32>) {
+        fn state(state: &mut ProjectedState, resolve: &impl Fn(u32) -> Option<u32>) {
+            for value in state.payload.values_mut() {
+                map_entity_value(value, resolve);
+            }
+        }
+        state(&mut self.state, &resolve);
+        for (_, extra) in &mut self.extra_states {
+            state(extra, &resolve);
+        }
+        for (_, value) in &mut self.presentation {
+            map_entity_value(value, &resolve);
+        }
+    }
+
     pub(crate) fn presentation_keys(&self) -> impl Iterator<Item = (u16, u32)> + '_ {
         self.presentation.iter().map(|(variable, _)| {
             let owner = match variable.scope {
@@ -135,11 +184,87 @@ impl FrozenVolley {
 }
 
 impl ProjectedSnapshot {
+    /// Remove specific script instance IDs (e.g. caster-team-only aura visuals hidden from enemies).
+    pub(crate) fn remove_instances(&mut self, hidden: &[u16]) {
+        for id in hidden {
+            self.instances.remove(id);
+        }
+    }
+
+    /// Overlay `var 8807 = true` on `PRACTICE_NAMEPLATE` instances for an attacker
+    /// whose 5s damage nameplate timer is active.
+    pub(crate) fn set_practice_nameplate_visible(&mut self, visible: bool) {
+        if !visible {
+            return;
+        }
+        for instance in self.instances.values_mut() {
+            if instance.graph == Self::PRACTICE_NAMEPLATE {
+                let inst = Arc::make_mut(instance);
+                inst.variables.values.insert(8807, Value::Bool(true));
+            }
+        }
+    }
+
+    /// Rewrite only typed entity references for this peer. Authoritative VM
+    /// identities and non-entity values are not changed.
+    pub(crate) fn map_entity_references(&mut self, resolve: impl Fn(u32) -> Option<u32>) {
+        for value in self.variables.values.values_mut() {
+            map_entity_value(value, &resolve);
+        }
+        for instance in self.instances.values_mut() {
+            let instance = Arc::make_mut(instance);
+            for value in instance.variables.values.values_mut() {
+                map_entity_value(value, &resolve);
+            }
+            for state in instance.states.values_mut() {
+                for value in state.payload.values_mut() {
+                    map_entity_value(value, &resolve);
+                }
+            }
+        }
+        for action in &mut self.callouts {
+            for value in action.values.values_mut() {
+                map_entity_value(value, &resolve);
+            }
+        }
+    }
+
+    pub(crate) fn preserve_pulse_delivery(&mut self, id: u16, previous: Option<&Self>) {
+        let Some(instance) = self.instances.get_mut(&id) else {
+            return;
+        };
+        for (&raw, state) in &mut Arc::make_mut(instance).states {
+            if let Some(prior) = previous
+                .and_then(|view| view.state_payload(id, raw))
+                .filter(|prior| prior.get("count") == state.payload.get("count"))
+            {
+                state.payload.clone_from(prior);
+            } else if previous.is_none() {
+                state.payload.insert("fresh".into(), Value::Bool(false));
+            }
+        }
+    }
+
+    /// Bind the projectile's own script to the same native entity its peer sees.
+    pub(crate) fn rebind_entity(&mut self, entity: u32) {
+        let from = self.entity;
+        self.entity = entity;
+        self.map_entity_references(|id| (id == from).then_some(entity));
+    }
+
+    pub(crate) fn skip_past_actions(&mut self) {
+        if let Some(action) = self.callouts.last() {
+            self.callout = self.callout.max(action.callout.serial);
+        }
+        self.callouts.clear();
+    }
+
     pub(crate) fn scene(entity: u32, values: Variables) -> Self {
         Self {
             entity,
             view: View::Observer,
             entity_exclusions: BTreeSet::new(),
+            default_health_exclusion: false,
             variables: ProjectedVariables {
                 values,
                 ..Default::default()
@@ -148,6 +273,65 @@ impl ProjectedSnapshot {
             callout: 0,
             callouts: Vec::new(),
             emit_events: false,
+        }
+    }
+
+    /// Re-key a shared deployed-actor baseline onto the entity wire this
+    /// viewer acknowledged: the room may have handed the actor's identity to
+    /// the creator's own projectile wire (or an observed-batch wire), so the
+    /// projection is authored once against the server wire and re-keyed per
+    /// viewer. References the actor itself owned in its variables follow the
+    /// re-key; every other identity was authored room-global and stays.
+    pub(crate) fn for_scene_entity(&self, entity: u32) -> Self {
+        let mut clone = self.clone();
+        if entity == clone.entity {
+            return clone;
+        }
+        let previous = std::mem::replace(&mut clone.entity, entity);
+        clone.resolve_entity_values(&|wire| if wire == previous { entity } else { wire });
+        clone
+    }
+
+    /// Rewrite every entity reference in the projected values through a
+    /// viewer-local identity resolver. Used when a snapshot names a
+    /// server-owned actor whose identity the viewer acknowledged under a
+    /// different wire (the projectile-to-actor handoff); the resolver
+    /// collapses unknown wires to zero, the same neutral value an entity
+    /// reference the viewer cannot see carries.
+    pub(crate) fn resolve_entity_values(&mut self, resolve: &impl Fn(u32) -> u32) {
+        fn apply(value: &mut crate::script_wire::Value, resolve: &impl Fn(u32) -> u32) {
+            match value {
+                crate::script_wire::Value::Entity(entity) => *entity = resolve(*entity),
+                crate::script_wire::Value::Array(values) => {
+                    for value in values {
+                        apply(value, resolve);
+                    }
+                }
+                crate::script_wire::Value::Map(entries) => {
+                    for (key, value) in entries {
+                        apply(key, resolve);
+                        apply(value, resolve);
+                    }
+                }
+                _ => {}
+            }
+        }
+        for value in self.variables.values.values_mut() {
+            apply(value, resolve);
+        }
+        for instance in self.instances.values_mut() {
+            let instance = Arc::make_mut(instance);
+            // A viewer-local projection is not a reusable source projection:
+            // the mapping can change without an authored instance revision.
+            instance.revision = 0;
+            for value in instance.variables.values.values_mut() {
+                apply(value, resolve);
+            }
+        }
+        for action in &mut self.callouts {
+            for value in action.values.values_mut() {
+                apply(value, resolve);
+            }
         }
     }
 
@@ -232,6 +416,13 @@ impl ProjectedSnapshot {
 
     pub(crate) fn state_payload(&self, instance: u16, state: u16) -> Option<&StatePayload> {
         Some(&self.instances.get(&instance)?.states.get(&state)?.payload)
+    }
+
+    /// One entity-scoped projected value, used by per-viewer identity checks
+    /// on deployed-actor baselines and sender references.
+    #[cfg(test)]
+    pub(crate) fn entity_variable(&self, variable: u32) -> Option<&crate::script_wire::Value> {
+        self.variables.values.get(&variable)
     }
 
     pub fn acknowledged_callout(&self) -> u32 {
@@ -426,12 +617,16 @@ impl ProjectedSnapshot {
                 })
                 .collect(),
             extra_states,
+            owner: None,
         })
     }
 
     pub(crate) fn retain_volley(&mut self, volley: &FrozenVolley) -> bool {
         if self.entity != volley.event.entity {
             return false;
+        }
+        if self.view == View::Owner {
+            return self.retain_owner_volley(volley);
         }
         if let Some(instance) = self
             .instances
@@ -462,6 +657,9 @@ impl ProjectedSnapshot {
     }
 
     pub(crate) fn has_volley(&self, volley: &FrozenVolley) -> bool {
+        if self.view == View::Owner {
+            return self.entity == volley.event.entity && self.has_owner_volley(volley);
+        }
         let event = volley.event;
         self.entity == event.entity
             && self
@@ -569,6 +767,16 @@ impl ProjectedSnapshot {
     }
 }
 
+pub(crate) fn client_pulse_payload(count: u8, fresh_at: Option<u64>, now_ms: u64) -> StatePayload {
+    StatePayload::from([
+        ("count".into(), Value::Integer(i64::from(count))),
+        (
+            "fresh".into(),
+            Value::Bool(fresh_at.is_some_and(|at| now_ms.saturating_sub(at) <= 500)),
+        ),
+    ])
+}
+
 #[derive(Clone, Debug)]
 pub struct FrozenVolley {
     pub(crate) event: ShotEvent,
@@ -577,6 +785,7 @@ pub struct FrozenVolley {
     state: ProjectedState,
     presentation: Vec<(Variable, Value)>,
     extra_states: Vec<(u16, ProjectedState)>,
+    owner: Option<OwnerVolley>,
 }
 
 #[derive(Clone, Debug)]

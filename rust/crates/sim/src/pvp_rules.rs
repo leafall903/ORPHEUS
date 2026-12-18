@@ -15,6 +15,21 @@ pub const MODE_ESCORT: u64 = 0x0230_0000_0000_0015;
 pub const MODE_ASSAULT: u64 = 0x0230_0000_0000_0014;
 pub const MODE_HYBRID: u64 = 0x0230_0000_0000_0016;
 pub const MODE_CONTROL: u64 = 0x0230_0000_0000_0017;
+pub const MODE_ELIMINATION: u64 = 0x0230_0000_0000_001c;
+pub const MODE_TDM: u64 = 0x0230_0000_0000_001d;
+pub const MODE_FFA: u64 = 0x0230_0000_0000_001e;
+pub const MODE_CTF: u64 = 0x0230_0000_0000_0021;
+
+pub const DEATHMATCH_SCORE_TO_WIN_TDM: i32 = 30;
+pub const DEATHMATCH_SCORE_TO_WIN_FFA: i32 = 20;
+pub const DEATHMATCH_SECONDS: f64 = 600.0;
+pub const ELIMINATION_ROUNDS_TO_WIN: u8 = 3;
+pub const ELIMINATION_ROUND_SECONDS: f64 = 90.0;
+pub const ELIMINATION_TIEBREAKER_SECONDS: f64 = 45.0;
+pub const CTF_CAPTURES_TO_WIN: u8 = 3;
+pub const CTF_MATCH_SECONDS: f64 = 480.0;
+pub const CTF_RETURN_SECONDS: f64 = 4.0;
+pub const CTF_PICKUP_DELAY_SECONDS: f64 = 1.0;
 
 pub const SETTING_START_MODE: u32 = 9672;
 pub const START_IMMEDIATELY: u32 = 9673;
@@ -26,14 +41,12 @@ pub const SETTING_CAPTURE_SPEED: u32 = 9518;
 pub const SETTING_CONTROL_SCORE_SPEED: u32 = 9519;
 pub const SETTING_PAYLOAD_SPEED: u32 = 9520;
 pub const SETTING_CONTROL_SCORE_TO_WIN: u32 = 8853;
-pub const SETTING_CONTROL_VALID_POINTS: u32 = 9545;
 
 pub const SETUP_SECONDS: f64 = 45.0;
 pub const CONTROL_SETUP_SECONDS: f64 = 30.0;
 pub const CONTROL_UNLOCK_SECONDS: f64 = 30.0;
 pub const CONTROL_ROUND_SUMMARY_DELAY: f64 = 7.0;
 pub const CONTROL_INTERMISSION_SECONDS: f64 = 8.0;
-pub const CONTROL_ROUND_END_MOVEMENT_SCALE: f64 = 0.375;
 pub const OVERTIME_SECONDS: f64 = 5.0;
 const OVERTIME_TOUCH_SECONDS: f64 = 3.0;
 const OVERTIME_DECAY_DELAY: f64 = 15.0;
@@ -41,7 +54,6 @@ const OVERTIME_DECAY_SECONDS: f64 = 15.0;
 const OVERTIME_MIN_FRACTION: f64 = 0.3;
 pub const CAPTURE_DECAY_DELAY: f64 = 5.0;
 pub const CAPTURE_RATES: [f64; 3] = [1.0, 1.5, 2.0];
-pub const FINISH_WARNING_DISTANCE: f64 = 15.0;
 
 /// The authored objective overtime window and the fuse it arms.
 #[derive(Clone, Debug, Default)]
@@ -96,6 +108,7 @@ impl OvertimeFuse {
 pub struct ControlRuleSettings {
     pub capture_scale_bits: Option<u32>,
     pub score_scale_bits: Option<u32>,
+    /// Direct compatibility input. Custom room settings are bound by the mode graph.
     pub fixed_stage: Option<usize>,
     pub points_to_win: Option<u32>,
 }
@@ -120,6 +133,44 @@ pub struct CustomModeRules {
 impl CustomModeRules {
     fn rows(&self) -> impl Iterator<Item = &SettingRow> {
         self.map_overrides.iter().chain(self.mode_overrides.iter())
+    }
+
+    pub(crate) fn identifier_override(
+        &self,
+        id: u32,
+        mut accepts: impl FnMut(u64) -> bool,
+    ) -> Option<u64> {
+        self.rows()
+            .filter(|row| row.id == id && row.value_type == 3 && row.raw != 0)
+            .map(|row| setting_identifier(row.raw))
+            .find(|&identifier| accepts(identifier))
+    }
+
+    pub(crate) fn apply_mode_variables(&self, variables: &mut crate::script_wire::Variables) {
+        use crate::script_wire::Value;
+
+        for (&id, value) in variables.iter_mut() {
+            if let Some(replacement) =
+                self.rows().filter(|row| row.id == id).find_map(|row| {
+                    match (&*value, row.value_type, row.raw) {
+                        (Value::Bool(_), 0, raw @ 0..=1) => Some(Value::Bool(raw != 0)),
+                        (Value::Integer(_), 1, raw) => Some(Value::Integer(i64::from(raw as i32))),
+                        (Value::Float(_), 1 | 2, raw) => {
+                            let number = f32::from_bits(raw);
+                            number
+                                .is_finite()
+                                .then_some(Value::Float(f64::from(number)))
+                        }
+                        (Value::Asset(_), 3, raw) if raw != 0 => {
+                            Some(Value::Asset(setting_identifier(raw)))
+                        }
+                        _ => None,
+                    }
+                })
+            {
+                *value = replacement;
+            }
+        }
     }
 
     pub fn start_mode(&self) -> u32 {
@@ -151,7 +202,6 @@ impl CustomModeRules {
 
     pub fn control_settings(&self) -> ControlRuleSettings {
         let mut out = ControlRuleSettings::default();
-        let mut picked_valid_points = false;
         for row in self.rows() {
             match row.id {
                 SETTING_CAPTURE_SPEED if matches!(row.value_type, 1 | 2) => {
@@ -165,19 +215,6 @@ impl CustomModeRules {
                     if (0.1..=5.0).contains(&rate) && out.score_scale_bits.is_none() {
                         out.score_scale_bits = Some(row.raw);
                     }
-                }
-                SETTING_CONTROL_VALID_POINTS
-                    if row.value_type == 3
-                        && !picked_valid_points
-                        && (0x2576..=0x2579).contains(&row.raw) =>
-                {
-                    picked_valid_points = true;
-                    out.fixed_stage = match row.raw {
-                        0x2577 => Some(0),
-                        0x2578 => Some(1),
-                        0x2579 => Some(2),
-                        _ => None,
-                    };
                 }
                 SETTING_CONTROL_SCORE_TO_WIN
                     if row.value_type == 1
@@ -203,6 +240,10 @@ impl CustomModeRules {
     pub const fn practice_start_automatically() -> bool {
         true
     }
+}
+
+fn setting_identifier(raw: u32) -> u64 {
+    0x0d80_0000_0000_0000 | u64::from(raw)
 }
 
 pub struct CustomMatchStart {

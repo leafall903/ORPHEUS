@@ -1,4 +1,5 @@
 use super::*;
+pub mod profiles;
 
 #[derive(Debug, Deserialize)]
 pub struct GraphBinding {
@@ -14,6 +15,21 @@ pub struct GraphBinding {
 pub struct ProjectileDefinition {
     pub graphs: Vec<GraphBinding>,
     pub components: BTreeSet<String>,
+    #[serde(default)]
+    pub raycast_receiver: Option<RaycastReceiver>,
+}
+
+/// Authored configuration for a model with a single root-attached rigid sphere.
+#[derive(Debug, Deserialize)]
+pub struct RigidSphere {
+    pub model: u64,
+    pub contact_set: Option<u64>,
+    pub collision_mask: u16,
+    pub center: [f64; 3],
+    pub radius: f64,
+    /// Raw holder values keyed by their STU field hash.
+    pub holder: BTreeMap<String, f64>,
+    pub root_hardpoints: BTreeMap<u64, [f64; 3]>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -47,8 +63,32 @@ pub struct Body {
     /// Sorted STU component class names from `.003` `m_componentMap`.
     #[serde(default)]
     pub components: BTreeSet<String>,
+    /// Native character mover was extracted alongside this definition.
+    #[serde(default)]
+    pub character_mover: bool,
+    /// Native model receiver geometry, independent of health and script roots.
+    #[serde(default)]
+    pub raycast_receiver: Option<RaycastReceiver>,
+    #[serde(default)]
+    pub rigid_sphere: Option<RigidSphere>,
     #[serde(default, deserialize_with = "body_model_hardpoints")]
     model_hardpoints: ModelHardpointsBySkin,
+    #[serde(default, deserialize_with = "profiles::deserialize_u32_bool_map")]
+    pub boolean_settings: BTreeMap<u32, bool>,
+    #[serde(default, deserialize_with = "profiles::deserialize_u32_f64_map")]
+    pub numeric_settings: BTreeMap<u32, f64>,
+    #[serde(default)]
+    pub critical_profile: Option<String>,
+    #[serde(default)]
+    pub default_scale: Option<f64>,
+    #[serde(default)]
+    pub skin_override_supported: bool,
+    #[serde(default)]
+    pub mover_capsule: Option<[f64; 2]>,
+    #[serde(default)]
+    pub model_flags: u8,
+    #[serde(default)]
+    pub pet_component_absent: Option<bool>,
 }
 
 impl Body {
@@ -74,6 +114,7 @@ impl Body {
 pub enum ModeValue {
     Bool(bool),
     Integer(i64),
+    Float(u32),
     Asset(u64),
 }
 
@@ -477,6 +518,30 @@ pub(super) fn compile_directed_numeric_messages(
     Ok(())
 }
 
+/// Effects continued by an authored projectile definition after its initial flight.
+#[derive(Clone, Copy, Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ProjectileField {
+    Reveal {
+        duration: f64,
+        radius: f64,
+        effect: u64,
+    },
+    Travel {
+        duration: f64,
+        radius: f64,
+        entity: u64,
+        graph: u32,
+        speed: f64,
+        segments: u8,
+        spacing: f64,
+        core_scale: f64,
+        forward_gate: f64,
+        core_damage: f64,
+        outer_damage: f64,
+    },
+}
+
 #[derive(Deserialize)]
 pub(super) struct Bundle {
     version: u32,
@@ -495,11 +560,17 @@ pub(super) struct Bundle {
     #[serde(default)]
     persistent_projectiles: BTreeMap<String, ProjectileDefinition>,
     #[serde(default)]
+    projectile_fields: BTreeMap<String, ProjectileField>,
+    #[serde(default)]
     entities: BTreeMap<String, Body>,
     #[serde(default)]
     entity_mirror_components: BTreeMap<String, [bool; 2]>,
     #[serde(default)]
+    entity_component_flags: BTreeMap<String, u8>,
+    #[serde(default)]
     mode_variables: BTreeMap<String, BTreeMap<u32, Value>>,
+    #[serde(default)]
+    preset_mode_variables: BTreeMap<String, BTreeMap<String, BTreeMap<u32, Value>>>,
     #[serde(default)]
     mode_scripts: BTreeMap<String, ModeScripts>,
     #[serde(default)]
@@ -508,6 +579,12 @@ pub(super) struct Bundle {
     hero_ruleset_defaults: HeroRulesetDefaults,
     #[serde(default)]
     static_ray_profiles: BTreeMap<String, u16>,
+    #[serde(default)]
+    critical_profiles: BTreeMap<String, profiles::CriticalProfile>,
+    #[serde(default)]
+    static_sight_masks: BTreeMap<String, u16>,
+    #[serde(default)]
+    ray_receiver_catalog: ray_receivers::RawRayReceiverCatalog,
     #[serde(default)]
     junkenstein: EnemyCatalog,
     missing: Vec<u32>,
@@ -621,6 +698,99 @@ impl std::ops::Deref for GraphStore {
     }
 }
 
+/// CASC `.003` component flags that govern generic `OP_CREATE` movement and
+/// attachment policy without any entity-GUID hardcoding.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct EntityCreateComponents {
+    pub has_50ba775c: bool,
+    pub has_character_mover: bool,
+    pub has_contact_set: bool,
+    pub has_pet: bool,
+    pub has_skin_override: bool,
+}
+
+impl EntityCreateComponents {
+    pub const BIT_50BA775C: u8 = 1 << 0;
+    pub const BIT_CHARACTER_MOVER: u8 = 1 << 1;
+    pub const BIT_CONTACT_SET: u8 = 1 << 2;
+    pub const BIT_PET: u8 = 1 << 3;
+    pub const BIT_SKIN_OVERRIDE: u8 = 1 << 4;
+
+    pub const fn from_bits(bits: u8) -> Self {
+        Self {
+            has_50ba775c: bits & Self::BIT_50BA775C != 0,
+            has_character_mover: bits & Self::BIT_CHARACTER_MOVER != 0,
+            has_contact_set: bits & Self::BIT_CONTACT_SET != 0,
+            has_pet: bits & Self::BIT_PET != 0,
+            has_skin_override: bits & Self::BIT_SKIN_OVERRIDE != 0,
+        }
+    }
+
+    pub const fn to_bits(self) -> u8 {
+        (if self.has_50ba775c {
+            Self::BIT_50BA775C
+        } else {
+            0
+        }) | (if self.has_character_mover {
+            Self::BIT_CHARACTER_MOVER
+        } else {
+            0
+        }) | (if self.has_contact_set {
+            Self::BIT_CONTACT_SET
+        } else {
+            0
+        }) | (if self.has_pet { Self::BIT_PET } else { 0 })
+            | (if self.has_skin_override {
+                Self::BIT_SKIN_OVERRIDE
+            } else {
+                0
+            })
+    }
+
+    pub fn from_component_names<'a>(names: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut out = Self::default();
+        for name in names {
+            match name {
+                "STU_50BA775C" => out.has_50ba775c = true,
+                "STUCharacterMoverComponent" => out.has_character_mover = true,
+                "STUContactSetComponent" => out.has_contact_set = true,
+                "STUPetComponent" => out.has_pet = true,
+                "STU_F6AAC17F" => out.has_skin_override = true,
+                _ => {}
+            }
+        }
+        out
+    }
+
+    pub const fn merge(self, other: Self) -> Self {
+        Self {
+            has_50ba775c: self.has_50ba775c || other.has_50ba775c,
+            has_character_mover: self.has_character_mover || other.has_character_mover,
+            has_contact_set: self.has_contact_set || other.has_contact_set,
+            has_pet: self.has_pet || other.has_pet,
+            has_skin_override: self.has_skin_override || other.has_skin_override,
+        }
+    }
+
+    /// Entities carrying `STU_50BA775C` or `STUCharacterMoverComponent` require
+    /// `OP_CREATE` `WITH_MOVEMENT` (anchored to the current tick) so the retail
+    /// client initializes their mover/physics timeline at the spawn transform
+    /// rather than world origin `(0, 0, 0)`. Entities without either component
+    /// must not receive `WITH_MOVEMENT` when unattached.
+    pub const fn requires_create_movement(self) -> bool {
+        self.has_50ba775c || self.has_character_mover
+    }
+
+    /// Solid mover-driven deployables (`STUContactSetComponent` with
+    /// `STUPetComponent` and a mover/physics component) must spawn in world
+    /// space with Component 72 (`pet_owner`) instead of `movement_parent = owner`,
+    /// avoiding 62.5 Hz parent-child collision repulsion jitter while keeping
+    /// non-mover held barriers attached to their bearer.
+    pub const fn forbids_parent_attachment(self) -> bool {
+        self.has_contact_set && self.has_pet && self.requires_create_movement()
+    }
+}
+
 #[derive(Debug)]
 pub struct GraphStoreInner {
     pub(super) graphs: BTreeMap<u32, Graph>,
@@ -633,16 +803,23 @@ pub struct GraphStoreInner {
     pub(super) uses_host_health_events: bool,
     pub(super) bodies: BTreeMap<u64, Body>,
     pub(super) persistent_projectiles: BTreeMap<u64, ProjectileDefinition>,
+    pub(super) projectile_fields: BTreeMap<u64, ProjectileField>,
     pub(super) entities: BTreeMap<u64, Body>,
     pub(super) entity_mirror_components: BTreeMap<u64, (bool, bool)>,
+    pub(super) entity_component_flags: BTreeMap<u64, EntityCreateComponents>,
     pub(super) mode_variables: BTreeMap<u64, BTreeMap<u32, ModeValue>>,
+    pub(super) preset_mode_variables: BTreeMap<u64, BTreeMap<u64, BTreeMap<u32, ModeValue>>>,
     pub(super) mode_scripts: BTreeMap<u64, ModeScripts>,
     pub(super) mode_rulesets: ModeRulesets,
     pub(super) hero_ruleset_defaults: HeroRulesetDefaults,
     pub(super) static_ray_profiles: BTreeMap<u64, u16>,
+    pub(super) static_sight_masks: BTreeMap<u64, u16>,
+    pub(super) critical_profiles: BTreeMap<u64, profiles::CriticalProfile>,
+    ray_receiver_catalog: ray_receivers::RayReceiverCatalog,
     pub(super) enemies: EnemyCatalog,
     pub(super) missing: Vec<u32>,
 }
 
 mod catalog;
+mod ray_receivers;
 pub use catalog::*;

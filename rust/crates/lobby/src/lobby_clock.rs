@@ -6,6 +6,7 @@ pub const DAY: u64 = 86_400;
 const NOON: u64 = DAY / 2;
 const EPOCH_DAY: u64 = days_before_year(1970);
 const STU_EPOCH_YEAR: u64 = 2000;
+pub(crate) const FIRST_STU_SECOND: u64 = (days_before_year(STU_EPOCH_YEAR) - EPOCH_DAY) * DAY;
 const FIRST_UNREPRESENTABLE_YEAR: u64 = 10_000;
 const MONTH_LENGTHS: [u64; 12] = [31, 28, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31];
 

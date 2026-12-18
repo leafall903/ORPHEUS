@@ -1,0 +1,599 @@
+{
+  "schema_version": 1,
+  "tier": "tier1_heroes_32",
+  "description": "[LEGACY V1 SMOKE-ONLY CORPUS — NON-PASS] All 32 Overwatch 1.74 playable heroes: exact hero GUIDs, roles, base vitals, signature passives, ability slot probes, and 4-channel expectations (entities, voices, animation StateScript chunks).",
+  "heroes": [
+    {
+      "id": "reaper",
+      "name": "Reaper / 死神",
+      "hero_guid": "0x02E0000000000002",
+      "body_guid": "0x0400000000000022",
+      "role": "damage",
+      "base_max_hp": 250.0,
+      "signature_passives": ["the_reaping_lifesteal"],
+      "expect_spawned_entities": ["hero_body", "shadow_step_marker"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Hellfire Shotguns", "kind": "damage_close"},
+        {"slot": "ability1", "label": "Wraith Form", "kind": "invuln_and_speed"},
+        {"slot": "ability2", "label": "Shadow Step", "kind": "teleport"},
+        {"slot": "ultimate", "label": "Death Blossom", "kind": "aoe_damage"}
+      ]
+    },
+    {
+      "id": "tracer",
+      "name": "Tracer / 猎空",
+      "hero_guid": "0x02E0000000000003",
+      "body_guid": "0x0400000000000001",
+      "role": "damage",
+      "base_max_hp": 150.0,
+      "signature_passives": ["base_speed_5_5_vs_6_0"],
+      "expect_spawned_entities": ["hero_body", "pulse_bomb_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Pulse Pistols", "kind": "damage_close"},
+        {"slot": "secondary", "label": "Blink", "kind": "dash_forward"},
+        {"slot": "ability2", "label": "Recall", "kind": "rewind_position_and_hp"},
+        {"slot": "ultimate", "label": "Pulse Bomb", "kind": "projectile_explode"}
+      ]
+    },
+    {
+      "id": "mercy",
+      "name": "Mercy / 天使",
+      "hero_guid": "0x02E0000000000004",
+      "body_guid": "0x04000000000000E4",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["regeneration_passive", "angelic_descent"],
+      "expect_spawned_entities": ["hero_body", "caduceus_beam"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Caduceus Heal Beam", "kind": "heal_ally"},
+        {"slot": "secondary", "label": "Caduceus Damage Boost", "kind": "damage_boost_ally"},
+        {"slot": "ability1", "label": "Guardian Angel", "kind": "fly_to_ally"},
+        {"slot": "ability2", "label": "Resurrect", "kind": "resurrect_ally"},
+        {"slot": "ultimate", "label": "Valkyrie", "kind": "free_flight_and_chain"}
+      ]
+    },
+    {
+      "id": "hanzo",
+      "name": "Hanzo / 半藏",
+      "hero_guid": "0x02E0000000000005",
+      "body_guid": "0x0400000000000141",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["wall_climb"],
+      "expect_spawned_entities": ["hero_body", "storm_arrow_projectile", "sonic_arrow_entity"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Storm Bow", "kind": "charged_projectile"},
+        {"slot": "ability1", "label": "Sonic Arrow", "kind": "projectile"},
+        {"slot": "ability2", "label": "Storm Arrows", "kind": "rapid_projectile"},
+        {"slot": "jump", "label": "Lunge", "kind": "air_dash"},
+        {"slot": "ultimate", "label": "Dragonstrike", "kind": "aoe_projectile"}
+      ]
+    },
+    {
+      "id": "torbjorn",
+      "name": "Torbjorn / 托比昂",
+      "hero_guid": "0x02E0000000000006",
+      "body_guid": "0x04000000000028B6",
+      "role": "damage",
+      "base_max_hp": 250.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "torbjorn_turret", "rivet_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Rivet Gun", "kind": "projectile"},
+        {"slot": "ability1", "label": "Deploy Turret", "kind": "spawn_deployable"},
+        {"slot": "ability2", "label": "Overload", "kind": "overhealth_and_speed"},
+        {"slot": "ultimate", "label": "Molten Core", "kind": "aoe_projectile"}
+      ]
+    },
+    {
+      "id": "reinhardt",
+      "name": "Reinhardt / 莱因哈特",
+      "hero_guid": "0x02E0000000000007",
+      "body_guid": "0x0400000000000024",
+      "role": "tank",
+      "base_max_hp": 500.0,
+      "signature_passives": ["steadfast_knockback_resist"],
+      "expect_spawned_entities": ["hero_body", "barrier_field", "fire_strike_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Rocket Hammer", "kind": "melee_sweep"},
+        {"slot": "secondary", "label": "Barrier Field", "kind": "barrier_block"},
+        {"slot": "ability1", "label": "Charge", "kind": "dash_pin_stun"},
+        {"slot": "ability2", "label": "Fire Strike", "kind": "pierce_projectile"},
+        {"slot": "ultimate", "label": "Earthshatter", "kind": "aoe_stun"}
+      ]
+    },
+    {
+      "id": "pharah",
+      "name": "Pharah / 法老之鹰",
+      "hero_guid": "0x02E0000000000008",
+      "body_guid": "0x0400000000000032",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["hover_jets"],
+      "expect_spawned_entities": ["hero_body", "rocket_projectile", "concussive_blast_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Rocket Launcher", "kind": "projectile"},
+        {"slot": "ability1", "label": "Jump Jet", "kind": "vertical_boost"},
+        {"slot": "ability2", "label": "Concussive Blast", "kind": "aoe_knockback"},
+        {"slot": "ultimate", "label": "Barrage", "kind": "channeled_barrage"}
+      ]
+    },
+    {
+      "id": "winston",
+      "name": "Winston / 温斯顿",
+      "hero_guid": "0x02E0000000000009",
+      "body_guid": "0x04000000000001C0",
+      "role": "tank",
+      "base_max_hp": 500.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "barrier_projector_dome"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Tesla Cannon", "kind": "beam_cleave"},
+        {"slot": "ability1", "label": "Jump Pack", "kind": "leap_arc"},
+        {"slot": "ability2", "label": "Barrier Projector", "kind": "spawn_barrier"},
+        {"slot": "ultimate", "label": "Primal Rage", "kind": "hp_boost_and_kb"}
+      ]
+    },
+    {
+      "id": "widowmaker",
+      "name": "Widowmaker / 黑百合",
+      "hero_guid": "0x02E000000000000A",
+      "body_guid": "0x040000000000001C",
+      "role": "damage",
+      "base_max_hp": 175.0,
+      "signature_passives": ["scope_charge_2_5x_headshot"],
+      "expect_spawned_entities": ["hero_body", "venom_mine_deployable"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Widow's Kiss", "kind": "hitscan"},
+        {"slot": "ability1", "label": "Grappling Hook", "kind": "grapple_pull"},
+        {"slot": "ability2", "label": "Venom Mine", "kind": "spawn_trap_dot"},
+        {"slot": "ultimate", "label": "Infra-Sight", "kind": "team_aura"}
+      ]
+    },
+    {
+      "id": "bastion",
+      "name": "Bastion / 堡垒",
+      "hero_guid": "0x02E0000000000015",
+      "body_guid": "0x04000000000001FD",
+      "role": "damage",
+      "base_max_hp": 300.0,
+      "signature_passives": ["ironclad_sentry_dr"],
+      "expect_spawned_entities": ["hero_body", "tank_shell_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Recon / Sentry Gun", "kind": "hitscan"},
+        {"slot": "secondary", "label": "Self-Repair", "kind": "self_heal"},
+        {"slot": "ability1", "label": "Reconfigure", "kind": "stance_toggle"},
+        {"slot": "ultimate", "label": "Configuration: Tank", "kind": "stance_and_cannon"}
+      ]
+    },
+    {
+      "id": "symmetra",
+      "name": "Symmetra / 秩序之光",
+      "hero_guid": "0x02E0000000000016",
+      "body_guid": "0x04000000000026F0",
+      "role": "damage",
+      "base_max_hp": 225.0,
+      "signature_passives": ["photon_projector_beam_ramp", "shield_regen"],
+      "expect_spawned_entities": ["hero_body", "sentry_turret", "teleporter_pad", "photon_barrier"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Photon Projector", "kind": "beam_ramp"},
+        {"slot": "ability1", "label": "Sentry Turret", "kind": "spawn_deployable"},
+        {"slot": "ability2", "label": "Teleporter", "kind": "spawn_teleporter"},
+        {"slot": "ultimate", "label": "Photon Barrier", "kind": "spawn_barrier"}
+      ]
+    },
+    {
+      "id": "zenyatta",
+      "name": "Zenyatta / 禅雅塔",
+      "hero_guid": "0x02E0000000000020",
+      "body_guid": "0x0400000000000216",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["shield_regen"],
+      "expect_spawned_entities": ["hero_body", "orb_of_destruction_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Orb of Destruction", "kind": "projectile"},
+        {"slot": "ability1", "label": "Orb of Harmony", "kind": "heal_ally"},
+        {"slot": "ability2", "label": "Orb of Discord", "kind": "damage_amp_debuff"},
+        {"slot": "ultimate", "label": "Transcendence", "kind": "invuln_aoe_heal"}
+      ]
+    },
+    {
+      "id": "genji",
+      "name": "Genji / 源氏",
+      "hero_guid": "0x02E0000000000029",
+      "body_guid": "0x0400000000000225",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["cyber_agility_double_jump", "swift_strike_reset_on_elim"],
+      "expect_spawned_entities": ["hero_body", "shuriken_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Shuriken", "kind": "projectile"},
+        {"slot": "ability1", "label": "Swift Strike", "kind": "dash_damage"},
+        {"slot": "ability2", "label": "Deflect", "kind": "deflect_projectiles"},
+        {"slot": "ultimate", "label": "Dragonblade", "kind": "melee_transform"}
+      ]
+    },
+    {
+      "id": "roadhog",
+      "name": "Roadhog / 路霸",
+      "hero_guid": "0x02E0000000000040",
+      "body_guid": "0x040000000000028F",
+      "role": "tank",
+      "base_max_hp": 600.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "chain_hook_entity"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Scrap Gun", "kind": "damage_close"},
+        {"slot": "ability1", "label": "Chain Hook", "kind": "hook_pull_stun"},
+        {"slot": "ability2", "label": "Take a Breather", "kind": "self_heal_and_dr"},
+        {"slot": "ultimate", "label": "Whole Hog", "kind": "channeled_kb"}
+      ]
+    },
+    {
+      "id": "cassidy",
+      "name": "Cassidy / 卡西迪",
+      "hero_guid": "0x02E0000000000042",
+      "body_guid": "0x04000000000002A3",
+      "role": "damage",
+      "base_max_hp": 225.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "flashbang_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Peacekeeper", "kind": "hitscan"},
+        {"slot": "ability1", "label": "Combat Roll", "kind": "roll_and_reload"},
+        {"slot": "ability2", "label": "Flashbang", "kind": "stun_aoe"},
+        {"slot": "ultimate", "label": "Deadeye", "kind": "lockon_execute"}
+      ]
+    },
+    {
+      "id": "junkrat",
+      "name": "Junkrat / 狂鼠",
+      "hero_guid": "0x02E0000000000065",
+      "body_guid": "0x0400000000000380",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["total_mayhem_death_bombs"],
+      "expect_spawned_entities": ["hero_body", "concussion_mine", "steel_trap", "rip_tire"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Frag Launcher", "kind": "projectile"},
+        {"slot": "ability1", "label": "Concussion Mine", "kind": "mine_detonate_kb"},
+        {"slot": "ability2", "label": "Steel Trap", "kind": "root_trap"},
+        {"slot": "ultimate", "label": "RIP-Tire", "kind": "spawn_tire"}
+      ]
+    },
+    {
+      "id": "zarya",
+      "name": "Zarya / 查莉娅",
+      "hero_guid": "0x02E0000000000068",
+      "body_guid": "0x04000000000003BF",
+      "role": "tank",
+      "base_max_hp": 400.0,
+      "signature_passives": ["energy_charge_from_barriers", "shield_regen"],
+      "expect_spawned_entities": ["hero_body", "particle_barrier", "graviton_surge_entity"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Particle Cannon", "kind": "beam"},
+        {"slot": "ability1", "label": "Particle Barrier", "kind": "self_bubble"},
+        {"slot": "ability2", "label": "Projected Barrier", "kind": "ally_bubble"},
+        {"slot": "ultimate", "label": "Graviton Surge", "kind": "aoe_pull_root"}
+      ]
+    },
+    {
+      "id": "soldier76",
+      "name": "Soldier: 76 / 士兵：76",
+      "hero_guid": "0x02E000000000006E",
+      "body_guid": "0x04000000000003CF",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "helix_rocket_projectile", "biotic_field_emitter"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Heavy Pulse Rifle", "kind": "hitscan"},
+        {"slot": "secondary", "label": "Helix Rockets", "kind": "projectile_kb"},
+        {"slot": "ability1", "label": "Sprint", "kind": "speed_boost"},
+        {"slot": "ability2", "label": "Biotic Field", "kind": "aoe_heal_zone"},
+        {"slot": "ultimate", "label": "Tactical Visor", "kind": "aimbot_buff"}
+      ]
+    },
+    {
+      "id": "lucio",
+      "name": "Lucio / 卢西奥",
+      "hero_guid": "0x02E0000000000079",
+      "body_guid": "0x04000000000003FC",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["wall_ride"],
+      "expect_spawned_entities": ["hero_body", "sonic_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Sonic Amplifier", "kind": "projectile"},
+        {"slot": "secondary", "label": "Soundwave", "kind": "cone_knockback"},
+        {"slot": "ability1", "label": "Crossfade", "kind": "aura_toggle"},
+        {"slot": "ability2", "label": "Amp It Up", "kind": "aura_amp"},
+        {"slot": "ultimate", "label": "Sound Barrier", "kind": "aoe_overhealth"}
+      ]
+    },
+    {
+      "id": "dva",
+      "name": "D.Va",
+      "hero_guid": "0x02E000000000007A",
+      "body_guid": "0x040000000000040A",
+      "role": "tank",
+      "base_max_hp": 600.0,
+      "signature_passives": ["eject_pilot_on_mech_break"],
+      "expect_spawned_entities": ["hero_body", "micro_missile_projectile", "self_destruct_mech"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Fusion Cannons", "kind": "damage_close"},
+        {"slot": "secondary", "label": "Defense Matrix", "kind": "eat_projectiles"},
+        {"slot": "ability1", "label": "Boosters", "kind": "flight_dash"},
+        {"slot": "ability2", "label": "Micro Missiles", "kind": "projectile_salvo"},
+        {"slot": "ultimate", "label": "Self-Destruct", "kind": "mech_nuke"}
+      ]
+    },
+    {
+      "id": "mei",
+      "name": "Mei / 美",
+      "hero_guid": "0x02E00000000000DD",
+      "body_guid": "0x04000000000008BA",
+      "role": "damage",
+      "base_max_hp": 250.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "ice_wall_pillar", "blizzard_drone"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Endothermic Blaster", "kind": "slow_to_freeze"},
+        {"slot": "ability1", "label": "Cryo-Freeze", "kind": "invuln_self_heal"},
+        {"slot": "ability2", "label": "Ice Wall", "kind": "spawn_wall"},
+        {"slot": "ultimate", "label": "Blizzard", "kind": "aoe_freeze"}
+      ]
+    },
+    {
+      "id": "sombra",
+      "name": "Sombra / 黑影",
+      "hero_guid": "0x02E000000000012E",
+      "body_guid": "0x040000000000121C",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["opportunist_low_hp_vision"],
+      "expect_spawned_entities": ["hero_body", "translocator_beacon"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Machine Pistol", "kind": "hitscan"},
+        {"slot": "secondary", "label": "Hack", "kind": "silence_and_interrupt"},
+        {"slot": "ability1", "label": "Stealth", "kind": "cloak_and_speed"},
+        {"slot": "ability2", "label": "Translocator", "kind": "beacon_teleport"},
+        {"slot": "ultimate", "label": "EMP", "kind": "aoe_hack_and_shield_strip"}
+      ]
+    },
+    {
+      "id": "doomfist",
+      "name": "Doomfist / 末日铁拳",
+      "hero_guid": "0x02E000000000012F",
+      "body_guid": "0x0400000000001235",
+      "role": "damage",
+      "base_max_hp": 250.0,
+      "signature_passives": ["the_best_defense_overhealth"],
+      "expect_spawned_entities": ["hero_body", "hand_cannon_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Hand Cannon", "kind": "projectile"},
+        {"slot": "secondary", "label": "Rocket Punch", "kind": "dash_kb_stun"},
+        {"slot": "ability1", "label": "Rising Uppercut", "kind": "vertical_launch"},
+        {"slot": "ability2", "label": "Seismic Slam", "kind": "leap_slam"},
+        {"slot": "ultimate", "label": "Meteor Strike", "kind": "sky_strike"}
+      ]
+    },
+    {
+      "id": "ana",
+      "name": "Ana / 安娜",
+      "hero_guid": "0x02E000000000013B",
+      "body_guid": "0x0400000000001424",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "sleep_dart_projectile", "biotic_grenade_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Biotic Rifle", "kind": "damage_or_heal"},
+        {"slot": "ability1", "label": "Sleep Dart", "kind": "sleep_cc"},
+        {"slot": "ability2", "label": "Biotic Grenade", "kind": "anti_heal_and_boost"},
+        {"slot": "ultimate", "label": "Nano Boost", "kind": "ally_nano_buff"}
+      ]
+    },
+    {
+      "id": "orisa",
+      "name": "Orisa / 奥丽莎",
+      "hero_guid": "0x02E000000000013E",
+      "body_guid": "0x0400000000001498",
+      "role": "tank",
+      "base_max_hp": 450.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "halt_orb", "protective_barrier", "supercharger_drum"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Fusion Driver", "kind": "projectile"},
+        {"slot": "secondary", "label": "Halt!", "kind": "pull_orb"},
+        {"slot": "ability1", "label": "Fortify", "kind": "cc_immune_and_dr"},
+        {"slot": "ability2", "label": "Protective Barrier", "kind": "spawn_barrier"},
+        {"slot": "ultimate", "label": "Supercharger", "kind": "aoe_damage_boost"}
+      ]
+    },
+    {
+      "id": "brigitte",
+      "name": "Brigitte / 布丽吉塔",
+      "hero_guid": "0x02E0000000000195",
+      "body_guid": "0x0400000000001B1B",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["inspire_aoe_heal_on_hit"],
+      "expect_spawned_entities": ["hero_body", "barrier_shield", "repair_pack_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Rocket Flail", "kind": "melee_kb"},
+        {"slot": "secondary", "label": "Barrier Shield", "kind": "shield_and_bash_stun"},
+        {"slot": "ability1", "label": "Whip Shot", "kind": "ranged_kb"},
+        {"slot": "ability2", "label": "Repair Pack", "kind": "ally_heal"},
+        {"slot": "ultimate", "label": "Rally", "kind": "aoe_armor_and_speed"}
+      ]
+    },
+    {
+      "id": "moira",
+      "name": "Moira / 莫伊拉",
+      "hero_guid": "0x02E00000000001A2",
+      "body_guid": "0x0400000000001C46",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["biotic_grasp_lifesteal_and_resource"],
+      "expect_spawned_entities": ["hero_body", "biotic_orb_entity"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Biotic Grasp (Heal)", "kind": "cone_heal"},
+        {"slot": "secondary", "label": "Biotic Grasp (Decay)", "kind": "beam_lifesteal"},
+        {"slot": "ability1", "label": "Fade", "kind": "phase_speed_invuln"},
+        {"slot": "ability2", "label": "Biotic Orb", "kind": "bouncing_orb"},
+        {"slot": "ultimate", "label": "Coalescence", "kind": "pierce_beam"}
+      ]
+    },
+    {
+      "id": "wrecking_ball",
+      "name": "Wrecking Ball / 破坏球",
+      "hero_guid": "0x02E00000000001CA",
+      "body_guid": "0x040000000000200B",
+      "role": "tank",
+      "base_max_hp": 600.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "proximity_mine_field"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Quad Cannons", "kind": "hitscan"},
+        {"slot": "secondary", "label": "Grappling Claw", "kind": "grapple_swing_kb"},
+        {"slot": "ability1", "label": "Roll", "kind": "stance_speed"},
+        {"slot": "ability2", "label": "Adaptive Shield", "kind": "scaling_overhealth"},
+        {"slot": "crouch", "label": "Piledriver", "kind": "air_slam_launch"},
+        {"slot": "ultimate", "label": "Minefield", "kind": "spawn_mines"}
+      ]
+    },
+    {
+      "id": "ashe",
+      "name": "Ashe / 艾什",
+      "hero_guid": "0x02E0000000000200",
+      "body_guid": "0x040000000000251C",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": [],
+      "expect_spawned_entities": ["hero_body", "dynamite_entity", "bob_summon"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "The Viper", "kind": "hitscan"},
+        {"slot": "ability1", "label": "Coach Gun", "kind": "self_and_enemy_kb"},
+        {"slot": "ability2", "label": "Dynamite", "kind": "aoe_burn_dot"},
+        {"slot": "ultimate", "label": "B.O.B.", "kind": "summon_bob"}
+      ]
+    },
+    {
+      "id": "echo",
+      "name": "Echo / 回声",
+      "hero_guid": "0x02E0000000000206",
+      "body_guid": "0x0400000000002593",
+      "role": "damage",
+      "base_max_hp": 200.0,
+      "signature_passives": ["glide", "focusing_beam_execute_under_50pct"],
+      "expect_spawned_entities": ["hero_body", "sticky_bomb_projectile"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Tri-Shot", "kind": "projectile"},
+        {"slot": "secondary", "label": "Sticky Bombs", "kind": "delayed_bombs"},
+        {"slot": "ability1", "label": "Flight", "kind": "boost_flight"},
+        {"slot": "ability2", "label": "Focusing Beam", "kind": "beam_execute"},
+        {"slot": "ultimate", "label": "Duplicate", "kind": "clone_target_hero"}
+      ]
+    },
+    {
+      "id": "baptiste",
+      "name": "Baptiste / 巴蒂斯特",
+      "hero_guid": "0x02E0000000000221",
+      "body_guid": "0x04000000000029A6",
+      "role": "support",
+      "base_max_hp": 200.0,
+      "signature_passives": ["exo_boots_crouch_superjump"],
+      "expect_spawned_entities": ["hero_body", "immortality_field_drone", "amplification_matrix"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Biotic Launcher", "kind": "hitscan"},
+        {"slot": "secondary", "label": "Biotic Launcher (Heal)", "kind": "aoe_heal_proj"},
+        {"slot": "ability1", "label": "Regenerative Burst", "kind": "aoe_hot"},
+        {"slot": "ability2", "label": "Immortality Field", "kind": "spawn_lamp_floor"},
+        {"slot": "ultimate", "label": "Amplification Matrix", "kind": "spawn_amp_window"}
+      ]
+    },
+    {
+      "id": "sigma",
+      "name": "Sigma / 西格玛",
+      "hero_guid": "0x02E000000000023B",
+      "body_guid": "0x0400000000002AB1",
+      "role": "tank",
+      "base_max_hp": 400.0,
+      "signature_passives": ["shield_regen"],
+      "expect_spawned_entities": ["hero_body", "hypersphere_projectile", "experimental_barrier", "accretion_rock"],
+      "expect_voice_cues": ["spawn_opening", "ability_cast", "ultimate_call"],
+      "expect_anim_script_chunks": true,
+      "ability_probes": [
+        {"slot": "primary", "label": "Hyperspheres", "kind": "projectile_implosion"},
+        {"slot": "secondary", "label": "Experimental Barrier", "kind": "deploy_barrier"},
+        {"slot": "ability1", "label": "Kinetic Grasp", "kind": "absorb_to_overhealth"},
+        {"slot": "ability2", "label": "Accretion", "kind": "rock_stun_kb"},
+        {"slot": "ultimate", "label": "Gravitic Flux", "kind": "aoe_lift_slam_50pct"}
+      ]
+    }
+  ]
+}

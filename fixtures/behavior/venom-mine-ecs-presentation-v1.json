@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "case_id": "venom-mine-ecs-presentation-v1",
+  "summary": "Synthetic ECS presentation contract: the actor definition binds an idle graph and the impact script declares a parameterless startup sender. A unique matching ordinary listener mounted on the current creator body permits a one-time actor-originated relay. The relay does not initialize dynamic target variables. The frozen actor host supplies an independent observer baseline and its own requests do not settle as gameplay; the room scan remains authoritative for arming and poison. Viewer-local actor references require acknowledged creates.",
+  "actor": {
+    "definition": "0x0400000000000900",
+    "script": "0x0102"
+  },
+  "idle_graph": "0x0102",
+  "presentation_graph": "0x0203",
+  "producer": {
+    "pos": 1,
+    "class": "STUStatescriptActionSendGameMessage",
+    "topic": "0x024000000000007C",
+    "sender_variable": 31,
+    "sender_variable_scope": "instance",
+    "parameters": null
+  },
+  "creator_body": "0xa0000101",
+  "throw_tick": 1000,
+  "expected": {
+    "host_roots": ["0x0203", "0x0102"],
+    "idle_sections_per_viewer": 1,
+    "section_order": "after-create-acknowledgment",
+    "sender_identity": "deployed-actor-wire",
+    "unacknowledged_sender_reference": 0,
+    "host_advances_after_deploy": 0,
+    "one_producer_message_per_deploy": true
+  },
+  "rejects": [
+    {
+      "name": "definition without an authored record still deploys",
+      "case": "no entity record",
+      "behavior": "no baseline is stored and no host component is attached; gameplay is unchanged"
+    },
+    {
+      "name": "retired owner body drops the queued producer message",
+      "case": "owner body replaced between deploy and settle",
+      "behavior": "the thrower's body VM receives nothing; the mine retires with its owner"
+    }
+  ]
+}

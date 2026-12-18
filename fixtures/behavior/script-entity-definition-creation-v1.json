@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "case_id": "script-entity-definition-creation.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "input": [
+    {
+      "name": "the evaluated heading reaches the native angle input unchanged",
+      "fields": {
+        "m_1C558638": {"$": "STU_C8C4C20D", "m_entity": {"$": "STU_B5A0CAF0"}},
+        "m_607F6292": 1
+      },
+      "forward": [1.0, 0.0, 0.0],
+      "expected_yaw_radians": 90.0
+    },
+    {
+      "name": "a finite negative angle with the true flag spelling is valid",
+      "fields": {"m_1C558638": -0.75, "m_607F6292": true},
+      "expected_yaw_radians": -0.75
+    },
+    {
+      "name": "a missing angle preserves the default orientation",
+      "fields": {},
+      "expected_yaw_radians": 0.0
+    },
+    {
+      "name": "a boolean angle is rejected",
+      "fields": {"m_1C558638": true, "m_607F6292": 1},
+      "expected_yaw_radians": null
+    },
+    {
+      "name": "an angle outside the native float range is rejected",
+      "fields": {"m_1C558638": 1e100, "m_607F6292": 1},
+      "expected_yaw_radians": null
+    },
+    {
+      "name": "an unsupported flag value is rejected",
+      "fields": {"m_1C558638": 0.75, "m_607F6292": 2},
+      "expected_yaw_radians": null
+    },
+    {
+      "name": "the definition flag does not enable hero creation",
+      "hero": true,
+      "fields": {"m_1C558638": 0.75, "m_607F6292": 1},
+      "expected_yaw_radians": null
+    }
+  ]
+}

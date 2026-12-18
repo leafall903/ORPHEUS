@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "case_id": "alternate-body-mover.prepared.v1",
+  "hero": "02E000000000007A",
+  "body": "0400000000000407",
+  "standing_capsule": {
+    "height": 2.0,
+    "radius": 0.7
+  },
+  "tutorial_hurt_volume": {
+    "body": "0x040000000000350B",
+    "standing_capsule": {
+      "height": 2.0,
+      "radius": 0.5
+    },
+    "capsules": 13,
+    "head_ray": [0.0, 1.567, -4.0],
+    "outside_model_ray": [0.42, 1.35, -4.0]
+  }
+}

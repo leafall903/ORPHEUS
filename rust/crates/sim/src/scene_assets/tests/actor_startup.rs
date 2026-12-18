@@ -144,6 +144,7 @@ fn vm_failure(stage: &'static str, fault: &InitFault) -> Json {
         InitFault::PendingEvents { .. } => "pending_events",
         InitFault::PendingShots => "pending_shots",
         InitFault::FrameOrder { .. } => "frame_order",
+        InitFault::ClockOrder { .. } => "clock_order",
         InitFault::Halted => "halted",
         InitFault::PlugDepth => "plug_depth",
     };

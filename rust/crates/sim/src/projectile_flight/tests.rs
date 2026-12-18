@@ -964,3 +964,97 @@ fn projectile_definition_maps_explicit_null_stu_to_none_and_rejects_malformed_ze
         Err(EvalError::MalformedConfig("projectile entity definition"))
     ));
 }
+
+#[test]
+fn terrain_response_applies_authored_directional_loss_and_retention() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/projectile-directional-rebound-v1.json"
+    ))
+    .unwrap();
+    for case in contract["input"]["cases"].as_array().unwrap() {
+        let mut config = case["config"].clone();
+        config["$"] = Json::from("STU_3FE1A93B");
+        config["m_D9EFD182"] = serde_json::json!({"$": "STUConfigVarBool", "m_value": true});
+        config["m_360294F0"] = serde_json::json!({"$": "STUConfigVarInt", "m_value": 50});
+        let response = TerrainRebound::from_authored(Some(&config), &mut |value| {
+            crate::script_expr::evaluate(value, &mut crate::script_expr::EmptyContext)
+        })
+        .unwrap()
+        .unwrap();
+        let incident: Vec3 = serde_json::from_value(case["incident"].clone()).unwrap();
+        let normal: Vec3 = serde_json::from_value(case["normal"].clone()).unwrap();
+        let expected: Vec3 = serde_json::from_value(case["expected"].clone()).unwrap();
+        let actual = response.reflect(incident, normal);
+        for axis in 0..3 {
+            assert!(
+                (actual[axis] - expected[axis]).abs() < 1e-6,
+                "{}: {actual:?} != {expected:?}",
+                case["name"]
+            );
+        }
+    }
+}
+
+#[test]
+fn nullable_aim_uses_default_channel_zero_and_rejects_other_non_null() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/projectile-nullable-aim-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(contract["case_id"], "projectile.nullable-aim.v1");
+
+    let node: crate::script_graph::Node = serde_json::from_value(serde_json::json!({
+        "pos": 0,
+        "rid": 1,
+        "uid": 1,
+        "client_only": false,
+        "server_only": false,
+        "class": "STUStatescriptStateWeaponVolley",
+        "remote": 0,
+        "fields": {
+            "m_aimID": { "$": "STUConfigVarDynamic", "m_identifier": 1 }
+        }
+    }))
+    .unwrap();
+    let dir = [0.0, 0.0, 1.0];
+    assert_eq!(
+        posed_projectile_direction(&node, dir, |_| Ok(Value::Null)),
+        Some(dir)
+    );
+    for ch in 0..=3 {
+        assert_eq!(
+            posed_projectile_direction(&node, dir, |_| Ok(Value::Integer(ch))),
+            Some(dir)
+        );
+    }
+    assert_eq!(
+        posed_projectile_direction(&node, dir, |_| Ok(Value::Integer(4))),
+        None
+    );
+    assert_eq!(
+        posed_projectile_direction(&node, dir, |_| Ok(Value::Bool(true))),
+        None
+    );
+}
+
+#[test]
+fn tether_slow_speed_and_effect_pool_consumption() {
+    let mut flight = ProjectileFlight::new(helix(), [0.0, 1.0, 0.0], [0.0, 0.0, 1.0], Some(0))
+        .unwrap()
+        .with_tether_slow_speed(Some(4.0))
+        .with_effect_pool(Some(50.0));
+
+    let speed_mag = |v: [f64; 3]| (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    assert!((speed_mag(flight.velocity) - 50.0).abs() < 1e-6);
+
+    flight.apply_tether_slowdown(true);
+    assert!((speed_mag(flight.velocity) - 4.0).abs() < 1e-6);
+
+    flight.apply_tether_slowdown(false);
+    assert!((speed_mag(flight.velocity) - 50.0).abs() < 1e-6);
+
+    assert!(!flight.consume_effect_pool(20.0));
+    assert!(!flight.ended);
+    assert!(flight.consume_effect_pool(35.0));
+    assert!(flight.ended);
+}

@@ -420,6 +420,29 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 return Ok(true);
             }
         }
+        let foreign_entity = field(fields, "m_out_Var")
+            .get("m_entity")
+            .filter(|v| !v.is_null())
+            .or_else(|| {
+                matches!(destination.variable.scope, script_expr::Scope::Entity)
+                    .then(|| field(fields, "m_entity"))
+                    .filter(|v| !v.is_null())
+            })
+            .and_then(|cfg| self.evaluate(id, node, cfg, None))
+            .and_then(|v| match v {
+                Value::Entity(e) if script_expr::valid_entity(e) && e != site.entity => Some(e),
+                _ => None,
+            });
+        if let Some(target_entity) = foreign_entity {
+            if self.world.write_foreign_entity_variable(
+                site,
+                target_entity,
+                destination.variable.id,
+                value.clone(),
+            ) {
+                return Ok(true);
+            }
+        }
         self.write(target, value)?;
         Ok(true)
     }

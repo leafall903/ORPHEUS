@@ -7,6 +7,180 @@ use crate::{
 };
 
 #[test]
+fn stock_bot_publishes_effective_entity_variables_to_room_frames() {
+    use crate::{
+        game_combat::{
+            status_scripts::StatusScriptOp,
+            tests::{fixture_bots, fixture_ground},
+        },
+        script_entity_state::EntityScriptState,
+        script_graph::RoomSpatialNeeds,
+    };
+
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/stock-bot-effective-variables-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["input"];
+    let expected = &fixture["expected"];
+    let root = input["root_graph"].as_u64().unwrap() as u32;
+    let child = input["child_graph"].as_u64().unwrap() as u32;
+    let variable = input["entity_variable"].as_u64().unwrap() as u32;
+    let local = input["local_variable"].as_u64().unwrap() as u32;
+    let base = Value::Float(input["base_value"].as_f64().unwrap());
+    let bound = Value::Float(input["binding_value"].as_f64().unwrap());
+    let var = |id, entity| json!({"$":"STUConfigVarDynamic","m_identifier":id,"m_60DB8F99":entity});
+    let node = |pos, class, state, fields: Json| {
+        json!({
+            "pos":pos,"uid":pos,"rid":pos,"remote":-1,"state":state,
+            "client_only":false,"server_only":false,"class":class,"fields":fields
+        })
+    };
+    let graph = |index, nodes: Vec<Json>, entries: Json, states: Json| {
+        json!({
+            "index":index,"items":nodes.len(),"nodes":nodes,"entries":entries,"states":states,
+            "remote":[],"sync_vars":[],"containers":{},"unknown_nodes":[],"fields":{},
+            "header":{"m_nodesBitCount":4,"m_statesBitCount":4,"m_remoteSyncNodesBitCount":4,"m_syncVarsBitCount":4}
+        })
+    };
+    let bundle = json!({
+        "version":1,"bodies":{},"missing":[],
+        "entities":{"0x02":{"name":"Synthetic bot","weapons":[],"graphs":[{"graph":root,"m_75408640":0}]}},
+        "graphs":[
+            graph(root, vec![], json!([]), json!([])),
+            graph(child, vec![
+                node(0, "STU_BB4AC733", None::<u16>, json!({
+                    "m_B60ABDA4":var(40,false),
+                    "m_params":[{"m_B5051BCE":input["parameter"],"m_out_Var":var(902,false)}],
+                    "m_outPlug":{"$":"Plug","links":[[1,"m_beginPlug"],[2,"m_beginPlug"]],"m_FF3DAF1E":[]}
+                })),
+                node(1, "STUStatescriptStateStack", Some(0), json!({"m_2BBEEAB8":true,"m_out_Var":var(variable,true),"m_value":var(902,false)})),
+                node(2, "STUStatescriptStateStack", Some(1), json!({"m_2BBEEAB8":true,"m_out_Var":var(local,false),"m_value":var(902,false)}))
+            ], json!([0]), json!([1,2]))
+        ]
+    });
+    let graphs = Arc::new(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap());
+    let codecs = Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap());
+    let mut bots = fixture_bots();
+    bots.truncate(1);
+    let wire = bots[0].entity;
+    let mut room = RoomSimulation::new(bots).unwrap();
+    room.enable_stock_bot_scripts(graphs, codecs, 0);
+    room.enable_spatial_queries(
+        false,
+        Arc::new(fixture_ground()),
+        RoomSpatialNeeds::EntityFacts,
+    );
+    let entity = room.actors_index().by_wire[&wire];
+    {
+        let mut state = room
+            .world
+            .get_mut::<super::super::BotState>(entity)
+            .unwrap();
+        state
+            .stock_script
+            .as_mut()
+            .unwrap()
+            .set_entity_variable(variable, base.clone())
+            .unwrap();
+    }
+    let initial = room.capture_spatial_frame(1).unwrap().unwrap();
+    assert_eq!(
+        initial.actor_variable(wire, variable),
+        Some(Value::Float(expected["base"].as_f64().unwrap()))
+    );
+    let instance = {
+        let mut state = room
+            .world
+            .get_mut::<super::super::BotState>(entity)
+            .unwrap();
+        let script = state.stock_script.as_mut().unwrap();
+        script
+            .status_script(StatusScriptOp::AttachTarget {
+                graph: child,
+                source: wire + 1,
+                parameters: &Variables::from([(0x70, bound.clone())]),
+            })
+            .unwrap()
+            .unwrap()
+    };
+    let active = room.capture_spatial_frame(2).unwrap().unwrap();
+    assert_eq!(
+        active.actor_variable(wire, variable),
+        Some(Value::Float(expected["bound"].as_f64().unwrap()))
+    );
+    assert_eq!(expected.get("local"), Some(&Json::Null));
+    assert_eq!(active.actor_variable(wire, local), Some(Value::Null));
+    assert_eq!(initial.actor_variable(wire, variable), Some(base.clone()));
+    {
+        let mut state = room
+            .world
+            .get_mut::<super::super::BotState>(entity)
+            .unwrap();
+        let script = state.stock_script.as_mut().unwrap();
+        assert_eq!(
+            script
+                .component
+                .snapshot()
+                .unwrap()
+                .variables
+                .get(&variable),
+            Some(&base)
+        );
+        assert_eq!(
+            script
+                .component
+                .snapshot()
+                .unwrap()
+                .resolved_bindings
+                .get(&(instance, local)),
+            Some(&bound)
+        );
+        script
+            .status_script(StatusScriptOp::Detach {
+                graph: child,
+                instance,
+            })
+            .unwrap();
+    }
+    let detached = room.capture_spatial_frame(3).unwrap().unwrap();
+    assert_eq!(
+        detached.actor_variable(wire, variable),
+        Some(Value::Float(expected["detached"].as_f64().unwrap()))
+    );
+    assert_eq!(active.actor_variable(wire, variable), Some(bound));
+    {
+        let mut state = room
+            .world
+            .get_mut::<super::super::BotState>(entity)
+            .unwrap();
+        state.stock_script.as_mut().unwrap().faulted = true;
+    }
+    let unavailable = room.capture_spatial_frame(4).unwrap().unwrap();
+    assert!(matches!(
+        unavailable
+            .actor_script_states()
+            .find(|(id, _)| *id == wire)
+            .unwrap()
+            .1,
+        EntityScriptState::Unavailable
+    ));
+    assert_eq!(
+        unavailable
+            .actor_script_states()
+            .find(|(id, _)| *id == wire)
+            .unwrap()
+            .1
+            .read(variable),
+        None
+    );
+    assert_eq!(
+        unavailable.actor_variable(wire, variable),
+        Some(Value::Null)
+    );
+}
+
+#[test]
 fn stock_bot_criteria_uses_shared_cue_delivery_to_living_allies() {
     use std::time::Duration;
 
@@ -390,6 +564,21 @@ fn prepared_friendly_bot_nameplate_uses_settled_damage_and_healing() {
         let script = state.stock_script.as_ref().unwrap();
         assert_eq!(script.vitals().total(), expected);
         let snapshot = script.projection().unwrap().snapshot;
+        let bot_graph = snapshot
+            .instances
+            .values()
+            .find(|instance| instance.graph == 0x0c18)
+            .unwrap();
+        let pulses = match bot_graph.states.get(&8).map(|state| &state.kind) {
+            Some(script_init::StateKind::ClientPulse { count, .. }) => u64::from(*count),
+            None => 0,
+            other => panic!("unexpected training bot kill-feed state {other:?}"),
+        };
+        assert_eq!(
+            pulses,
+            values["living_kill_feed_pulses"].as_u64().unwrap(),
+            "healing a living bot announced its death at {expected} health"
+        );
         assert!(
             snapshot
                 .instances
@@ -558,6 +747,7 @@ fn prepared_stock_death_delivers_critical_and_normal_kills_with_the_pulse() {
                     now,
                 },
                 &Impact {
+                    boost_sources: Default::default(),
                     tags: DamageTags::EMPTY,
                     entity: target,
                     distance: 1.0,
@@ -1496,4 +1686,457 @@ fn prepared_stock_bot_nano_boost_heal_and_mercy_resurrect() {
         "resurrected bot should revive at death location (dist={dist})"
     );
     assert!(!revived.stock_script.as_ref().unwrap().faulted);
+}
+
+#[test]
+fn recipient_scripts_resolve_foreign_instigators_from_the_frozen_controller_map() {
+    use crate::{
+        contact_world::ContactWorld,
+        game_clock::FIRST_TICK,
+        game_combat::{
+            PlayerBodyState,
+            tests::{fixture_bots, fixture_ground},
+        },
+        game_replication::BodyId,
+        mover::Mover,
+        mover_settings::MoverSettings,
+        script_expr::EntityRelation,
+        script_graph::RoomSpatialNeeds,
+        script_init::{Site, World as _},
+    };
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/foreign-controller-body-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["input"];
+    let player = input["player_body"].as_u64().unwrap() as u32;
+    let controller = input["controller"].as_u64().unwrap() as u32;
+    let unknown = input["unknown_controller"].as_u64().unwrap() as u32;
+    let graph = input["graph"].as_u64().unwrap() as u32;
+    let graphs = Arc::new(
+        GraphStore::from_json(
+            &serde_json::to_vec(&json!({
+                "version": 1, "bodies": {}, "missing": [],
+                "entities": {"0x02": {"name": "Fixture recipient", "weapons": [], "graphs": [{"graph": graph, "m_75408640": 0}]}},
+                "graphs": [{
+                    "index": graph, "items": 2, "entries": [0], "states": [1], "remote": [], "sync_vars": [],
+                    "containers": {}, "unknown_nodes": [], "fields": {},
+                    "header": {"m_nodesBitCount": 2, "m_statesBitCount": 2, "m_remoteSyncNodesBitCount": 2, "m_syncVarsBitCount": 2},
+                    "nodes": [
+                        {"pos": 0, "rid": 0, "uid": 0, "remote": -1, "state": null,
+                            "server_only": false, "client_only": false, "class": "STUStatescriptEntry",
+                            "fields": {"m_outPlug": {"$": "STUStatescriptOutputPlug", "links": [[1, "m_beginPlug"]]}}},
+                        {"pos": 1, "rid": 1, "uid": 1, "remote": -1, "state": 0,
+                            "server_only": false, "client_only": false, "class": "STUStatescriptStateWait",
+                            "fields": {"m_2BBEEAB8": 1,
+                                "m_timeout": {"$": "STUConfigVarFloat", "m_value": 3600.0},
+                                "m_beginPlug": {"$": "STUStatescriptInputPlug", "links": []}}}
+                    ]
+                }]
+            }))
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let mut bots = fixture_bots();
+    bots.truncate(1);
+    let recipient = bots[0].entity;
+    assert_ne!(recipient, player);
+    let mut room = RoomSimulation::new(bots).unwrap();
+    room.enable_stock_bot_scripts(
+        graphs,
+        Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap()),
+        0,
+    );
+    room.enable_spatial_queries(false, Arc::new(fixture_ground()), RoomSpatialNeeds::Queries);
+    let mover = Mover::new(
+        MoverSettings::default(),
+        Arc::new(ContactWorld::new(Vec::new()).unwrap()),
+        [3.0, 0.0, 0.0],
+        0,
+        0x18,
+    )
+    .unwrap();
+    room.spawn_player_body(PlayerBodyState::new(
+        BodyId {
+            entity: player,
+            generation: 1,
+        },
+        controller,
+        0,
+        0,
+        0,
+        mover,
+        None,
+        FIRST_TICK,
+        None,
+    ))
+    .unwrap();
+    room.prepare_spatial_frame(FIRST_TICK).unwrap();
+    let frame = room.spatial_frame().unwrap();
+    let mut state = room
+        .world
+        .get_mut::<crate::game_combat::BotState>(room.actors_index().by_wire[&recipient])
+        .unwrap();
+    let script = state.stock_script.as_mut().unwrap();
+    script.set_spatial_frame(frame);
+    assert!(
+        script.component.snapshot().unwrap().instances[&1]
+            .states
+            .get(&0)
+            .is_some_and(|state| state.active),
+        "the fixture must provide a live source state"
+    );
+    let read = |script: &mut StockBotScript, entity| {
+        let mut host =
+            crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+        script
+            .component
+            .set_entity_variable(400, Value::Entity(entity), &mut host)
+            .unwrap();
+        script.component.evaluate_state_config(
+            1,
+            0,
+            &json!({"$": "STU_0AC15F78", "m_entity": {
+                "$": "STUConfigVarDynamic", "m_identifier": 400, "m_60DB8F99": 1
+            }}),
+            &mut host,
+        )
+    };
+    assert_eq!(read(script, controller), Ok(Value::Entity(player)));
+    assert_eq!(read(script, 0), Ok(Value::Entity(0)));
+    assert!(read(script, unknown).is_err());
+    assert!(read(script, recipient).is_err());
+    let site = Site {
+        entity: recipient,
+        instance: 1,
+        graph,
+        node: Some(1),
+    };
+    {
+        let mut host =
+            crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+        assert_eq!(host.creation_primary_possessor(site, recipient), Some(0));
+        assert_eq!(
+            host.creation_primary_possessor(site, player),
+            Some(controller)
+        );
+        assert_eq!(
+            host.creation_primary_possessor(site, controller),
+            Some(controller)
+        );
+        assert_eq!(host.creation_primary_possessor(site, 0), Some(0));
+        assert_eq!(host.creation_primary_possessor(site, unknown), None);
+        assert_eq!(
+            host.creation_primary_possessor(
+                Site {
+                    entity: player,
+                    ..site
+                },
+                player
+            ),
+            None
+        );
+    }
+    if let Some(mut sub) = script
+        .ecs
+        .get_mut::<crate::room_script_world::components::ScriptSubjectComponent>(script.subject)
+    {
+        sub.controller = unknown;
+    }
+    let mut host = crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+    assert_eq!(
+        host.creation_primary_possessor(site, recipient),
+        Some(unknown)
+    );
+    assert_eq!(
+        host.creation_primary_possessor(site, unknown),
+        Some(unknown)
+    );
+    assert_eq!(
+        host.related_entity(site, EntityRelation::AiControlEntity, recipient),
+        Some(0)
+    );
+}
+
+#[test]
+fn stock_recipient_hostility_uses_the_applying_actor_and_captured_room_rules() {
+    use crate::script_init::{Site, World as _};
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/support-status-hostility-v1.json"
+    ))
+    .unwrap();
+    let graphs = Arc::new(
+        GraphStore::from_json(
+            &serde_json::to_vec(&json!({
+                "version": 1, "missing": [], "bodies": {}, "graphs": [],
+                "entities": {"0x02": {"name": "Synthetic recipient", "graphs": [], "weapons": []}}
+            }))
+            .unwrap(),
+        )
+        .unwrap(),
+    );
+    let catalog = StockBotCatalog {
+        graphs,
+        codecs: Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap()),
+        mode: 1,
+        anim_timing: None,
+    };
+    for case in contract["cases"].as_array().unwrap() {
+        let bots = BotCatalog::from_json(
+            &json!({
+                "heroes": {"0x01": {"name": "Synthetic recipient", "body": "0x02", "health": 100}},
+                "maps": {"0x03": {"hints": {}, "spawners": [
+                    {"hero": "0x01", "team": case["recipient_team"], "position": [1, 0, 0],
+                        "rotation": [0, 0, 0, 1], "graphs": []},
+                    {"hero": "0x01", "team": case["source_team"], "position": [2, 0, 0],
+                        "rotation": [0, 0, 0, 1], "graphs": []}
+                ]}}
+            })
+            .to_string(),
+        )
+        .unwrap()
+        .make(3, |_| Default::default());
+        let recipient = bots[0].entity;
+        let source = bots[1].entity;
+        let mut room = RoomSimulation::new(bots).unwrap();
+        room.enable_spatial_queries(
+            case["free_for_all"].as_bool().unwrap(),
+            Arc::new(super::super::tests::fixture_ground()),
+            crate::script_graph::RoomSpatialNeeds::Queries,
+        );
+        room.prepare_spatial_frame(10).unwrap();
+        let mut script = StockBotScript::start(
+            &catalog,
+            &room.state_mut(recipient).unwrap().unwrap().bot,
+            10,
+            BodyEntry::Initial,
+        )
+        .unwrap();
+        {
+            let mut env = script
+                .ecs
+                .resource_mut::<crate::room_script_world::components::ScriptEnvResource>();
+            env.spatial_frame = room.spatial_frame();
+            env.free_for_all = case["free_for_all"].as_bool().unwrap();
+        }
+        let host = crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+        let site = Site {
+            entity: recipient,
+            instance: 1,
+            graph: 1,
+            node: Some(1),
+        };
+        let expected = Some(case["hostile"].as_bool().unwrap());
+        assert_eq!(
+            host.entities_hostile(site, source, recipient, false),
+            expected,
+            "{case}"
+        );
+        assert_eq!(
+            host.entities_friendly(site, source, recipient, false),
+            expected.map(|hostile| !hostile)
+        );
+        assert_eq!(host.entities_friendly(site, source, 0, false), None);
+        assert_eq!(
+            host.entities_friendly(site, source, 0xa000_ffff, false),
+            None
+        );
+        assert_eq!(host.entities_friendly(site, source, recipient, true), None);
+        assert_eq!(
+            host.entities_hostile(site, recipient, source, false),
+            expected,
+            "{case}"
+        );
+        assert_eq!(
+            host.entities_hostile(site, recipient, recipient, false),
+            Some(false)
+        );
+        assert_eq!(host.entities_hostile(site, source, 0, false), Some(false));
+        assert_eq!(
+            host.entities_hostile(site, source, 0xa000_ffff, false),
+            None
+        );
+        assert_eq!(
+            host.entities_hostile(
+                Site {
+                    entity: recipient + 77,
+                    ..site
+                },
+                source,
+                recipient,
+                false
+            ),
+            None
+        );
+    }
+}
+
+#[test]
+fn npc_recipient_move_to_uses_native_scale_and_finishes_under_stun() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        contact_mesh::ContactMesh,
+        contact_world::{ContactWorld, StaticGeometry, StaticShape},
+        game_combat::tests::{fixture_bots, fixture_ground},
+        mover_settings::MoverCatalog,
+        scene_assets::BotQueries,
+        script_codecs::CodecTable,
+    };
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/npc-recipient-move-to-v1.json"
+    ))
+    .unwrap();
+    let input = &contract["input"];
+    let graphs =
+        Arc::new(GraphStore::from_json(&serde_json::to_vec(&input["bundle"]).unwrap()).unwrap());
+    let codecs = Arc::new(CodecTable::from_json(r#"{"classes":{}}"#).unwrap());
+    let ground = fixture_ground();
+    let movers = MoverCatalog::default();
+    let destination: [f64; 3] = serde_json::from_value(input["destination"].clone()).unwrap();
+    for blocked in [false, true] {
+        let shapes = if blocked {
+            let wall = &input["wall"];
+            let mesh = Mesh {
+                vertices: serde_json::from_value(wall["vertices"].clone()).unwrap(),
+                triangles: wall["triangles"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|corners| Triangle {
+                        corners: serde_json::from_value(corners.clone()).unwrap(),
+                        wings: [-1; 3],
+                        mask: 0x18,
+                        surface: 0,
+                    })
+                    .collect(),
+            };
+            vec![
+                StaticShape::new(
+                    StaticGeometry::Mesh(Arc::new(
+                        ContactMesh::new(mesh, [1.0; 3], u16::MAX).unwrap(),
+                    )),
+                    None,
+                )
+                .unwrap(),
+            ]
+        } else {
+            Vec::new()
+        };
+        let contacts = Arc::new(ContactWorld::new(shapes).unwrap());
+        let queries = BotQueries::new(false, &movers, &ground, Some(&contacts));
+        let mut bots = fixture_bots();
+        bots.truncate(1);
+        let wire = bots[0].entity;
+        bots[0].stun_for(1000, 500);
+        let start = bots[0].position;
+        let yaw = bots[0].yaw;
+        let mut room = RoomSimulation::new(bots).unwrap();
+        room.enable_stock_bot_scripts(Arc::clone(&graphs), Arc::clone(&codecs), 0);
+        {
+            let state = room.state_mut(wire).unwrap().unwrap();
+            let script = state.stock_script.as_mut().unwrap();
+            let instance = *script
+                .component
+                .snapshot()
+                .unwrap()
+                .instances
+                .iter()
+                .find(|(_, instance)| instance.graph == input["graph"].as_u64().unwrap() as u32)
+                .unwrap()
+                .0;
+            {
+                let mut host =
+                    crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+                script
+                    .component
+                    .begin_state(instance, 0, &mut host)
+                    .unwrap();
+            }
+            let request = script
+                .owner_move()
+                .expect("ordinary NPC admits recipient MoveTo");
+            assert_eq!((request.1, request.2), (destination, 1.0));
+            let site = crate::script_init::Site {
+                entity: wire,
+                instance: request.0.instance,
+                graph: input["graph"].as_u64().unwrap() as u32,
+                node: Some(0),
+            };
+            let mut host =
+                crate::room_script_world::RoomScriptWorld::new(&mut script.ecs, script.subject);
+            assert_eq!(
+                crate::script_init::World::body_scale(&mut host, site, wire, &Value::Null),
+                Some(1.0)
+            );
+            assert_eq!(
+                crate::script_init::World::body_scale(&mut host, site, wire, &Value::Float(2.0)),
+                None
+            );
+            assert_eq!(
+                crate::script_init::World::body_scale(&mut host, site, wire + 7, &Value::Null),
+                None
+            );
+        }
+        let mut completed = false;
+        for tick in 1001..1001 + input["ticks"].as_u64().unwrap() as u32 {
+            room.advance_stock_bots(&queries, tick);
+            let state = room.state_mut(wire).unwrap().unwrap();
+            let script = state.stock_script.as_ref().unwrap();
+            assert!(
+                !script.faulted,
+                "{:?}",
+                script.component.snapshot().map(|s| &s.diagnostics)
+            );
+            let expected = if blocked {
+                input["blocked_value"].as_i64().unwrap()
+            } else {
+                input["arrival_value"].as_i64().unwrap()
+            };
+            if script
+                .component
+                .snapshot()
+                .unwrap()
+                .variables
+                .get(&(input["done_variable"].as_u64().unwrap() as u32))
+                == Some(&Value::Integer(expected))
+            {
+                assert!(script.owner_move().is_none());
+                assert_eq!(state.bot.yaw, yaw, "a forced drive preserves facing");
+                assert_eq!(
+                    state.bot.velocity,
+                    serde_json::from_value::<[f64; 3]>(
+                        contract["expected"]["velocity_after_completion"].clone()
+                    )
+                    .unwrap()
+                );
+                let travelled = (state.bot.position[2] - start[2]).abs();
+                assert!(travelled > contract["expected"]["minimum_travel_m"].as_f64().unwrap());
+                if blocked {
+                    assert!(
+                        state.bot.position[2]
+                            < contract["expected"]["blocked_max_z"].as_f64().unwrap()
+                    );
+                } else {
+                    assert!(
+                        (state.bot.position[2] - destination[2]).abs()
+                            < contract["expected"]["arrival_distance_max"]
+                                .as_f64()
+                                .unwrap()
+                    );
+                }
+                completed = true;
+                break;
+            }
+        }
+        let state = room.state_mut(wire).unwrap().unwrap();
+        let script = state.stock_script.as_ref().unwrap();
+        assert!(
+            completed,
+            "blocked={blocked}, at={:?}, drive={:?}, vars={:?}",
+            state.bot.position,
+            script.owner_move(),
+            script.component.snapshot().map(|s| &s.variables)
+        );
+    }
 }

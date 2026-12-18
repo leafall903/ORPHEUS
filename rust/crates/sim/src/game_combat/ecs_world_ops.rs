@@ -78,8 +78,9 @@ impl RoomSimulation {
         screens_complete: &mut bool,
         f: impl FnOnce(&mut RoomScriptWorld<'_>) -> R,
     ) -> R {
-        self.world
-            .insert_resource(ScriptEnvResource::new(graphs, mode));
+        let mut env = ScriptEnvResource::new(graphs, mode);
+        env.team_member_counts = self.team_member_counts();
+        self.world.insert_resource(env);
         let existing = self.actors_index().encounter_entity;
         let subject = existing.unwrap_or_else(|| self.world.spawn_empty().id());
         self.world

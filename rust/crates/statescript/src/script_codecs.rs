@@ -1,4 +1,4 @@
-//! Data-driven statescript payload layouts and verified runtime projections.
+﻿//! Data-driven statescript payload layouts and verified runtime projections.
 //!
 //! Layouts and H0/H1 projections follow ow174/game/script/codecs.py and
 //! ow174/game/statescript.py. The prepared runtime supplies the client table.
@@ -528,6 +528,8 @@ enum Family {
     Time16S64,
     TwoVectorsS64,
     Shockwave,
+    Bit,
+    StackCounter,
 }
 
 impl Family {
@@ -538,6 +540,7 @@ impl Family {
             "two_bits" => Self::DelayedSwitch,
             "start" => Self::Start,
             "stack" => Self::Stack,
+            "stack_counter" => Self::StackCounter,
             "anim" => Self::Anim,
             "chase" => Self::Chase,
             "button" => Self::Button,
@@ -564,6 +567,7 @@ impl Family {
             "time16+s64" => Self::Time16S64,
             "two_vectors+s64" => Self::TwoVectorsS64,
             "shockwave" => Self::Shockwave,
+            "bit" => Self::Bit,
             _ => return None,
         })
     }
@@ -610,8 +614,9 @@ fn project(
         Family::Switch => {
             fields.insert("current", Value::Bool(vm.flag("current")).into());
         }
-        Family::Shockwave => {
-            fields.insert("has_list", Value::Bool(vm.flag("has_list")).into());
+        Family::Shockwave => project_shockwave(&mut fields, payload, &vm)?,
+        Family::Bit => {
+            fields.insert("value", Value::Bool(vm.flag("value")).into());
         }
         Family::Start => {
             // Owner frames store this payload's time relative to the state
@@ -636,17 +641,24 @@ fn project(
             fields.insert("top", Value::Bool(vm.flag("top")).into());
             fields.insert("under", Value::Bool(vm.flag("under")).into());
         }
+        Family::StackCounter => {
+            if owner {
+                fields.insert("top", Value::Bool(vm.flag("top")).into());
+                fields.insert("under", Value::Bool(vm.flag("under")).into());
+            }
+            fields.insert("counter", Value::Integer(vm.integer("counter", 0)?).into());
+        }
         Family::Anim => {
             fields.insert(
                 "counter",
                 Value::Integer(vm.integer("counter", 0)? & 7).into(),
             );
-            if !owner {
-                if let Some(time) = vm.optional_int("time")? {
-                    fields.insert("has_time", Value::Bool(true).into());
-                    fields.insert("time_set", Value::Bool(time != 0).into());
-                    fields.insert("time", Value::Integer(time).into());
-                }
+            // The retail animation reader uses the same optional elapsed
+            // field in both layouts. An explicit zero resets a previous seek.
+            if let Some(time) = vm.optional_int("time")? {
+                fields.insert("has_time", Value::Bool(true).into());
+                fields.insert("time_set", Value::Bool(time != 0).into());
+                fields.insert("time", Value::Integer(time).into());
             }
         }
         Family::Button | Family::Counter2 => {
@@ -660,19 +672,29 @@ fn project(
             fields.insert("child", Value::Integer(vm.integer("child", 0)?).into());
         }
         Family::Message => {
+            let sender = u32::try_from(vm.integer("sender_entity", 0)?)
+                .map_err(|_| invalid_field("sender_entity"))?;
+            let valid = crate::script_expr::valid_entity(sender) && sender & 0x8000_0000 != 0;
+            fields.insert("has_sender", Value::Bool(valid).into());
+            if valid {
+                fields.insert("sender_kind", Value::Bool(sender & 0x2000_0000 != 0).into());
+                fields.insert(
+                    "sender",
+                    Value::Integer(i64::from(sender & 0x1fff_ffff)).into(),
+                );
+            }
             fields.insert("stacked", Value::Bool(vm.flag("stacked")).into());
         }
         Family::Hits => {
             fields.insert("flag", Value::Bool(vm.flag("flag")).into());
         }
-        Family::Flags13 if owner => {
+        Family::Flags13 => {
             let value = vm.integer("value", 0)?;
             fields.insert("low", Value::Integer(value & 63).into());
             fields.insert("more", Value::Bool(value >> 6 != 0).into());
             fields.insert("high", Value::Integer((value >> 6) & 127).into());
         }
-        // The reference H0 flags13 projection leaves low/more/high unset.
-        Family::Stack | Family::Targets | Family::Subscript | Family::Flags13 => {}
+        Family::Stack | Family::Targets | Family::Subscript => {}
         Family::Frames => {
             fields.insert("target", Value::Integer(vm.integer("target", 0)?).into());
         }
@@ -725,14 +747,7 @@ fn project(
             );
             fields.insert("time", Value::Integer(vm.integer("time", 0)?).into());
         }
-        Family::TwoVectorsS64 => {
-            fields.insert(
-                "m_0007BF47",
-                Value::Integer(vm.integer("m_0007BF47", 0)?).into(),
-            );
-            fields.insert("a", Value::Bool(vm.flag("a")).into());
-            fields.insert("b", Value::Bool(vm.flag("b")).into());
-        }
+        Family::TwoVectorsS64 => project_two_vectors_s64(&mut fields, payload, &vm)?,
     }
     Ok(fields)
 }
@@ -937,6 +952,91 @@ fn project_targets(fields: &mut LayoutFields<'static>, vm: &Vm<'_>) -> Result<()
     Ok(())
 }
 
+fn project_shockwave(
+    fields: &mut LayoutFields<'static>,
+    payload: &StatePayload,
+    vm: &Vm<'_>,
+) -> Result<(), PayloadError> {
+    let has_list = vm.flag("has_list");
+    fields.insert("has_list", Value::Bool(has_list).into());
+    if !has_list {
+        return Ok(());
+    }
+    let rows = match payload.get("items") {
+        None | Some(Value::Null) => Vec::new(),
+        Some(Value::Array(items)) => items
+            .iter()
+            .map(|entry| {
+                let Value::Array(cols) = entry else {
+                    return Err(invalid_field("items"));
+                };
+                if cols.len() != 3 {
+                    return Err(invalid_field("items"));
+                }
+                let a = value_integer(&cols[0])
+                    .and_then(|v| i64::try_from(v).ok())
+                    .ok_or_else(|| invalid_field("items"))?;
+                let b = value_integer(&cols[1])
+                    .and_then(|v| i64::try_from(v).ok())
+                    .ok_or_else(|| invalid_field("items"))?;
+                let c = value_integer(&cols[2])
+                    .and_then(|v| i64::try_from(v).ok())
+                    .ok_or_else(|| invalid_field("items"))?;
+                Ok(LayoutFields::from([
+                    ("a", Value::Integer(a).into()),
+                    ("b", Value::Integer(b).into()),
+                    ("c", Value::Integer(c).into()),
+                ]))
+            })
+            .collect::<Result<Vec<_>, _>>()?,
+        Some(_) => return Err(invalid_field("items")),
+    };
+    fields.insert("n", Value::Integer(rows.len() as i64).into());
+    fields.insert("items", FieldValue::Rows(rows));
+    fields.insert("f", Value::Float(vm.float("f", 0.0)?).into());
+    Ok(())
+}
+
+fn project_two_vectors_s64(
+    fields: &mut LayoutFields<'static>,
+    payload: &StatePayload,
+    vm: &Vm<'_>,
+) -> Result<(), PayloadError> {
+    fields.insert(
+        "m_0007BF47",
+        Value::Integer(vm.integer("m_0007BF47", 0)?).into(),
+    );
+    fields.insert("a", Value::Bool(vm.flag("a")).into());
+    let has_vectors = vm.flag("b");
+    fields.insert("b", Value::Bool(has_vectors).into());
+    if !has_vectors {
+        return Ok(());
+    }
+    let floats: [f64; 6] = match payload.get("v") {
+        None | Some(Value::Null) => match (payload.get("v1"), payload.get("v2")) {
+            (Some(Value::Vector(v1)), Some(Value::Vector(v2))) => {
+                [v1[0], v1[1], v1[2], v2[0], v2[1], v2[2]]
+            }
+            (None, None) => [0.0; 6],
+            _ => return Err(invalid_field("v")),
+        },
+        Some(Value::Array(items)) if items.len() == 6 => {
+            let mut out = [0.0; 6];
+            for (dst, val) in out.iter_mut().zip(items) {
+                *dst = value_float(val).ok_or_else(|| invalid_field("v"))?;
+            }
+            out
+        }
+        Some(_) => return Err(invalid_field("v")),
+    };
+    let rows = floats
+        .into_iter()
+        .map(|x| LayoutFields::from([("x", Value::Float(x).into())]))
+        .collect();
+    fields.insert("v", FieldValue::Rows(rows));
+    Ok(())
+}
+
 fn elapsed(frame_time: i64, frame_ms: u32, last: i64) -> Result<i64, PayloadError> {
     frame_time
         .checked_add(i64::from(frame_ms))
@@ -945,457 +1045,5 @@ fn elapsed(frame_time: i64, frame_ms: u32, last: i64) -> Result<i64, PayloadErro
 }
 
 #[cfg(test)]
-mod tests {
-    #[test]
-    fn static_and_attached_sprays_match_verified_field_layout() {
-        let fixture: serde_json::Value = serde_json::from_str(include_str!(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/../../../fixtures/behavior/spray-surface-placement-v1.json"
-        )))
-        .unwrap();
-        let table = CodecTable::from_json(r#"{"classes":{"861D9015":{
-            "name":"STU_861D9015","stec":false,"status":"VERIFIED","codec":"861D9015","layout":[
-                {"op":"bits","n":1,"f":"a"},{"op":"if","c":"a","then":[
-                    {"op":"bits","n":16,"f":"v0"},{"op":"bits","n":16,"f":"v1"},
-                    {"op":"bits","n":32,"f":"v2"},{"op":"bits","n":32,"f":"v3"},{"op":"bits","n":32,"f":"v4"},
-                    {"op":"bits","n":16,"f":"v5"},{"op":"bits","n":16,"f":"v6"},
-                    {"op":"bits","n":1,"f":"has_entity"},{"op":"if","c":"has_entity","then":[
-                        {"op":"entity_id","f":"entity"},{"op":"bits","n":1,"f":"has_extra"},
-                        {"op":"if","c":"has_extra","then":[{"op":"var_b","f":"extra"}],"else":[]}
-                    ],"else":[]},{"op":"bits","n":1,"f":"g"}
-                ],"else":[]}
-            ]
-        }}}"#).unwrap();
-        let codec = table.codec("STU_861D9015").unwrap();
-        let vector = |parts: &serde_json::Value| {
-            Value::Vector(std::array::from_fn(|axis| parts[axis].as_f64().unwrap()))
-        };
-        let payload = StatePayload::from([
-            ("direction".into(), vector(&fixture["input"]["direction"])),
-            ("point".into(), vector(&fixture["expected"]["point"])),
-            ("normal".into(), vector(&fixture["expected"]["normal"])),
-        ]);
-        let assert_wire = |payload: &StatePayload, expected: &serde_json::Value, mode| {
-            let encoded = codec.payload(payload, mode).unwrap();
-            let hex: String = encoded
-                .as_bytes()
-                .iter()
-                .map(|byte| format!("{byte:02x}"))
-                .collect();
-            assert_eq!(hex, expected["payload_hex"].as_str().unwrap());
-            assert_eq!(encoded.bit_len() as u64, expected["bits"].as_u64().unwrap());
-        };
-        let attachment = &fixture["attachment"];
-        for full in [false, true] {
-            for mode in [
-                PayloadMode::Remote { full },
-                PayloadMode::Owner {
-                    full,
-                    frame_time: 0,
-                    frame_ms: 16,
-                },
-            ] {
-                assert_wire(&payload, &fixture["expected"], mode);
-                for case in attachment["cases"].as_array().unwrap() {
-                    let mut attached = payload.clone();
-                    attached.insert("point".into(), vector(&attachment["point"]));
-                    attached.insert("normal".into(), vector(&attachment["normal"]));
-                    attached.insert(
-                        "entity".into(),
-                        Value::Entity(attachment["entity"].as_u64().unwrap() as u32),
-                    );
-                    if let Some(key) = case["key"].as_i64() {
-                        attached.insert("extra".into(), Value::Integer(key));
-                    }
-                    assert_wire(&attached, case, mode);
-                }
-                for (field, value) in [
-                    ("entity", Value::Entity(0x8000_0000)),
-                    ("entity", Value::Entity(0x9fff_ffff)),
-                    ("entity", Value::Entity(1)),
-                    ("extra", Value::Integer(311)),
-                ] {
-                    let mut invalid = payload.clone();
-                    invalid.insert(field.into(), value);
-                    assert_eq!(
-                        codec.payload(&invalid, mode).unwrap_err(),
-                        invalid_field(field)
-                    );
-                }
-                assert_eq!(
-                    codec.payload(&StatePayload::new(), mode).unwrap().bit_len(),
-                    1
-                );
-            }
-        }
-    }
-
-    use super::*;
-    use serde_json::json;
-
-    const FIXTURE: &str = r#"{"classes":{
-        "ABCDEF00":{
-            "name":"FixtureState","codec":"custom","stec":false,"status":"VERIFIED","layout":[
-                {"op":"bits","f":"tag","n":64},
-                {"op":"if","c":"H","then":[{"op":"signed_var","f":"dt"}],"else":[{"op":"w_u16","f":"short"}]},
-                {"op":"f32","f":"scale"},
-                {"op":"if","c":"H&full","then":[{"op":"value","f":"data"}],"else":[]},
-                {"op":"if","c":"full","then":[{"op":"link","f":"bind"}],"else":[]},
-                {"op":"w_u16","f":"n"},
-                {"op":"repeat","count":"n","f":"rows","body":[
-                    {"op":"entity_id","f":"entity"},
-                    {"op":"if","c":"valid:entity","then":[{"op":"var_b","f":"extra"}],"else":[]},
-                    {"op":"bits","f":"flag","n":1}]},
-                {"op":"repeat","count":2,"f":"flags","body":[{"op":"bits","f":"set","n":1}]},
-                {"op":"if","c":"!a","then":[{"op":"bits","f":"b","n":1}],"else":[]}
-            ]
-        },
-        "ABCDEF01":{"name":"NoLayout","codec":"unknown","stec":true,"status":"UNVERIFIED","layout":null},
-        "ABCDEF02":{"name":"Empty","codec":"none","stec":false,"status":"VERIFIED","layout":[]}
-    }}"#;
-
-    fn fields() -> LayoutFields<'static> {
-        LayoutFields::from([
-            ("tag", FieldValue::Unsigned(0xfedc_ba98_7654_3210)),
-            ("dt", Value::Integer(-70000).into()),
-            ("short", Value::Integer(300).into()),
-            ("scale", Value::Float(1.25).into()),
-            (
-                "data",
-                Value::Array(vec![
-                    Value::Bool(true),
-                    Value::Integer(-23),
-                    Value::String("x".into()),
-                ])
-                .into(),
-            ),
-            ("bind", Value::Integer(9).into()),
-            ("n", Value::Integer(2).into()),
-            (
-                "rows",
-                FieldValue::Rows(vec![
-                    LayoutFields::from([
-                        ("entity", Value::Entity(0xa000_0101).into()),
-                        ("extra", Value::Integer(70000).into()),
-                        ("flag", Value::Bool(true).into()),
-                    ]),
-                    LayoutFields::from([("entity", Value::Entity(0xbfff_ffff).into())]),
-                ]),
-            ),
-            (
-                "flags",
-                FieldValue::Rows(vec![
-                    LayoutFields::from([("set", Value::Bool(true).into())]),
-                    LayoutFields::new(),
-                ]),
-            ),
-            ("b", Value::Bool(true).into()),
-        ])
-    }
-
-    fn check(out: &BitWriter, length: usize, hex: &str) {
-        let actual: String = out
-            .as_bytes()
-            .iter()
-            .map(|byte| format!("{byte:02x}"))
-            .collect();
-        assert_eq!((out.bit_len(), actual.as_str()), (length, hex));
-    }
-
-    #[test]
-    fn resolves_all_aliases_and_rejects_unverified_or_unprojected_active_states() {
-        let table = CodecTable::from_json(FIXTURE).unwrap();
-        let codec = table.codec("FixtureState").unwrap();
-        assert!(std::ptr::eq(table.codec("ABCDEF00").unwrap(), codec));
-        assert!(std::ptr::eq(table.codec("STU_ABCDEF00").unwrap(), codec));
-        assert!(codec.verified());
-        assert!(!codec.projected());
-        assert!(!table.sendable("FixtureState", true));
-        assert!(table.sendable("FixtureState", false));
-        assert!(!table.sendable("NoLayout", false));
-        assert!(table.sendable("missing", false));
-        assert!(table.codec("Empty").unwrap().empty());
-        assert!(table.sendable("Empty", true));
-        let mode = PayloadMode::Remote { full: true };
-        assert_eq!(
-            codec.payload(&StatePayload::new(), mode),
-            Err(PayloadError::Unsupported("FixtureState".into()))
-        );
-        assert_eq!(
-            table
-                .codec("NoLayout")
-                .unwrap()
-                .payload(&StatePayload::new(), mode),
-            Err(PayloadError::Unverified("NoLayout".into()))
-        );
-    }
-
-    #[test]
-    fn generic_layout_matches_python_for_modes_links_tagged_values_and_repeats() {
-        let table = CodecTable::from_json(FIXTURE).unwrap();
-        let codec = table.codec("FixtureState").unwrap();
-        let fields = fields();
-        let owner = codec
-            .encode_layout_with_link(
-                &fields,
-                LayoutMode {
-                    owner: true,
-                    full: true,
-                },
-                |out, link| {
-                    assert_eq!(link, Some(&FieldValue::Scalar(Value::Integer(9))));
-                    out.bit(true);
-                    out.w_u16(9);
-                    Ok(())
-                },
-            )
-            .unwrap();
-        check(
-            &owner,
-            291,
-            "1032547698badcfe878b0800000000fd791ba0a4bff0004a520101c3450400ecffffff0f05",
-        );
-        let remote = codec.encode_layout(&fields, LayoutMode::default()).unwrap();
-        check(
-            &remote,
-            214,
-            "1032547698badcfeb304000080fe900a08182e220060ffffff7f28",
-        );
-    }
-
-    #[test]
-    fn malformed_layout_fields_report_sizes_and_types() {
-        let table = CodecTable::from_json(FIXTURE).unwrap();
-        let codec = table.codec("FixtureState").unwrap();
-        let mut fields = fields();
-        fields.insert("n", Value::Integer(3).into());
-        assert_eq!(
-            codec.encode_layout(&fields, LayoutMode::default()),
-            Err(PayloadError::Rows {
-                field: "rows".into(),
-                expected: 3,
-                actual: 2
-            })
-        );
-        fields.insert("short", Value::Integer(-1).into());
-        assert_eq!(
-            codec.encode_layout(&fields, LayoutMode::default()),
-            Err(PayloadError::Field("short".into()))
-        );
-    }
-
-    fn sample_value(value: &serde_json::Value) -> Value {
-        use serde_json::Value as Json;
-        match value {
-            Json::Null => Value::Null,
-            Json::Bool(value) => Value::Bool(*value),
-            Json::Number(number) => number
-                .as_i64()
-                .map_or_else(|| Value::Float(number.as_f64().unwrap()), Value::Integer),
-            Json::Array(items) => Value::Array(items.iter().map(sample_value).collect()),
-            Json::Object(object) => {
-                let parts = object["vector"].as_array().unwrap();
-                Value::Vector(std::array::from_fn(|axis| parts[axis].as_f64().unwrap()))
-            }
-            Json::String(string) => Value::String(string.clone()),
-        }
-    }
-
-    fn samples() -> BTreeMap<String, Vec<StatePayload>> {
-        // tests/test_statescript_codecs.py::SAMPLES with explicit vectors and
-        // all three delayed switch payloads from the generic layout writer.
-        let corpus = json!({
-            "none":[{}],
-            "switch":[{"current":true},{"current":false}],
-            "two_bits":[
-                {"current":false,"undecided":false},
-                {"current":false,"undecided":true},
-                {"current":true,"undecided":false}
-            ],
-            "stack":[{"top":true,"under":false},{"top":false,"under":true}],
-            "button":[{"counter":0},{"counter":13},{"counter":21}],
-            "volley":[
-                {"start":15840,"counter":5},
-                {"start":16003,"offset":-7,"subindex":2,"volleys":3,"counter":70}
-            ],
-            "anim":[{"counter":6},{"counter":9}],
-            "start":[{"start":15968},{"start":16008}],
-            "chase":[
-                {"cur":1.5,"reached":false,"remaining":null,"last":null},
-                {"cur":{"vector":[1.0,-2.0,0.5]},"reached":true,"remaining":70000,"last":16005},
-                {"cur":0.25,"remaining":300,"last":15960}
-            ],
-            "ability":[
-                {"flags":5,"cur":0.0},
-                {"flags":2,"cur":3.5,"rate":1.0,"last":15960},
-                {"flags":7,"cur":1.25,"rate":0.5,"last":16016}
-            ],
-            "targets":[{},{"targets":[
-                [0xa000_0101_u32,0],[0xa000_0102_u32,255],[0xa000_0103_u32,256],
-                [0xa000_0104_u32,65535],[0xa000_0105_u32,65536]
-            ]}],
-            "subscript":[{"child":13},{"child":300}],
-            "message":[{"stacked":true},{"stacked":false}],
-            "send":[{}],
-            "link":[{}],
-            "hits":[{"flag":true},{"flag":false}],
-            "flags13":[{"value":0},{"value":63},{"value":64},{"value":8191}],
-            "frames":[{"target":9199}],
-            "counter2":[{"counter":0},{"counter":3},{"counter":6}],
-            "pulser":[{"fresh":false,"count":0},{"fresh":true,"count":300}]
-        });
-        corpus
-            .as_object()
-            .unwrap()
-            .iter()
-            .map(|(family, cases)| {
-                let cases = cases
-                    .as_array()
-                    .unwrap()
-                    .iter()
-                    .map(|case| {
-                        case.as_object()
-                            .unwrap()
-                            .iter()
-                            .map(|(key, value)| (key.clone(), sample_value(value)))
-                            .collect()
-                    })
-                    .collect();
-                (family.clone(), cases)
-            })
-            .collect()
-    }
-
-    #[test]
-    #[ignore = "requires the separately prepared 104319 state codec table"]
-    fn actual_payloads_match_python_in_owner_and_both_observer_modes() {
-        use sha2::{Digest, Sha256};
-        use std::path::PathBuf;
-
-        let root = std::env::var_os("ORPHEUS_RUNTIME_DIR")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| Path::new(env!("CARGO_MANIFEST_DIR")).to_owned());
-        let table = CodecTable::load(root.join("data/statescript_codecs_174.json")).unwrap();
-        let legacy_table = table.classes().count() == 598;
-        if legacy_table {
-            assert_eq!(
-                table.classes().filter(|codec| codec.verified()).count(),
-                595
-            );
-            assert_eq!(table.classes().filter(|codec| codec.stec()).count(), 4);
-        } else {
-            assert!(
-                table.classes().count() >= 300,
-                "unexpected 104319 codec table size: {}",
-                table.classes().count()
-            );
-            assert!(table.classes().filter(|codec| codec.verified()).count() >= 300);
-        }
-        assert!(table.sendable("STU_2F07848F", false));
-        let mut projected: Vec<_> = table.classes().filter(|codec| codec.projected()).collect();
-        projected.sort_by(|left, right| left.hash.cmp(&right.hash));
-        if legacy_table {
-            assert_eq!(projected.len(), 583);
-        } else {
-            assert!(projected.len() >= 300);
-        }
-        let trace = table.codec("STU_4BBC5D09").unwrap();
-        assert!(trace.projected());
-        assert!(table.sendable("STU_4BBC5D09", true));
-        // The owner frame carries the payload's time relative to the state
-        // start (32 ms here, sign plus the 0+8 form); observer frames carry
-        // no start parameter because the layout gates it on the owner bit.
-        let out = trace
-            .payload(
-                &StatePayload::from([("start".into(), Value::Integer(16000 - 32))]),
-                PayloadMode::Owner {
-                    full: false,
-                    frame_time: 16000,
-                    frame_ms: 16,
-                },
-            )
-            .unwrap();
-        assert_eq!(out.bit_len(), 10);
-        let future = trace
-            .payload(
-                &StatePayload::from([("start".into(), Value::Integer(16000 + 8))]),
-                PayloadMode::Owner {
-                    full: false,
-                    frame_time: 16000,
-                    frame_ms: 16,
-                },
-            )
-            .unwrap();
-        assert_eq!(future.bit_len(), 10);
-        let remote = trace
-            .payload(&StatePayload::new(), PayloadMode::Remote { full: true })
-            .unwrap();
-        assert_eq!((remote.bit_len(), remote.as_bytes()), (0, &[][..]));
-        let time_scale = table.codec("STU_2F07848F").unwrap();
-        let aim_lock = table.codec("STU_9935FBC8").unwrap();
-        let samples = samples();
-        assert_eq!(samples.len(), 20);
-        let modes = [
-            PayloadMode::Owner {
-                full: false,
-                frame_time: 16000,
-                frame_ms: 16,
-            },
-            PayloadMode::Remote { full: true },
-            PayloadMode::Remote { full: false },
-        ];
-        for mode in modes {
-            for (which, value, expected) in [
-                (true, 4005, [0x4b, 0x1f, 0, 0, 0]),
-                (false, i64::from(u32::MAX), [0xfe, 0xff, 0xff, 0xff, 1]),
-            ] {
-                let payload = StatePayload::from([
-                    ("which".into(), Value::Bool(which)),
-                    ("value".into(), Value::Integer(value)),
-                ]);
-                let out = time_scale.payload(&payload, mode).unwrap();
-                assert_eq!(out.bit_len(), 33);
-                assert_eq!(out.as_bytes(), &expected);
-            }
-            let out = aim_lock.payload(&StatePayload::new(), mode).unwrap();
-            assert_eq!(out.bit_len(), 1);
-            assert_eq!(out.as_bytes(), &[0]);
-        }
-        let mut digest = Sha256::new();
-        let mut count = 0;
-        for codec in projected {
-            if matches!(codec.codec.as_deref(), Some("value_slot" | "linked_target")) {
-                continue;
-            }
-            let Some(cases) = samples.get(codec.codec.as_deref().unwrap()) else {
-                assert!(
-                    !legacy_table,
-                    "missing sample cases for codec {:?}",
-                    codec.codec
-                );
-                continue;
-            };
-            for (mode, style) in modes.into_iter().enumerate() {
-                for (index, payload) in cases.iter().enumerate() {
-                    let out = codec.payload(payload, style).unwrap();
-                    digest.update(codec.hash.as_bytes());
-                    digest.update([u8::try_from(mode).unwrap()]);
-                    digest.update(u32::try_from(index).unwrap().to_le_bytes());
-                    digest.update(u32::try_from(out.bit_len()).unwrap().to_le_bytes());
-                    digest.update(out.as_bytes());
-                    count += 1;
-                }
-            }
-        }
-        if legacy_table {
-            assert_eq!(count, 1839);
-            assert_eq!(
-                format!("{:x}", digest.finalize()),
-                "880f14bc8ef44e8cabfe412f7a83d221fac9f54a940c4bdccfae3eb8b80775b5"
-            );
-        } else {
-            assert!(count >= 900);
-            assert_eq!(format!("{:x}", digest.finalize()).len(), 64);
-        }
-    }
-}
+#[path = "script_codecs_tests.rs"]
+mod tests;

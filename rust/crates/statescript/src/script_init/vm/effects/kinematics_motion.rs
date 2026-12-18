@@ -1,0 +1,129 @@
+use super::*;
+
+impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
+    #[inline(never)]
+    pub(in crate::script_init) fn begin_grapple(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+    ) -> Result<(), InitFault> {
+        let id = key.instance;
+        let site = self.site(id, node);
+        // The graph supplies the attachment offset and minimum cable length.
+        // Its nested movement modifiers also feed the owner's ordinary mover.
+        let anchor = match self.evaluate(id, node, field(&node.fields, "m_865F3D01"), None) {
+            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
+            _ => {
+                self.post(id, Event::Finish(key.raw))?;
+                return Ok(());
+            }
+        };
+        let attach_offset = match self.evaluate(id, node, field(&node.fields, "m_3BC31C57"), None) {
+            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
+            _ => return self.post(id, Event::Finish(key.raw)),
+        };
+        let min_rope_len = self
+            .evaluate(id, node, field(&node.fields, "m_189141AE"), None)
+            .and_then(pool_number)
+            .filter(|r| r.is_finite() && *r >= 0.0);
+        let (Some(pos), Some(min_rope_len)) = (self.world.position(site.entity), min_rope_len)
+        else {
+            return self.post(id, Event::Finish(key.raw));
+        };
+        let dx = anchor[0] - (pos[0] + attach_offset[0]);
+        let dy = anchor[1] - (pos[1] + attach_offset[1]);
+        let dz = anchor[2] - (pos[2] + attach_offset[2]);
+        let initial_dist = dx.hypot(dy).hypot(dz);
+        let rope_len = initial_dist.max(min_rope_len);
+        let jump_was_held = self.effective_button_held(11);
+        if let Some(state) = self.state_mut(key) {
+            state.grapple = Some(Box::new(crate::script_init::TetherConstraint {
+                anchor,
+                attach_offset,
+                rope_len,
+                min_rope_len,
+                jump_was_held,
+            }));
+        }
+        self.register_tick(key, self.machine.now_ms);
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(in crate::script_init) fn tick_grapple(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+        elapsed_ms: u64,
+    ) -> Result<(), InitFault> {
+        let jump_held = self.effective_button_held(11);
+        let jump_just_pressed = if let Some(cable) = self
+            .state_mut(key)
+            .and_then(|state| state.grapple.as_deref_mut())
+        {
+            let rising = jump_held && !cable.jump_was_held;
+            cable.jump_was_held = jump_held;
+            rising
+        } else {
+            false
+        };
+        if jump_just_pressed
+            && self
+                .evaluate(
+                    key.instance,
+                    node,
+                    field(&node.fields, "m_9A855ABA"),
+                    Some(key),
+                )
+                .is_some_and(|value| truthy(&value))
+        {
+            return self.post(key.instance, Event::Finish(key.raw));
+        }
+        if elapsed_ms != 0 {
+            let site = self.site(key.instance, node);
+            if let Some(pos) = self.world.position(site.entity) {
+                if let Some(cable) = self
+                    .state_mut(key)
+                    .and_then(|state| state.grapple.as_deref_mut())
+                {
+                    cable.shorten_at(pos);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(in crate::script_init) fn tick_recall_history(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+    ) -> Result<(), InitFault> {
+        let site = self.site(key.instance, node);
+        let window_secs = field(&node.fields, "m_F0BE865D")
+            .as_f64()
+            .filter(|w| w.is_finite() && *w > 0.5 && *w <= 10.0)
+            .unwrap_or(3.0);
+        let _ = self.world.record_recall_sample(site, window_secs);
+        Ok(())
+    }
+
+    #[inline(never)]
+    pub(in crate::script_init) fn begin_recall_rewind(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+    ) -> Result<(), InitFault> {
+        let id = key.instance;
+        let site = self.site(id, node);
+        let frame = self.machine.frame.saturating_add(1);
+        if let Some(pos) = self.world.execute_recall(site, frame) {
+            if let Ok(Some(out_var)) = script_expr::lvalue(field(&node.fields, "m_6B5DA460")) {
+                self.write(source_key(id, out_var), Value::Vector(pos))?;
+            }
+        }
+        // Retail Tracer Recall completes rewind in ~0.9s (56 ticks) instead of stalling indefinitely.
+        self.post_after(id, 900, Event::Timer(key.raw, 1))?;
+        Ok(())
+    }
+}

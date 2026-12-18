@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "case_id": "placed-voice-binding.synthetic.v1",
+  "evidence": "synthetic-native",
+  "source": {
+    "basis": "Synthetic map catalog with one mode-scoped voice placement and an adjacent mode without it."
+  },
+  "input": {
+    "map": "0x0800000000000081",
+    "maps": {
+      "0x0800000000000081": {
+        "modes": ["0x023000000000002A", "0x023000000000002B"],
+        "voice_script_placements_by_mode": {
+          "0x023000000000002A": [
+            {
+              "placeable": 22,
+              "position": [3.25, 1.0, -9.0],
+              "voice_set": 549439154539200547,
+              "script_bindings": [{"graph": 81, "variables": {"5": 3}}]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "0x023000000000002A": [
+      {
+        "placeable": 22,
+        "position": [3.25, 1.0, -9.0],
+        "voice_set": 549439154539200547,
+        "graph": 81,
+        "variables": {"5": 3}
+      }
+    ],
+    "0x023000000000002B": []
+  }
+}

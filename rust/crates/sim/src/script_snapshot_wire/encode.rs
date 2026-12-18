@@ -313,6 +313,40 @@ impl<'a> SnapshotEncoder<'a> {
             .map(Some)
     }
 
+    /// Advance a reliable mounted baseline using VM actions in dispatch order.
+    pub(crate) fn mounted_vm_delta(
+        &self,
+        base: &ProjectedSnapshot,
+        current: &mut ProjectedSnapshot,
+        stamp: u32,
+        actions: &[(u16, u16)],
+    ) -> Result<Option<BitWriter>, SnapshotError> {
+        let known = base.instances.keys().copied().collect();
+        let touched = BTreeSet::new();
+        let mut delta = self.differences(base, current, &touched, &known)?;
+        let actions_batch = apply_callouts(base, current, &touched, stamp, &mut delta);
+        delta.mounted_actions.extend(
+            actions
+                .iter()
+                .map(|&(instance, position)| (stamp, instance, position)),
+        );
+        if delta.keys.is_empty() && actions.is_empty() {
+            return Ok(None);
+        }
+        let mut delivered = current.clone();
+        delivered.callout = base.callout;
+        if let Some(last) = actions_batch.last() {
+            delivered.callout = last.callout.serial;
+        }
+        for action in actions_batch {
+            delta.seed_callout(current, &mut delivered, action);
+        }
+        delivered.callouts.clear();
+        let frame = self.delta_frame(current, &delta, DeltaKind::Observer { resend: true }, 16)?;
+        *current = delivered;
+        Ok(Some(frame))
+    }
+
     pub fn post_match_delta(
         &self,
         previous: Option<&ProjectedSnapshot>,
@@ -458,10 +492,36 @@ impl<'a> SnapshotEncoder<'a> {
 
     /// Prepare the baseline for this body's delivery stream. The body create
     /// acknowledgement still controls when the resulting chunk may be sent.
+    ///
+    /// For late-joining observers, actions that fired before the baseline was
+    /// taken are marked acknowledged so historical bursts are not replayed.
     pub fn queue_full(
         &self,
         stream: &mut BodyStream<ProjectedSnapshot>,
         snapshot: &ProjectedSnapshot,
+    ) -> Result<ScriptChunk, SnapshotError> {
+        self.queue_full_with_callout_policy(stream, snapshot, false)
+    }
+
+    /// Prepare the baseline for a live-created entity without advancing
+    /// `baseline.callout` over actions emitted at creation or before `OP_CREATE`
+    /// is acknowledged. Because `full()` emits zero frame events on the wire,
+    /// leaving `baseline.callout = 0` ensures first-frame actions (such as
+    /// airborne detonation fireballs or shockwaves) are delivered in the next
+    /// delta instead of being swallowed.
+    pub fn queue_full_replaying_callouts(
+        &self,
+        stream: &mut BodyStream<ProjectedSnapshot>,
+        snapshot: &ProjectedSnapshot,
+    ) -> Result<ScriptChunk, SnapshotError> {
+        self.queue_full_with_callout_policy(stream, snapshot, true)
+    }
+
+    fn queue_full_with_callout_policy(
+        &self,
+        stream: &mut BodyStream<ProjectedSnapshot>,
+        snapshot: &ProjectedSnapshot,
+        replay_initial_callouts: bool,
     ) -> Result<ScriptChunk, SnapshotError> {
         let payload = self.full(snapshot)?;
         let mut baseline = snapshot.clone();
@@ -475,10 +535,12 @@ impl<'a> SnapshotEncoder<'a> {
                 inst.revision = 0;
             }
         }
-        if let Some(action) = baseline.callouts.last() {
-            baseline.callout = baseline.callout.max(action.callout.serial);
+        if replay_initial_callouts {
+            baseline.callout = 0;
+            baseline.callouts.clear();
+        } else {
+            baseline.skip_past_actions();
         }
-        baseline.callouts.clear();
         let chunk = stream.full(&payload, baseline)?;
         #[cfg(any(test, feature = "test-support"))]
         let chunk = {
@@ -510,10 +572,14 @@ impl<'a> SnapshotEncoder<'a> {
             DeltaKind::Observer { .. } => View::Observer,
             DeltaKind::InitialOwner(_) | DeltaKind::Correction(_) => View::Owner,
         };
+        let introduced_health = view == View::Observer
+            && base.default_health_exclusion
+            && !snapshot.default_health_exclusion
+            && !snapshot.entity_exclusions.contains(&super::OWNER_HEALTH);
         if base.entity != snapshot.entity
             || base.view != view
             || snapshot.view != view
-            || base.entity_exclusions != snapshot.entity_exclusions
+            || (base.entity_exclusions != snapshot.entity_exclusions && !introduced_health)
         {
             return Err(SnapshotError::DifferentStream);
         }
@@ -536,17 +602,18 @@ impl<'a> SnapshotEncoder<'a> {
             .checked_add(1)
             .ok_or(StreamError::ChunkExhausted)?;
         let mut delta = self.differences(base, snapshot, &touched, &known)?;
-        let action = apply_callout(base, snapshot, &touched, next_chunk, &mut delta);
+        let actions = apply_callouts(base, snapshot, &touched, next_chunk, &mut delta);
         if view == View::Observer && delta.keys.is_empty() {
             return Ok(None);
         }
         let mut delivered = snapshot.clone();
         delivered.callout = delta
-            .callout
-            .map_or(base.callout, |(serial, ..)| serial)
+            .callouts
+            .last()
+            .map_or(base.callout, |&(serial, ..)| serial)
             .max(delivered.callout);
         delta.seed_owner_ammo(&mut delivered);
-        if let Some(action) = action {
+        for action in actions {
             delta.seed_callout(snapshot, &mut delivered, action);
         }
         let frame = self.delta_frame(snapshot, &delta, kind, frame_ms)?;
@@ -784,7 +851,7 @@ impl<'a> SnapshotEncoder<'a> {
         mode: PayloadMode,
     ) -> Result<(), SnapshotError> {
         let actions = delta
-            .callout
+            .callouts
             .iter()
             .map(|&(_, stamp, target, position)| (stamp, target, position))
             .chain(delta.mounted_actions.iter().copied());
@@ -1010,40 +1077,69 @@ impl<'a> SnapshotEncoder<'a> {
     }
 }
 
+pub(crate) const MAX_FRAME_ACTIONS: usize = 16;
+
 #[derive(Default)]
 pub(super) struct SnapshotDelta<'a> {
     pub(super) variables: ProjectedVariables,
     pub(super) instances: BTreeMap<u16, InstanceDelta<'a>>,
     pub(super) keys: BTreeSet<ChangeKey>,
     pub(super) ammo_seeds: BTreeMap<(u16, u32), i64>,
-    pub(super) callout: Option<(u32, u32, u16, u16)>,
+    pub(super) callouts: Vec<(u32, u32, u16, u16)>,
     mounted_actions: Vec<(u32, u16, u16)>,
 }
 
-/// Choose the next action for this stream and retain its original stamp until ACK.
-fn apply_callout<'s>(
+/// Choose up to `MAX_FRAME_ACTIONS` non-conflicting actions for this stream,
+/// retaining each action's original stamp until ACK.
+fn apply_callouts<'s>(
     base: &ProjectedSnapshot,
     current: &'s ProjectedSnapshot,
     touched: &BTreeSet<ChangeKey>,
     next_chunk: u32,
     delta: &mut SnapshotDelta<'_>,
-) -> Option<&'s FrameAction> {
-    let action = current
+) -> Vec<&'s FrameAction> {
+    let mut selected = Vec::new();
+    let mut claimed: BTreeMap<(u16, u32), &Value> = BTreeMap::new();
+    let mut batch_stamp: Option<u32> = None;
+    for action in current
         .callouts
         .iter()
-        .find(|action| action.callout.serial > base.callout)?;
-    let callout = action.callout;
-    let stamp = touched
-        .iter()
-        .filter_map(|key| match *key {
-            ChangeKey::Callout(serial, stamp) if serial == callout.serial => Some(stamp),
-            _ => None,
-        })
-        .min()
-        .unwrap_or(next_chunk);
-    delta.keys.insert(ChangeKey::Callout(callout.serial, stamp));
-    delta.callout = Some((callout.serial, stamp, callout.instance, callout.position));
-    Some(action)
+        .filter(|action| action.callout.serial > base.callout)
+    {
+        if selected.len() >= MAX_FRAME_ACTIONS {
+            break;
+        }
+        let callout = action.callout;
+        let stamp = touched
+            .iter()
+            .filter_map(|key| match *key {
+                ChangeKey::Callout(serial, stamp) if serial == callout.serial => Some(stamp),
+                _ => None,
+            })
+            .min()
+            .unwrap_or(next_chunk);
+        if batch_stamp.is_some_and(|prev| prev != stamp) {
+            break;
+        }
+        if !selected.is_empty()
+            && action
+                .values
+                .iter()
+                .any(|(k, v)| claimed.get(k).is_some_and(|prev| *prev != v))
+        {
+            break;
+        }
+        batch_stamp = Some(stamp);
+        for (k, v) in &action.values {
+            claimed.insert(*k, v);
+        }
+        delta.keys.insert(ChangeKey::Callout(callout.serial, stamp));
+        delta
+            .callouts
+            .push((callout.serial, stamp, callout.instance, callout.position));
+        selected.push(action);
+    }
+    selected
 }
 
 impl<'s> SnapshotDelta<'s> {

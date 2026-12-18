@@ -65,9 +65,32 @@ impl CareerProfileRequest {
     pub fn reply(
         &self,
         login: &PreparedLogin,
+        accounts: &Accounts,
         collection: &Collection,
         ranked: &Ranked,
         competitive_cards: &[u64],
+        wall_time: u64,
+    ) -> io::Result<Vec<LobbyMessage>> {
+        self.reply_with_places(
+            login,
+            accounts,
+            collection,
+            ranked,
+            competitive_cards,
+            &LeaderboardPlaces::new(),
+            wall_time,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn reply_with_places(
+        &self,
+        login: &PreparedLogin,
+        accounts: &Accounts,
+        collection: &Collection,
+        ranked: &Ranked,
+        competitive_cards: &[u64],
+        places: &LeaderboardPlaces,
         wall_time: u64,
     ) -> io::Result<Vec<LobbyMessage>> {
         let target_lo = self
@@ -78,15 +101,21 @@ impl CareerProfileRequest {
                 _ => None,
             })
             .unwrap_or(0);
-        if target_lo != login.identity.account_lo {
-            return Ok(vec![(
-                PROFILES,
-                PROFILE_STATUS,
-                Fields::from([(0x78, Struct(self.target.clone())), (0x88, Unsigned(1))]),
-            )]);
-        }
+        let (target_account, target_identity) = if target_lo == login.identity.account_lo {
+            (login.account.clone(), login.identity)
+        } else {
+            let Some(account) = accounts.by_id(target_lo)? else {
+                return Ok(vec![(
+                    PROFILES,
+                    PROFILE_STATUS,
+                    Fields::from([(0x78, Struct(self.target.clone())), (0x88, Unsigned(1))]),
+                )]);
+            };
+            let identity = crate::lobby_login::Identity::for_account(account.account_lo);
+            (account, identity)
+        };
 
-        let profile = login.account.profile();
+        let profile = target_account.profile();
         let season = ranked.season(&profile);
         let stats = Array(career_stats(
             &profile,
@@ -105,7 +134,7 @@ impl CareerProfileRequest {
             .cloned()
             .unwrap_or_else(|| Array(Vec::new()));
         let cards = ranked
-            .cards(&profile, competitive_cards, &LeaderboardPlaces::new())?
+            .cards(&profile, competitive_cards, places)?
             .into_iter()
             .map(Struct)
             .collect();
@@ -116,7 +145,7 @@ impl CareerProfileRequest {
             (0xb0, stats.clone()),
             (0xc8, stats),
             (0xe0, Struct(endorsement(profile.endorsement_level))),
-            (0x100, Struct(login.identity.account())),
+            (0x100, Struct(target_identity.account())),
             (0x110, Array(Vec::new())),
             (0x128, Signed(0)),
             (0x12c, Signed(0)),
@@ -131,7 +160,7 @@ impl CareerProfileRequest {
             (0x218, Blob(Vec::new())),
         ]);
         let portrait_frame = collection.portrait_frame(&profile);
-        let summary_msg = summary(&profile, login.identity, portrait_frame, wall_time);
+        let summary_msg = summary(&profile, target_identity, portrait_frame, wall_time);
         Ok(vec![
             (LOBBY, FULL_PROFILE, full),
             (PROFILES, PROFILE_SUMMARY, summary_msg),
@@ -559,7 +588,7 @@ mod tests {
         ))
         .unwrap();
         let self_msgs = self_req
-            .reply(&login, &collection, &ranked, &[], 1_700_000_000)
+            .reply(&login, &accounts, &collection, &ranked, &[], 1_700_000_000)
             .unwrap();
         assert_eq!(self_msgs.len(), 2);
         assert_eq!(self_msgs[0].0, LOBBY);
@@ -570,7 +599,31 @@ mod tests {
             schemas.encode(*crc, *id, fields).unwrap();
         }
 
-        let foreign_account = crate::lobby_login::Identity::for_account(identity.account_lo + 1);
+        let second_account = accounts.get("SecondProfileTester").unwrap();
+        let second_identity = crate::lobby_login::Identity::for_account(second_account.account_lo);
+        let second_req = CareerProfileRequest::read(&(
+            SOCIAL_OUT,
+            CAREER_PROFILE_REQ,
+            Fields::from([
+                (0x78, Struct(second_identity.account())),
+                (0x88, Struct(second_identity.account())),
+            ]),
+        ))
+        .unwrap();
+        let second_msgs = second_req
+            .reply(&login, &accounts, &collection, &ranked, &[], 1_700_000_000)
+            .unwrap();
+        assert_eq!(second_msgs.len(), 2);
+        assert_eq!(second_msgs[0].0, LOBBY);
+        assert_eq!(second_msgs[0].1, FULL_PROFILE);
+        assert_eq!(second_msgs[1].0, PROFILES);
+        assert_eq!(second_msgs[1].1, PROFILE_SUMMARY);
+        for (crc, id, fields) in &second_msgs {
+            schemas.encode(*crc, *id, fields).unwrap();
+        }
+
+        let foreign_account =
+            crate::lobby_login::Identity::for_account(identity.account_lo.wrapping_add(1));
         let foreign_req = CareerProfileRequest::read(&(
             SOCIAL_OUT,
             CAREER_PROFILE_REQ,
@@ -581,7 +634,7 @@ mod tests {
         ))
         .unwrap();
         let foreign_msgs = foreign_req
-            .reply(&login, &collection, &ranked, &[], 1_700_000_000)
+            .reply(&login, &accounts, &collection, &ranked, &[], 1_700_000_000)
             .unwrap();
         assert_eq!(foreign_msgs.len(), 1);
         assert_eq!(foreign_msgs[0].0, PROFILES);

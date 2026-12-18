@@ -17,7 +17,7 @@ pub const FOUND_DELAY: Duration = Duration::from_secs(4);
 const AWAY_DELAY: Duration = Duration::from_secs(1);
 pub const CHAT_IN: u32 = 0x5f91_3f6b;
 pub const MATCH_LOBBY: u32 = 0x1cfb_43cd;
-const QUEUE: u32 = 0xb4f8_bc62;
+pub const QUEUE: u32 = 0xb4f8_bc62;
 const QUEUE_POPPED: u64 = 1;
 const GAME_QUEUE: u64 = 4;
 const GAME_FOUND: i64 = 4;
@@ -37,6 +37,10 @@ pub fn general_channel() -> Fields {
 
 pub fn match_channel(id: [u64; 2]) -> Fields {
     chat_channel(id, 6)
+}
+
+pub fn party_channel(party_id: [u64; 2]) -> Fields {
+    chat_channel(party_id, 4)
 }
 
 pub fn join_chat_channel(channel: Fields) -> LobbyMessage {
@@ -137,16 +141,27 @@ pub fn game_host(public: &str, reached: Ipv4Addr, peer: Ipv4Addr) -> String {
     }
 }
 
-/// Stop the search timer before showing the "Game Found!" banner.
-pub fn queue_popped(key: Fields) -> LobbyMessage {
+/// Enter queue search (`44201`) with the queue key.
+pub fn queue_entered(key: Fields) -> LobbyMessage {
+    (
+        QUEUE,
+        44201,
+        Fields::from([(0x78, Value::Struct(Fields::from([(0, Value::Struct(key))])))]),
+    )
+}
+
+/// Stop the search timer (`44202`) with reason (`1` = popped, `0` = cancelled).
+pub fn queue_left(key: Fields, reason: u64) -> LobbyMessage {
     (
         QUEUE,
         44202,
-        Fields::from([
-            (0x78, Value::Struct(key)),
-            (0xa8, Value::Unsigned(QUEUE_POPPED)),
-        ]),
+        Fields::from([(0x78, Value::Struct(key)), (0xa8, Value::Unsigned(reason))]),
     )
+}
+
+/// Stop the search timer before showing the "Game Found!" banner.
+pub fn queue_popped(key: Fields) -> LobbyMessage {
+    queue_left(key, QUEUE_POPPED)
 }
 
 pub fn match_lobby_id(id: [u64; 2]) -> Value {

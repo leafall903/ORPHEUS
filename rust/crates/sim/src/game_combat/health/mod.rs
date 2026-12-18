@@ -12,6 +12,10 @@ use crate::{
 };
 use std::time::Duration;
 
+/// Target tag `0x0D60…034C`: only Transcendence and Cryo-Freeze grant it in
+/// 104319, both to their caster for the invulnerable window.
+pub(super) const INVULNERABLE_TAG: u64 = 0x0d60_0000_0000_034c;
+
 #[derive(Clone, Copy)]
 pub(super) enum HealthEffect {
     Damage(f64),
@@ -68,6 +72,7 @@ impl RoomSimulation {
         &mut self,
         owner: u32,
         id: crate::game_replication::BodyId,
+        tick: u32,
     ) -> bool {
         let possessed_revert = self.player_body(id).and_then(|state| {
             let body_template = state.body_template;
@@ -84,11 +89,26 @@ impl RoomSimulation {
                 });
             primary.filter(|&primary| primary != body_template)
         });
-        let Some(revert_body) = self
-            .remove_active_duplicate(owner)
-            .map(|dup| dup.original_body)
-            .or(possessed_revert)
-        else {
+        if let Some(dup) = self.remove_active_duplicate(owner) {
+            if let Some(state) = self.player_body_mut(id) {
+                if let Some(rt) = state.runtime.as_deref_mut() {
+                    rt.set_ult_charge_scale(1.0);
+                }
+                let floor_hp = dup.pre_duplicate_hp.max(100.0);
+                let cur = state.vitals().map_or(0.0, |v| v.total());
+                if cur < floor_hp {
+                    let _ = state.heal(floor_hp - cur);
+                }
+            }
+            let until = tick.saturating_add(30);
+            if let Some(mut entry) = self.actor_status_mut(id.entity) {
+                entry.invulnerable_until =
+                    Some(entry.invulnerable_until.map_or(until, |c| c.max(until)));
+            }
+            self.insert_pending_duplicate_revert(owner, dup.original_body);
+            return true;
+        }
+        let Some(revert_body) = possessed_revert else {
             return false;
         };
         if let Some(state) = self.player_body_mut(id) {
@@ -121,6 +141,25 @@ impl RoomSimulation {
         now: Duration,
         impact: Option<&Impact>,
     ) -> Result<Option<SettledHealth>, CombatError> {
+        self.apply_health_with_armor(
+            wire,
+            effect,
+            source,
+            now,
+            impact,
+            crate::vitals::ArmorRule::Standard,
+        )
+    }
+
+    pub(in crate::game_combat) fn apply_health_with_armor(
+        &mut self,
+        wire: u32,
+        effect: HealthEffect,
+        source: Death,
+        now: Duration,
+        impact: Option<&Impact>,
+        armor_rule: crate::vitals::ArmorRule,
+    ) -> Result<Option<SettledHealth>, CombatError> {
         let (attacker_out_dmg, _, attacker_out_heal, _, _) =
             self.actor_combat_modifiers(source.killer);
         let (_, victim_in_dmg, _, victim_in_heal, _) = self.actor_combat_modifiers(wire);
@@ -147,10 +186,7 @@ impl RoomSimulation {
                 HealthEffect::Heal(scaled)
             }
             HealthEffect::Damage(amount) => {
-                let invulnerable = self
-                    .actor_status(wire)
-                    .and_then(|s| s.invulnerable_until)
-                    .is_some_and(|until| source.frame < until);
+                let invulnerable = self.actor_is_invulnerable(wire, source.frame);
                 let base_scaled = if invulnerable {
                     0.0
                 } else {
@@ -179,47 +215,92 @@ impl RoomSimulation {
                 HealthEffect::Damage(scaled)
             }
         };
-        let critical = impact.is_some_and(|impact| impact.critical);
-        let effect = match effect {
-            HealthEffect::Damage(amount) if amount > 0.0 => {
-                let clamp_floor = if let Some(&entity) = self.actors_index().by_wire.get(&wire) {
-                    self.world.get::<BotState>(entity).and_then(|s| {
-                        (!s.bot.dead
-                            && self.immortality_floor_active(s.bot.position, s.bot.spawn.team))
-                        .then(|| (s.vitals.total(), s.vitals.maximum() * 0.20))
-                    })
-                } else if let Some(id) = self.player_handle_for_wire(wire) {
-                    self.player_body(id).and_then(|p| {
-                        let vitals = p.vitals()?;
-                        (p.alive()
-                            && self.immortality_floor_active(p.mover.pose().position, p.team))
-                        .then(|| (vitals.total(), vitals.maximum() * 0.20))
-                    })
-                } else {
-                    None
-                };
-                if let Some((current, floor)) = clamp_floor {
-                    HealthEffect::Damage((current - floor).max(0.0).min(amount))
-                } else {
-                    HealthEffect::Damage(amount)
-                }
+        let health_floor = matches!(effect, HealthEffect::Damage(amount) if amount > 0.0)
+            .then(|| self.actor_minimum_health(wire))
+            .flatten();
+        self.commit_health_with_options(
+            wire,
+            effect,
+            source,
+            now,
+            impact,
+            false,
+            crate::vitals::DamageOptions {
+                armor_rule,
+                health_floor,
+            },
+        )
+    }
+
+    pub(in crate::game_combat) fn actor_minimum_health(&self, wire: u32) -> Option<f64> {
+        let (maximum, value) = if let Some(&entity) = self.actors_index().by_wire.get(&wire) {
+            let state = self.world.get::<BotState>(entity)?;
+            if state.bot.dead {
+                return None;
             }
-            other => other,
+            (state.vitals.maximum(), state.script_state().read(19452)?)
+        } else {
+            let actor = self.player_body(self.player_handle_for_wire(wire)?)?;
+            let hp = actor.vitals()?;
+            if hp.death().is_some() {
+                return None;
+            }
+            let snapshot = actor.runtime.as_ref()?.snapshot()?;
+            let value = snapshot.effective_entity_variables().get(&19452)?.clone();
+            (hp.maximum(), value)
         };
+        let floor = match value {
+            crate::script_wire::Value::Float(value) => value,
+            crate::script_wire::Value::Integer(value) => value as f64,
+            _ => return None,
+        };
+        (floor.is_finite() && floor > 0.0).then_some(floor.min(maximum))
+    }
+
+    pub(super) fn apply_boundary_death(
+        &mut self,
+        wire: u32,
+        source: Death,
+        now: Duration,
+    ) -> Result<Option<SettledHealth>, CombatError> {
+        // Crossing the map boundary retires even an invulnerable or duplicated body.
+        self.commit_health_with_options(
+            wire,
+            HealthEffect::Damage(f64::MAX),
+            source,
+            now,
+            None,
+            true,
+            crate::vitals::DamageOptions::default(),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn commit_health_with_options(
+        &mut self,
+        wire: u32,
+        effect: HealthEffect,
+        source: Death,
+        now: Duration,
+        impact: Option<&Impact>,
+        boundary: bool,
+        options: crate::vitals::DamageOptions,
+    ) -> Result<Option<SettledHealth>, CombatError> {
+        let critical = impact.is_some_and(|impact| impact.critical);
         if let Some(state) = self.state_mut(wire)? {
             let victim_team = state.bot.spawn.team;
             let target_facts = impact.map(|_| state.health_target_facts());
             let (delta, killed, named_pool_losses) = match effect {
-                HealthEffect::Damage(amount) => Self::damage_bot_with_hit(
-                    state, amount, source, now, impact,
-                )
-                .map_or((0.0, false, None), |outcome| {
-                    (
-                        -outcome.dealt,
-                        outcome.killed,
-                        Some(outcome.named_pool_losses),
-                    )
-                }),
+                HealthEffect::Damage(amount) => {
+                    Self::damage_bot_with_hit_options(state, amount, source, now, impact, options)
+                        .map_or((0.0, false, None), |outcome| {
+                            (
+                                -outcome.dealt,
+                                outcome.killed,
+                                Some(outcome.named_pool_losses),
+                            )
+                        })
+                }
                 HealthEffect::Heal(amount) if !state.bot.dead => {
                     (state.vitals.heal(amount), false, None)
                 }
@@ -230,7 +311,7 @@ impl RoomSimulation {
             if delta != 0.0 {
                 if delta > 0.0 {
                     if let Some(script) = &mut state.stock_script {
-                        script.on_heal(source.killer, state.vitals.total(), delta);
+                        script.on_heal(state.vitals.total());
                     }
                 }
                 let update = super::bot_health_update(state, killed);
@@ -241,6 +322,7 @@ impl RoomSimulation {
                         self.resolve_player_owner(source.killer)
                     {
                         if attacker_body != wire {
+                            self.record_bot_damage_nameplate(attacker_owner, wire, source.frame);
                             self.services_mut().scoreboard.record_damage(
                                 attacker_owner,
                                 wire,
@@ -344,6 +426,18 @@ impl RoomSimulation {
                         named_pool_losses: Vec::new(),
                     }));
                 }
+            } else if let HealthEffect::Heal(amount) = effect {
+                if self.actors_index().pet_entities.contains_key(&wire)
+                    || self.actors_index().deployable_entities.contains_key(&wire)
+                {
+                    let healed = self.heal_barrier_or_deployable(wire, amount);
+                    return Ok(Some(SettledHealth {
+                        delta: healed,
+                        killed: false,
+                        elim_fire: 0,
+                        named_pool_losses: Vec::new(),
+                    }));
+                }
             }
             return Ok(None);
         };
@@ -354,9 +448,13 @@ impl RoomSimulation {
                     .and_then(|_| self.player_body(id))
                     .map(|state| state.health_target_facts());
                 let evidence = impact.zip(target_facts.as_ref());
-                if let Some((owner, outcome, health)) =
-                    self.damage_player_body_by_wire(id, amount, source, evidence)
-                {
+                if let Some((owner, outcome, health)) = if boundary {
+                    self.damage_unprotected_player_body_with_options(
+                        id, amount, source, evidence, options,
+                    )
+                } else {
+                    self.damage_player_body_with_options(id, amount, source, evidence, options)
+                } {
                     self.events_mut().scripted_health.extend(health);
                     let mut elim_fire = 100u8;
                     if outcome.dealt > 0.0 {
@@ -394,6 +492,9 @@ impl RoomSimulation {
                         named_pool_losses: outcome.named_pool_losses,
                     };
                     if outcome.dealt > 0.0 || outcome.killed {
+                        if boundary && outcome.killed {
+                            self.record_boundary_fall_scream(wire, source.frame);
+                        }
                         self.record_actor_hurt_voice(
                             wire,
                             false,
@@ -403,7 +504,14 @@ impl RoomSimulation {
                             source.frame,
                         );
                     }
-                    if outcome.killed && !self.try_revert_dying_player_body(owner, id) {
+                    let reverted = if boundary {
+                        let _ = self.remove_active_duplicate(owner);
+                        let _ = self.remove_pending_duplicate_revert(owner);
+                        false
+                    } else {
+                        self.try_revert_dying_player_body(owner, id, source.frame)
+                    };
+                    if outcome.killed && !reverted {
                         let death_pos = self
                             .player_body(id)
                             .map(|s| s.mover.pose().position)
@@ -464,6 +572,30 @@ impl RoomSimulation {
         Ok(Some(settled))
     }
 
+    pub(super) fn actor_is_invulnerable(&self, wire: u32, tick: u32) -> bool {
+        if self
+            .actor_status(wire)
+            .and_then(|s| s.invulnerable_until)
+            .is_some_and(|until| tick < until)
+        {
+            return true;
+        }
+        let Some(&entity) = self.actors_index().players_by_wire.get(&wire) else {
+            return false;
+        };
+        if self
+            .world
+            .get::<PlayerBodyState>(entity)
+            .and_then(|state| state.runtime.as_ref())
+            .is_some_and(|runtime| runtime.target_tags().presence(INVULNERABLE_TAG) == Some(true))
+        {
+            return true;
+        }
+        self.world
+            .get::<crate::room_script_world::components::ScriptPoseComponent>(entity)
+            .is_some_and(|pose| pose.recall_rewind.is_some())
+    }
+
     pub(super) fn actor_is_cc_immune(&self, wire: u32, tick: u32) -> bool {
         if self.actor_combat_modifiers(wire).4 {
             return true;
@@ -483,6 +615,14 @@ impl RoomSimulation {
             }
         });
         if let Some(remaining_stun) = was_sleeping {
+            let mut auras = self
+                .world
+                .query::<&mut super::status_scripts::ActiveAuraStatusComponent>();
+            for mut aura in auras.iter_mut(&mut self.world) {
+                if aura.key.2 == wire && aura.expires_at.is_some() {
+                    aura.expires_at = Some(tick);
+                }
+            }
             if let Some(state) = self.state_mut(wire)? {
                 state.bot.clear_stun();
                 if remaining_stun > 0 {
@@ -498,6 +638,47 @@ impl RoomSimulation {
             self.settle_control_scripts(tick);
         }
         Ok(())
+    }
+
+    pub(in crate::game_combat) fn cleanse_actor_statuses(&mut self, wire: u32, tick: u32) {
+        if let Some(mut status) = self.actor_status_mut(wire) {
+            status.anti_heal_until = None;
+            status.dot_ticks = 0;
+            status.dot_per_tick = 0.0;
+            status.dot_source = 0;
+            status.sleep_until = None;
+            status.stunned_until = None;
+        }
+        if let Ok(Some(state)) = self.state_mut(wire) {
+            state.bot.clear_stun();
+        } else if let Some(id) = self.player_handle_for_wire(wire) {
+            if let Some(player) = self.player_body_mut(id) {
+                player.mover.clear_stun();
+            }
+        }
+        let target_team = self.actor_team(wire);
+        let hostile_sources: Vec<(u32, Option<u8>)> = self
+            .world
+            .query::<&super::status_scripts::ActiveAuraStatusComponent>()
+            .iter(&self.world)
+            .filter(|a| a.key.2 == wire)
+            .map(|a| (a.key.0, self.actor_team(a.key.0)))
+            .collect();
+        let mut auras = self
+            .world
+            .query::<&mut super::status_scripts::ActiveAuraStatusComponent>();
+        for mut aura in auras.iter_mut(&mut self.world) {
+            if aura.key.2 == wire {
+                let is_hostile = hostile_sources
+                    .iter()
+                    .find(|(s, _)| *s == aura.key.0)
+                    .is_some_and(|(_, st)| *st != target_team);
+                if is_hostile {
+                    aura.expires_at = Some(tick);
+                }
+            }
+        }
+        self.settle_control_scripts(tick);
     }
 
     pub(super) fn apply_actor_stun(&mut self, wire: u32, tick: u32, ticks: u32) {
@@ -706,12 +887,23 @@ impl RoomSimulation {
                 })
         });
         if has_heal_modifier {
-            let until = tick.saturating_add(secs_to_ticks(4.0));
+            let ticks = secs_to_ticks(4.0);
+            let until = tick.saturating_add(ticks);
+            let native = self.attach_timed_recipient_effect(
+                source_wire,
+                target_wire,
+                effect_guid,
+                tick,
+                ticks,
+            );
             if let Some(mut entry) = self.actor_status_mut(target_wire) {
                 if is_ally {
-                    entry.heal_boost_until = Some(until);
+                    // The recipient graph owns both the modifier and its native
+                    // status effect. Keep the legacy fallback only on rejection,
+                    // otherwise the authored multiplier would be applied twice.
+                    entry.heal_boost_until = (!native).then_some(until);
                 } else {
-                    entry.anti_heal_until = Some(until);
+                    entry.anti_heal_until = (!native).then_some(until);
                 }
             }
             if is_ally {
@@ -751,6 +943,7 @@ impl RoomSimulation {
                 StatusScriptOp::Attach {
                     graph: graph_id,
                     source: source_wire,
+                    parameters: None,
                 },
             );
         }
@@ -988,9 +1181,14 @@ impl RoomSimulation {
                 frame: tick,
                 killer: source,
             };
-            if let Ok(Some(outcome)) =
-                self.apply_health(target, HealthEffect::Damage(amount), death, now, None)
-            {
+            if let Ok(Some(outcome)) = self.apply_health_with_armor(
+                target,
+                HealthEffect::Damage(amount),
+                death,
+                now,
+                None,
+                crate::vitals::ArmorRule::Ignore,
+            ) {
                 if outcome.delta < 0.0 {
                     self.emit_ability_damage_feedback(
                         source,
@@ -1032,16 +1230,10 @@ fn extract_wrapper_stun_seconds(
                 return None;
             }
             let vars = self.graphs.mode_variables(self.mode)?;
-            Some(match vars.get(&id).copied() {
-                Some(crate::script_graph::ModeValue::Bool(v)) => crate::script_wire::Value::Bool(v),
-                Some(crate::script_graph::ModeValue::Integer(v)) => {
-                    crate::script_wire::Value::Integer(v)
-                }
-                Some(crate::script_graph::ModeValue::Asset(v)) => {
-                    crate::script_wire::Value::Asset(v)
-                }
-                None => crate::script_wire::Value::Bool(false),
-            })
+            Some(vars.get(&id).copied().map_or(
+                crate::script_wire::Value::Bool(false),
+                crate::script_wire::Value::from,
+            ))
         }
     }
 

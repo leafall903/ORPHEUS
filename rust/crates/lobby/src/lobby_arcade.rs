@@ -201,6 +201,10 @@ impl Arcade {
     }
 
     pub fn is_offered(&self, card: u64, profile: &Profile, now: u64) -> bool {
+        self.is_offered_for_events(card, &profile.events, now)
+    }
+
+    pub fn is_offered_for_events(&self, card: u64, events: &[String], now: u64) -> bool {
         if card & !u64::from(u32::MAX) != CARD_BASE {
             return false;
         }
@@ -208,11 +212,20 @@ impl Arcade {
         if !self.event_cards.contains(&index) {
             return true;
         }
-        card_order(&profile.events, now).contains(&index)
+        card_order(events, now).contains(&index)
     }
 
     pub fn state(&self, profile: &Profile, season: Season, now: u64) -> io::Result<ArcadeState> {
-        let cards = card_order(&profile.events, now);
+        self.state_for_events(&profile.events, season, now)
+    }
+
+    pub fn state_for_events(
+        &self,
+        events: &[String],
+        season: Season,
+        now: u64,
+    ) -> io::Result<ArcadeState> {
+        let cards = card_order(events, now);
         let competitive_cards = cards
             .iter()
             .filter_map(|&index| self.cards[&index].flags[0].then_some(full(index)))
@@ -436,6 +449,35 @@ mod tests {
             SEASONAL.iter().map(|group| group.len()).sum::<usize>() + 2
         );
         assert!(anniversary.ends_with(&FIXED_DAILY));
+    }
+
+    #[test]
+    #[ignore = "requires an authorized 104319 Arcade catalog in ORPHEUS_RUNTIME_DIR"]
+    fn published_archives_cards_follow_the_login_event_snapshot() {
+        use crate::published_events::PublishedEvents;
+
+        let fixture: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../../fixtures/behavior/gm-event-publication-v1.json"
+        ))
+        .unwrap();
+        let data = PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap()).join("data");
+        let templates = RetailTemplates::load(data.join("retail_templates.json")).unwrap();
+        let arcade = Arcade::load(data.join("arcade_cards_174.json"), &templates).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let publication = PublishedEvents::load(directory.path()).unwrap();
+        let personal = vec!["lunar".into(), "winter".into(), "halloween".into()];
+        let before = publication.for_profile(&personal).unwrap();
+        publication
+            .publish(fixture["input"]["publish"]["event"].as_str().unwrap())
+            .unwrap();
+        let after = publication.for_profile(&personal).unwrap();
+        let now = 1_700_000_000;
+        for card in fixture["expected"]["arcade_cards"].as_array().unwrap() {
+            let card = parse_guid(card.as_str().unwrap()).unwrap();
+            assert!(arcade.is_event_card(card));
+            assert!(!arcade.is_offered_for_events(card, &before, now));
+            assert!(arcade.is_offered_for_events(card, &after, now));
+        }
     }
 
     #[test]

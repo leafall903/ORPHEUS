@@ -86,6 +86,7 @@ pub enum StateKind {
     },
     TargetTag {
         effect: Option<TargetTagEffect>,
+        target_generation: Option<u64>,
     },
     DisplayName {
         binding: Option<(u32, u64)>,
@@ -107,6 +108,10 @@ pub enum StateKind {
     PhaseScript,
     PhaseTransition,
     MessageIdle,
+    PersistentReceive {
+        sender: u32,
+    },
+    PersistentMessageSend,
     BossPauseReceiver {
         receiving: bool,
     },
@@ -180,6 +185,7 @@ pub enum StateKind {
     LivingBodyArray,
     Shockwave {
         managed: bool,
+        traveled: f32,
     },
     PlacementSelector {
         confirmed: bool,
@@ -220,6 +226,8 @@ pub enum StateKind {
     DeflectProjectiles {
         reflect: bool,
         half_angle_deg: f64,
+        range: f64,
+        width: f64,
     },
     GenericContactSweep,
     TargetAura {
@@ -229,6 +237,7 @@ pub enum StateKind {
         child: Option<u16>,
     },
     ConstantAccel,
+    RailDrive,
     WallClimb,
     Grapple,
     RecallHistory,
@@ -251,6 +260,7 @@ pub enum StateKind {
     KinematicsControl {
         mode: u8,
     },
+    CameraOrbit(CameraOrbitSettings),
     PlacementCast {
         valid: bool,
     },
@@ -294,6 +304,22 @@ pub struct TetherConstraint {
 }
 
 impl TetherConstraint {
+    pub fn new(
+        anchor: [f64; 3],
+        attach_offset: [f64; 3],
+        rope_len: f64,
+        min_rope_len: f64,
+        jump_was_held: bool,
+    ) -> Self {
+        Self {
+            anchor,
+            attach_offset,
+            rope_len,
+            min_rope_len,
+            jump_was_held,
+        }
+    }
+
     fn radius(self, feet: [f64; 3]) -> [f64; 3] {
         std::array::from_fn(|i| feet[i] - self.anchor[i] + self.attach_offset[i])
     }
@@ -337,9 +363,14 @@ pub struct State {
     pub(super) ground_wave: Option<Box<super::world::GroundWave>>,
     pub(super) grapple: Option<Box<TetherConstraint>>,
     pub(super) target_children: BTreeMap<u32, u16>,
+    pub(super) message_registration: Option<super::message_state::PersistentMessageToken>,
+    pub(super) message_frame: Option<i32>,
+    pub(super) message_source: Option<u32>,
     pub active: bool,
     pub activation: u16,
     pub start_ms: u64,
+    /// authored end clock for a root teleport; container-owned states keep their lifecycle.
+    pub teleport_end_ms: Option<u64>,
     pub kind: StateKind,
     pub(crate) voice: Option<Box<crate::script_voice::State>>,
     pub chase: Option<ChasePayload>,
@@ -399,9 +430,13 @@ impl State {
             ground_wave: None,
             grapple: None,
             target_children: BTreeMap::new(),
+            message_registration: None,
+            message_frame: None,
+            message_source: None,
             active: false,
             activation: 0,
             start_ms: 0,
+            teleport_end_ms: None,
             kind,
             voice: None,
             chase: None,
@@ -707,6 +742,16 @@ pub struct Snapshot {
     pub(super) node_observations: NodeObservations,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct CameraOrbitSettings {
+    /// `STU_582E0D5F::m_F4669F53` — lift camera above ground contact to avoid floor clipping.
+    pub ground_collision_lift: bool,
+    /// `STU_582E0D5F::m_1A76C130` — vertical camera clearance offset in meters.
+    pub vertical_clearance: f64,
+    /// `STU_582E0D5F::m_4AB67781` — local camera offset vector (e.g. from `STU_CB3CA9A2`).
+    pub offset: [f64; 3],
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FrameCallout {
     pub serial: u32,
@@ -722,6 +767,66 @@ pub struct FrameAction {
 }
 
 impl Snapshot {
+    pub fn foreign_target_tag_effects<'a>(
+        &'a self,
+        generation: impl Fn(u32) -> Option<u64> + 'a,
+    ) -> impl Iterator<Item = TargetTagEffect> + 'a {
+        self.instances
+            .values()
+            .flat_map(|instance| instance.states.values())
+            .filter_map(move |state| {
+                if !state.active {
+                    return None;
+                }
+                let StateKind::TargetTag {
+                    effect: Some(effect),
+                    target_generation: Some(captured),
+                } = state.kind
+                else {
+                    return None;
+                };
+                (effect.entity != self.entity && generation(effect.entity) == Some(captured))
+                    .then_some(effect)
+            })
+    }
+
+    /// Active `STU_582E0D5F` camera orbit anti-clipping settings (`m_F4669F53`
+    /// ground collision lift and `m_1A76C130` vertical clearance), if any
+    /// camera orbit state is currently running.
+    pub fn active_camera_orbit(&self) -> Option<CameraOrbitSettings> {
+        let mut active = false;
+        let mut combined = CameraOrbitSettings::default();
+        for instance in self.instances.values() {
+            for state in instance.states.values() {
+                if !state.active {
+                    continue;
+                }
+                if let StateKind::CameraOrbit(settings) = state.kind {
+                    active = true;
+                    combined.ground_collision_lift |= settings.ground_collision_lift;
+                    combined.vertical_clearance =
+                        combined.vertical_clearance.max(settings.vertical_clearance);
+                    if settings.offset != [0.0; 3] {
+                        combined.offset = settings.offset;
+                    }
+                }
+            }
+        }
+        active.then_some(combined)
+    }
+
+    /// Values read by another body at the boundary of a room frame. Local
+    /// instance bindings stay private, and an entity stack shadows its base.
+    pub fn effective_entity_variables(&self) -> Variables {
+        let mut values = self.variables.clone();
+        for (&(instance, variable), value) in &self.resolved_bindings {
+            if instance == 0 {
+                values.insert(variable, value.clone());
+            }
+        }
+        values
+    }
+
     /// Dispatch-target evidence, when compiled with node observations enabled.
     pub fn node_observations(&self) -> Option<&NodeObservations> {
         #[cfg(feature = "node-observations")]
@@ -798,6 +903,10 @@ pub enum InitFault {
         frame: u32,
         now_ms: u64,
     },
+    ClockOrder {
+        requested_ms: u64,
+        now_ms: u64,
+    },
     Halted,
     PlugDepth,
 }
@@ -845,6 +954,15 @@ impl fmt::Display for InitFault {
             Self::FrameOrder { frame, now_ms } => {
                 write!(f, "statescript frame {frame} starts before {now_ms} ms")
             }
+            Self::ClockOrder {
+                requested_ms,
+                now_ms,
+            } => {
+                write!(
+                    f,
+                    "statescript clock {requested_ms} ms is before {now_ms} ms"
+                )
+            }
             Self::Halted => f.write_str("statescript component halted after a failed operation"),
             Self::PlugDepth => f.write_str("statescript initialization plug depth exceeded"),
         }
@@ -888,6 +1006,15 @@ pub struct ShotEvent {
     pub ordinal: u32,
 }
 
+/// The owner-only presentation state captured at shot emission before short-lived
+/// volley subgraphs retire.
+#[derive(Clone, Debug)]
+pub struct ShotOwnerPresentation {
+    pub now_ms: u64,
+    pub states: Vec<(u16, u16, State)>,
+    pub variables: Vec<(Variable, Value, Vec<StackBinding>)>,
+}
+
 /// The authored presentation inputs sampled when an authoritative shot fires.
 #[derive(Clone, Debug)]
 pub struct ReportedShot {
@@ -895,6 +1022,7 @@ pub struct ReportedShot {
     pub presentation: Vec<(Variable, Value)>,
     /// Active remote-networked `m_subgraphPlug` child state slots of the volley at fire time.
     pub presentation_states: Vec<u16>,
+    pub owner_presentation: Option<ShotOwnerPresentation>,
     /// Normalized spread for the authored direct-launch ramp at this round.
     pub normalized_spread: Option<f32>,
 }

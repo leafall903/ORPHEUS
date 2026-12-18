@@ -14,18 +14,19 @@ use crate::script_init::{
     MAX_PLUG_DEPTH, MOVEMENT_BOOLEAN_OUTPUTS,
     machine::{ArrayInsertion, Event, StateKey},
     shapes::{
-        array_field, array_insertion_index, case_path, configured, encounter_base_state_shape,
-        equipped_voice_pulse_slot, excluded_target_tags, field, immediate_self_damage,
-        is_bare_header_action, is_base_health_pool, is_cinematic_time_scale_envelope,
-        is_client_subgraph_controller, is_elapsed_wait, is_empty_optional_plug, is_entry,
-        is_health_capacity_pool, is_horizontal_velocity_clamp, is_literal_frame_wait,
-        is_message_recipient_set, is_named_shield_decay, is_networked_for_code_synced,
-        is_owner_movement_sampler, is_parent_owned_timed_graph, is_projected_self_message,
-        is_self_shield_recharge, is_self_stat_timer, is_self_target, is_stat_action,
-        is_static_map_explosion, is_unlinked_plug, is_vertical_velocity_impulse,
+        array_field, array_insertion_index, case_path, configured, dynamic_placement_collection,
+        encounter_base_state_shape, equipped_voice_pulse_slot, excluded_target_tags, field,
+        immediate_self_damage, is_bare_header_action, is_base_health_pool,
+        is_cinematic_time_scale_envelope, is_client_subgraph_controller, is_elapsed_wait,
+        is_empty_optional_plug, is_entry, is_health_capacity_pool, is_horizontal_velocity_clamp,
+        is_literal_frame_wait, is_message_recipient_set, is_named_shield_decay,
+        is_networked_for_code_synced, is_owner_movement_sampler, is_parent_owned_timed_graph,
+        is_projected_self_message, is_self_shield_recharge, is_self_stat_timer, is_self_target,
+        is_stat_action, is_static_map_explosion, is_unlinked_plug, is_vertical_velocity_impulse,
         is_wave_health_pool, living_body_array_shape, named_temporary_shield,
         parent_owned_graph_duration, participant_filter, persistent_message,
-        placement_collection_tag, pool_number, raw_indices, registered_state, source_key,
+        placement_collection_tag, pool_number, raw_indices, registered_state,
+        required_target_operands, sampled_room_publication, scene_placement_collection, source_key,
         static_target_operand, stored,
     },
     types::{
@@ -275,6 +276,25 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.follow(id, node, "m_outPlug", None, depth)?;
                 Ok(true)
             }
+            "STU_523EE38D" if self.world.admits_definition_retirement(self.site(id, node)) => {
+                let site = self.site(id, node);
+                let Some(target) =
+                    self.creation_scalar(id, node, field(&node.fields, "m_entity"), Value::Null)?
+                else {
+                    return Ok(false);
+                };
+                let targets = match &target {
+                    Value::Array(values) => values.as_slice(),
+                    value => std::slice::from_ref(value),
+                };
+                for target in targets {
+                    if let Value::Entity(entity) = target {
+                        self.world.retire_definition(site, *entity);
+                    }
+                }
+                self.follow(id, node, "m_outPlug", caller, depth)?;
+                Ok(true)
+            }
             "STU_523EE38D" => {
                 let Some(Value::Entity(entity)) =
                     self.creation_scalar(id, node, field(&node.fields, "m_entity"), Value::Null)?
@@ -388,7 +408,8 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_CFCE55DC"
                 if self
                     .world
-                    .admits_generic_player_runtime(self.site(id, node)) =>
+                    .admits_generic_player_runtime(self.site(id, node))
+                    || self.world.is_live_rigid_subject(self.site(id, node)) =>
             {
                 let site = self.site(id, node);
                 let target_field = field(&node.fields, "m_target");
@@ -401,14 +422,16 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     if let Some(Value::Vector(dest)) =
                         self.evaluate(id, node, field(&node.fields, "m_AF774F7D"), caller)
                     {
-                        if let (Some(relocation), Some(frame)) =
-                            (Relocation::new(dest), self.machine.frame.checked_add(1))
-                        {
-                            let _ = self.world.queue_scripted_motion(
-                                site,
-                                frame,
-                                ScriptedMotion::Teleport(relocation),
-                            );
+                        if let Some(relocation) = Relocation::new(dest) {
+                            if self.world.is_live_rigid_subject(site) {
+                                let _ = self.world.apply_rigid_teleport(site, relocation);
+                            } else if let Some(frame) = self.machine.frame.checked_add(1) {
+                                let _ = self.world.queue_scripted_motion(
+                                    site,
+                                    frame,
+                                    ScriptedMotion::Teleport(relocation),
+                                );
+                            }
                         }
                     }
                 }
@@ -574,7 +597,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_42578342"
                 if node.is_action()
                     && (participant_filter(node).is_some()
-                        || placement_collection_tag(node).is_some()) =>
+                        || placement_collection_tag(node).is_some()
+                        || (self.world.samples_room_publications()
+                            && (dynamic_placement_collection(node).is_some()
+                                || scene_placement_collection(node).is_some()))) =>
             {
                 if !self.collect_targets(id, node)? {
                     return Ok(false);
@@ -604,6 +630,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .world
                     .admits_generic_player_runtime(self.site(id, node)) =>
             {
+                self.capture_frame_action(id, node);
                 self.follow(id, node, "m_outPlug", caller, depth)?;
                 Ok(true)
             }
@@ -696,6 +723,31 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.follow(id, node, "m_outPlug", None, depth)?;
                 Ok(true)
             }
+            "STU_3E5D9838" | "STU_85438EDF"
+                if node.is_action() && self.world.admits_target_tag_action(self.site(id, node)) =>
+            {
+                let site = self.site(id, node);
+                let tag = script_expr::target_tag_config(field(&node.fields, "m_targetTags"));
+                let target = self.evaluate(id, node, field(&node.fields, "m_31714AFC"), caller);
+                let applied = match (target, tag) {
+                    (Some(Value::Entity(entity)), Some(tag))
+                        if script_expr::valid_entity(entity) && tag != 0 =>
+                    {
+                        if node.class == "STU_3E5D9838" {
+                            self.world.add_target_tag(site, entity, tag)
+                        } else {
+                            self.world.remove_target_tag(site, entity, tag)
+                        }
+                    }
+                    _ => false,
+                };
+                if !applied {
+                    self.report(site, Issue::UnsupportedField("target tag action"));
+                    return Ok(false);
+                }
+                self.follow(id, node, "m_outPlug", caller, depth)?;
+                Ok(true)
+            }
             "STU_57692020" if node.is_action() => {
                 let site = self.site(id, node);
                 let message = node
@@ -721,7 +773,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     parameters,
                     self.machine.now_ms,
                 )? != 0;
-                if !routed && !local {
+                // A literal broadcast can complete with zero listeners. Keep
+                // reporting an unresolved route if the loaded data has a
+                // server receiver or the topic cannot be resolved literally.
+                if !routed
+                    && !local
+                    && (node.literal_game_message_id() != Some(message)
+                        || message >> 48 != 0x0240
+                        || self.graphs.has_server_message_receiver(message))
+                {
                     self.report(site, Issue::UnsupportedField("routed game message targets"));
                     return Ok(false);
                 }
@@ -746,6 +806,24 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.follow(id, node, "m_outPlug", None, depth)?;
                 Ok(true)
             }
+            "STU_C43F9944"
+                if node.is_action()
+                    && node.is_networked()
+                    && node.remote >= 0
+                    && node
+                        .literal_game_message_id()
+                        .is_some_and(|topic| topic >> 48 == 0x0240) =>
+            {
+                // The observer evaluates the authored condition and parameters.
+                if !self.capture_frame_action(id, node) {
+                    self.report(
+                        self.site(id, node),
+                        Issue::UnsupportedField("client message projection"),
+                    );
+                    return Ok(false);
+                }
+                self.follow(id, node, "m_outPlug", caller, depth)
+            }
             "STU_100EF8C2"
                 if node.is_action()
                     && node.is_networked()
@@ -769,15 +847,29 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_100EF8C2"
                 if node.is_action()
                     && node.is_networked()
+                    && !self
+                        .world
+                        .admits_generic_player_runtime(self.site(id, node))
                     && script_expr::native_shape(
                         field(&node.fields, "m_targets"),
                         "STU_A3DEF368",
                         None,
                     ) =>
             {
-                // Client HUD announcement targeting all clients; no server effect.
-                self.follow(id, node, "m_outPlug", None, depth)?;
-                Ok(true)
+                // The observer runs the authored broadcast using its synchronized operands.
+                if node.remote >= 0
+                    && node
+                        .literal_game_message_id()
+                        .is_some_and(|topic| topic >> 48 == 0x0240)
+                    && !self.capture_frame_action(id, node)
+                {
+                    self.report(
+                        self.site(id, node),
+                        Issue::UnsupportedField("client message projection"),
+                    );
+                    return Ok(false);
+                }
+                self.follow(id, node, "m_outPlug", caller, depth)
             }
             "STU_100EF8C2"
                 if registration.shape(
@@ -801,6 +893,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 }
                 self.follow(id, node, "m_outPlug", caller, depth)?;
                 Ok(true)
+            }
+            "STU_B49F8723"
+                if node
+                    .frame_action_variables()
+                    .is_some_and(|vars| vars.is_empty())
+                    && self.capture_frame_action(id, node) =>
+            {
+                self.follow(id, node, "m_outPlug", caller, depth)
             }
             // POTG score credit base action.
             "STU_0FC6DAEA" => {
@@ -1093,12 +1193,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 Ok(true)
             }
             "STUStatescriptActionEffect" => {
-                // The captured 104319 reference runs this presentation-only
-                // action as a continuation no-op; the server executes no
-                // effect here. The handful of presentation graphs that also
-                // replicate frame-action variables are unrelated locations,
-                // and their projection rows already flow through the frame
-                // action variable table.
+                self.capture_frame_action(id, node);
                 self.follow(id, node, "m_outPlug", caller, depth)?;
                 Ok(true)
             }
@@ -1139,10 +1234,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_3D419B63"
                 if registration.shape(
                     is_self_target(node, "m_targets")
-                        && node
-                            .field("m_category")
-                            .and_then(asset_guid)
-                            .is_some_and(|category| category >> 48 == 0x01e0)
+                        && (field(&node.fields, "m_category").is_null()
+                            || node
+                                .field("m_category")
+                                .and_then(asset_guid)
+                                .is_some_and(|category| category >> 48 == 0x01e0))
                         && self
                             .world
                             .voice_category_service_available(self.site(id, node))

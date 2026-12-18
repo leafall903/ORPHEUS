@@ -1,0 +1,28 @@
+{
+  "id": "timed-point-completion-credit-v1",
+  "retail_build": "1.74.0.0.104319",
+  "description": "Prepared Hybrid and Assault rooms route the original completion message to the bodies in the completed point sample.",
+  "cases": [
+    {
+      "map": "0x08000000000000D4",
+      "mode": "0x0230000000000016",
+      "mode_name": "Hybrid",
+      "points": 1
+    },
+    {
+      "map": "0x0800000000000165",
+      "mode": "0x0230000000000014",
+      "mode_name": "Assault",
+      "points": 2
+    }
+  ],
+  "message": "0x0240000000000190",
+  "body_graph": "0x05800000000001D8",
+  "points_variable": 2499,
+  "description_variable": 7462,
+  "points": 25,
+  "award": "0x0DE00000000038D5",
+  "distinct_credit_message": "0x0240000000000192",
+  "distinct_credit_award": "0x0DE00000000038D4",
+  "unlisted_distance_metres": 80
+}

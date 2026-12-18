@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-room-subscription-v1",
+  "target_build": 104319,
+  "source": "104319 STUStatescriptStateGameMessageEntry presence and absence plugs, source output, and placement parameter defaults. IDs and values are synthetic.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "recipient": 602,
+    "default_value": 17,
+    "topic": "0x0240000000000031",
+    "steps": [
+      {
+        "sources": [
+          {
+            "entity": 501,
+            "started": 7,
+            "targets": [
+              602
+            ],
+            "value": 9
+          },
+          {
+            "entity": 500,
+            "started": 2,
+            "targets": [
+              602
+            ],
+            "value": 3
+          }
+        ]
+      },
+      {
+        "sources": [
+          {
+            "entity": 500,
+            "started": 2,
+            "targets": [
+              602
+            ],
+            "value": 4
+          },
+          {
+            "entity": 501,
+            "started": 7,
+            "targets": [
+              602
+            ],
+            "value": 9
+          }
+        ]
+      },
+      {
+        "sources": [
+          {
+            "entity": 500,
+            "started": 2,
+            "targets": [
+              604
+            ],
+            "value": 4
+          },
+          {
+            "entity": 501,
+            "started": 7,
+            "targets": null,
+            "value": null
+          }
+        ]
+      },
+      {
+        "sources": [
+          {
+            "entity": 501,
+            "started": 7,
+            "targets": [
+              604
+            ],
+            "value": 8
+          }
+        ]
+      },
+      {
+        "sources": [
+          {
+            "entity": 501,
+            "started": 12,
+            "targets": [
+              602
+            ],
+            "value": 10
+          }
+        ],
+        "end_receiver": true
+      }
+    ]
+  },
+  "expected": [
+    {
+      "entity": 500,
+      "value": 3,
+      "present": true,
+      "absent": false
+    },
+    {
+      "entity": 500,
+      "value": 4,
+      "present": true,
+      "absent": false
+    },
+    {
+      "entity": 501,
+      "value": 17,
+      "present": true,
+      "absent": false
+    },
+    {
+      "entity": null,
+      "value": 17,
+      "present": false,
+      "absent": true
+    },
+    {
+      "entity": null,
+      "value": 17,
+      "present": false,
+      "absent": false
+    }
+  ]
+}

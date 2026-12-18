@@ -57,9 +57,29 @@ pub fn yaw_rotation(yaw: f64) -> [f32; 4] {
     [0.0, sin as f32, 0.0, cos as f32]
 }
 
+pub fn surface_rotation(yaw: i32, pitch: i32) -> [f32; 4] {
+    let (sy, cy) = (f64::from(yaw) * PI / 65536.0).sin_cos();
+    let (sp, cp) = (f64::from(pitch) * PI / 65536.0).sin_cos();
+    [
+        (cy * sp) as f32,
+        (sy * cp) as f32,
+        (-sy * sp) as f32,
+        (cy * cp) as f32,
+    ]
+}
+
 /// Capture the ordered components, skin and pose once so budget probes and
 /// reliable retries serialize the same entity lifetime.
 pub fn body_create(input: BodyCreate<'_>, view: BodyView<'_>, pools: &PoolCatalog) -> EntityUpdate {
+    body_create_with_pet_owner(input, view, pools, None)
+}
+
+pub fn body_create_with_pet_owner(
+    input: BodyCreate<'_>,
+    view: BodyView<'_>,
+    pools: &PoolCatalog,
+    pet_owner: Option<u32>,
+) -> EntityUpdate {
     let health = input.vitals.map_or_else(
         || pools.body_pools(input.hero.guid).vitals().component(),
         Vitals::component,
@@ -75,6 +95,12 @@ pub fn body_create(input: BodyCreate<'_>, view: BodyView<'_>, pools: &PoolCatalo
             fields: vec![Some(ComponentValue::Id(input.hero.guid))],
         },
     ];
+    if let Some(owner) = pet_owner {
+        components.push(Component {
+            index: 72,
+            fields: vec![Some(ComponentValue::Entity(owner))],
+        });
+    }
     let (movement, frame_lead) = match view {
         BodyView::Owner { pose, leases } => {
             if !leases.is_empty() {
@@ -157,6 +183,7 @@ mod tests {
             spring: [125, 73],
             spring_speed: 2.0,
             fall: 0.25,
+            parent: None,
         };
         let pose = owner_pose(source);
         assert_eq!(

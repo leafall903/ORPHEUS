@@ -1,17 +1,95 @@
 # Verification & Parity State (`rust`)
 
+- The [overtime HUD](../fixtures/behavior/objective-overtime-v1.json) uses the current fuse capacity and remaining time. The compatibility round still drives the clock.
+
+- Control starts the authored room appearance provider when uniquely bound. The [overlay receiver](../fixtures/behavior/control-room-appearance-provider-v1.json) uses defaults in isolation. Placement-specific visibility still uses the existing filter.
+
+- StateScript accepts settled contact pairs for individual listeners. Room collision sampling and natural scoring remain unverified.
+
+- Rigid entities can receive directed messages through passive body bindings. Full startup, field contact and scoring still need independent verification.
+
+- Control recapture tests now separate room occupancy with ECS bodies from delivery with synthetic acknowledgments. Live packet loss and native random stage selection remain unverified.
+
+- Tagged rigid placements retain their authored definition and orientation. The room tracks live tags separately from static anchors. Natural arena startup, body script scheduling and field contact still need verification.
+
+- Static room queries read the positions and facing of tagged anchors independently of network spawn membership. Control rotation uses injected samples in graph tests. Native sampling and live scoring remain unverified.
+
+- The room host allocates rigid definitions and exposes root hardpoints. The VM accepts scalar and collection retirement requests. The Control graph can query indexed samples from a test host. Live rooms still use the existing stage sequence.
+
+- Room preparation now mounts passive message receivers from the selected area bindings. The room test supplies two instance inputs and runs the original broadcast action in isolation. Ball creation, natural scoring and network playback remain unverified.
+
+- Placed receiver checks inject the score message into the original entry with a sampled room roster. They cover effect callouts and their actor groups. Automatic delivery from a live scoring event and client playback remain unverified.
+
+- The asset pipeline exports rigid sphere definitions and per-mode area script bindings. Prepared-data checks cover two arena variants. Dynamic simulation and goal detection remain unverified.
+
+- Control recapture uses the mounted mode switches for overtime eligibility at handoff. Occupancy, capture, score integration, fuse timing and settlement still use the compatibility round. Client presentation remains unverified.
+
 Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **Overwatch 1.74.0.0.104319**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
 
 The [pinned Python → Rust parity matrix](https://github.com/leafall903/ORPHEUS/blob/232486a430b11cb105585ec5c0bfa6c47ee2a6d7/docs/PARITY.md) records 24 behaviors, their evidence and the next acceptance check for each. Use that revision to reproduce a comparison. For later results record the implementation, commit, runtime and kind of evidence, as Python on `main` and Rust on `rust` can both advance. Earlier Python observations remain available at revision `9f8f3bcb`.
 
 ---
 
+## Local integration playtest: Practice Range
+
+A local original-client playtest on build 104319 used source revision
+`31f49c37` plus uncommitted generic state-completion and pet-owner changes
+(`v0.1.4+r1150.31f49c37.dev.320f0e95`), a prepared runtime and a legacy C++
+relay. This is not acceptance of the current branch or of other setups.
+
+- Reinhardt's barrier remained invisible. The server trace recorded the entity
+  create and script stream being acknowledged, which does not establish that
+  the client rendered them or that the encoded fields were correct. A separate
+  headless probe reported an enemy ray intersecting the receiver and an allied
+  ray passing it; client-side barrier interception was not checked.
+- The user reported visible but distorted Fire Strike; Charge moved and stunned
+  a target without pinning or damage, and abilities were subsequently blocked
+  after contact. Earthshatter damaged and stunned but lacked its wave and
+  target animations. These observations require independent reproduction.
+- An earlier local client run entered Practice Range after the persistent
+  receiver projection fix and reported visible Baptiste Matrix damage
+  amplification. Healing and full multiplayer acceptance remain unverified.
+
+Shared owner routing intersects with PR #225. Coordinate changes before
+landing either implementation; creator, authored component-72 owner and
+current possession are distinct, and the owner-to-component mapping is an
+inference rather than a complete original-server proof.
+
+### StateScript operand coverage
+
+Synthetic contracts exercise explicit and positional state switches, attachment-based area membership, independent physics effect inputs, and definition creation angles. The prepared Control test scopes execution to the stage selector and its publication. Custom rooms now feed fixed-stage overrides into the mounted selector. The compatibility round supplies random stages and subsequent rotation. Rule membership and lifetime tag actions have separate VM contracts. Dynamic ball allocation and contact handling remain open.
+
+Custom objective rooms sample the mode assembly publisher and run the team picker subscription for each owner. The room still supplies the phase and clock. The controller waits for phase acknowledgement before changing the indicator.
+
+Custom objective rooms sample the authored assembly notification at the first phase transition. The team controller script supplies the selection update. Phase timing still comes from the room and client presentation needs verification.
+
+During active Control play the mounted selector receives ordinary respawn requests and replies to the player controller. The room still owns the deadline. The regression rotates the submap and checks both teams against the selector’s output, including distinct placements that can share a pose.
+
+A body that receives the respawn reset through StateScript owns the timing and choice of its voice cue. The room still supplies hero selection and a fallback for bodies without reset receivers. The Practice Range regression covers the initial pick, natural respawn, hero change and skin refresh. Original-client audio and multiplayer audience checks remain open.
+
 Original-client acceptance on `309406165445a7805687fe98ae975e22eeaddfd7`
 confirmed ordinary Venom Mine throws on walls, stairs, ceilings and floors
 in 104319 Practice Range. The follow-up for late-viewer identities, source
 feedback and target-filter admission is headless only; it has not been
 accepted on the original client. Prepared tests cover owner and observer
-creates, flight retirement, replacement, cooldown and poison. Enemy direct
+creates, flight retirement, replacement, cooldown and poison. The deployed
+actor's idle presentation and startup ability message now come from the
+authored entity record and the producer node in the volley on-spawn script
+through the regular graph host, the script outbox and the per-viewer stream
+(synthetic contract `venom-mine-ecs-presentation-v1`). The review
+follow-ups after the first presentation acceptance (focused
+shared-evaluator tests, malformed-versus-null and ambiguous-hero
+resolution, startup relay fault reporting, and the observer clean-frame
+fast path restored with an explicit actor-identity invalidation) changed
+input-error handling and the reprojection guard only, and the rebuilt
+binary carrying them (server build `0.1.1+r1051.790635fa.dev.fcd753bb`,
+based on `790635fa`) was accepted on the original 104319 client in
+Practice Range for exactly a Widowmaker ordinary wall throw — in-flight
+throw, landed wall orientation, deployed idle animation and the ability
+readiness arrow. Other scenarios — observer-side retirement, replacement
+and late-viewer joins — remain covered by prepared and headless tests
+only.
+Enemy direct
 and splash damage to deployed mines are not implemented, a dedicated mine
 HUD is unconfirmed, and poison settlement is verified offline only. Mounted
 Practice Range bots require enriched mode variables.
@@ -46,27 +124,277 @@ were not exercised in this acceptance run.
 
 Rust serves 104319 public rooms through the Game Browser. Both clients can create, browse, and join, and room members receive the same roster. The host can edit names and multipart settings, move any player, and start the selected map and preset. Players can move their own seat. The lobby reserves each member a distinct UDP ticket into one match. Live team moves update both connections through the acknowledged entity stream. Authored mode rules drive the waiting phase and assembly, and the host can return both members to the saved room or restart after the old links close.
 
+The candidate lobby advertises the 104319 celebration required by seasonal custom presets. The login keeps any matching configured event and uses an availability record when the event is absent. Prepared Playtest and original-client preset-menu acceptance are pending.
+
 On King's Row, the prepared PvP regression verifies that both players acknowledge new owner StateScript frames after nonlethal hits in both directions. Retail action playback remains open for verification.
+
+The candidate Hybrid room hands point A completion to the mode's authored feedback wait. The graph checks that battle is active at expiry and sends the effect and announcer actions through the mode stream. Prepared Playtest and original-client audio checks are pending.
+
+The Rust runtime deriver includes the subtitle visibility switch in the lobby's
+104319 login config. The fresh-pack regression and encrypted login confirmed that
+the switch appears once as text `true`. Default custom-room creation and match
+referral passed on the same pack. Original-client acceptance remains pending.
+
+The candidate has an opt-in loopback Archives publisher. A single login snapshot
+combines server-wide publications and account events for celebration records,
+Arcade offers, the career profile, and queue eligibility. The server persists
+the publication separately from account saves. Candidate Playtest and
+original-client Arcade acceptance are pending.
 
 ## Escort in custom games
 
 The six 104319 Escort maps use the prepared cubic route, checkpoint time awards, gate actions, and stage-specific spawn data. Per-viewer StateScript streams deliver the mode, objective, cart, and room visuals through the common acknowledgement path. Cart and door models share a room contact layer with native movement.
 
+The candidate graph bundle derives static sight masks from the server trackers'
+authored profiles and resolves dynamic receiver overrides. The catalog checks
+passed against a freshly derived 104319 pack. `RoomScriptWorld` can now
+sample neutral placement trackers from one room frame, using the static
+collision scene, captured breakage and living dynamic receivers. The cart VM
+uses the room's attacking team and authored tracking radii to select its
+attacker and defender rosters during payload play. These rosters feed
+occupancy, contest, and overtime. The graph's separate eligibility output
+limits the attackers counted for player-driven rail motion. The existing
+cart stream publishes both sets of instance values. Prepared Playtest with
+a fresh 104319 pack passed the room visibility, eligibility, reliable retry
+and late-join checks. Original-client acceptance is pending.
+
+Prepared Playtest passed for route notification target tracking, including Junkertown's actor masks, room-frame visibility and sample boundaries, and the Paris placement and voice regressions. The candidate now mounts the authored Junkertown tracking branches in a prepared room and routes the checkpoint section and addressed gate notification to them. Playtest for that ingress, placement voice, subsequent effects, and original-client verification are pending.
+
+The candidate cart VM runs the authored continuous healing state with its ordinary and healing-only attacker lists. The room applies VM requests to the sampled player generations and publishes body health through the existing stream. Prepared Playtest and original-client effects remain pending.
+
+The candidate StateScript VM supports targeted persistent publications with
+subscriber notification and condition-only receiver filters on message
+parameters. The scoped 104319 cart activation probe and the synthetic
+subscription regressions are queued for Playtest. Room lifecycle and rail
+command integration are pending.
+
+The candidate cart VM records the original activation callout at Escort battle start and Hybrid handoff. The cart stream delivers the graph's action to existing viewers, and the original client selects the team line. The prepared room and original-client audio checks are pending.
+
+The candidate cart VM also runs the waypoint's checkpoint effect and callout in Escort and Hybrid. The placement controls whether the actions fire when the cart earns the checkpoint. The cart stream uses the VM's action order and attack-team input. Prepared Playtest and original-client audio checks are pending.
+
+The candidate mounts the cart's authored unattended wait and its hold and retreat commands. The room integrates the signed speed from the VM's activation time and clamps the distance at the route and checkpoint limits. Prepared-room Playtest and original-client movement checks are pending. The reverse animation still uses physical motion pending evidence for the authored rail feedback field.
+
+The cart VM also delivers the authored unlock message when its first wait completes. Cart placement graphs supply the effect states to the same reliable stream. Four prepared-room scenarios cover the default Escort wait, the King's Row Hybrid delay, retransmission, and late join. Playtest execution and original-client visuals are pending.
+
+The same cart VM runs the authored near-goal music publisher and delayed announcer action. The room supplies rail progress and track length. The cart's authored initial goal supplies the standard round target. The cart stream carries the active publisher and reliable short action. Prepared Playtest, original-client audio, and the competitive shortened-goal input remain pending.
+
+The timed mode VM publishes the final music signal from the authored clock stack in Escort, Hybrid, and Assault. The room supplies the battle clock sample. The mode stream carries the rounded value and active publication. The prepared room regression and original-client audio acceptance are pending.
+
 The six 104319 Assault maps use authored capture volumes, timings, outlines, and stage-specific rooms. The shared objective streams deliver the setup waypoint, segmented HUD, point transitions, and results after per-viewer acknowledgement.
+
+Escort, Hybrid, and Assault mount the authored respawn candidate selector under the timed objective mode VM. The selected objective supplies the team tags. The reliable mode stream waits for each viewer to acknowledge the referenced placements. Prepared Playtest covered four map variants, including first frames, section changes, retries, and late join. Original-client verification is pending.
+
+The candidate ordinary-death path requests a directed spawn selection at the existing room deadline in active timed objective rounds. The room applies the placement's authored pose when replacing the body. The authored body timer and controller transition are separate migration steps. Prepared Playtest for this room path is pending.
+
+The shared recent-input state accepts placement entity references from tagged collections. Playtest passed the authored subgraph with a synthetic host and the prepared candidate publication regressions. Delivery to a respawning room controller, body replacement, and original-client verification are pending.
+
+The Assault and Hybrid mode VM sends the original point completion credit message using the completed point's sampled participants. The room validates the sampled body generation before delivery, and the common body graph applies the credit. Prepared room regression is pending.
+
+The timed mode dispatches point guidance to its authored announcer child in Hybrid and Assault. The objective stream carries the resulting pulse and seeds its count on late join. Prepared room regression and original-client listening checks are pending.
+
+Escort, Hybrid, and Assault use the same mounted announcer for the battle-opening pulse. The room's active-phase provider sends the authored message. The reliable mode stream carries the pulse and the attacking team for the client's voice selection. Prepared Playtest passed for the setup boundary, both teams' battle-start deltas, reliable retry, and late join. Original-client listening checks are pending.
+
+The candidate also routes this broadcast to living player bodies present when the mode emits it. The stock body graph schedules its own actor voice criterion. Prepared-room coverage is registered for Playtest, with retail playback and audience still pending.
+
+Escort, Hybrid, and Assault sample the authored body phase registration from the room's mode VM and use it in the reliable mode stream and the private roots of existing and newly created bodies. The compatibility round supplies the enclosing phase and section. The authored guard controls the preparation provider. Prepared Playtest and original-client acceptance are pending.
+
+At final results the same mode VM activates the authored round-ended branch and supplies its registration to the private body roots and reliable mode stream. Prepared Playtest passed for Escort, Hybrid, and Assault, including both teams, bodies created during results, the acknowledged delta and retry, and the late-join full frame. Original-client acceptance is pending.
+
+The candidate Hybrid room delivers the authored waypoint section broadcast to the placed spawn-room sign graphs. Each sign VM supplies the active model state and its authored client team inputs. Prepared-room checks and original-client visuals are pending.
+
+Timed capture rooms resolve the outline presenter from its placement attachments. During setup, the room runs the authored mode publisher, the selected point's tagged target query, and the receiving outline subscription. Prepared Assault and Hybrid Playtest passed provider withdrawal, placement acknowledgement, first-frame retry, and late join. Original-client rendering is pending.
 
 Six 104319 Control map variants use authored point and room areas, independent setup and unlock clocks, 99-percent overtime, and per-connection round and match presentation.
 
+The candidate Control room runs the authored progress stack and ForCode publishers against the room's current owner and scores. The mode stream projects whole-percent progress and a constant goal of one. Prepared Playtest covers both owners, overtime retries and late join, and round transitions on all six variants. Original-client HUD acceptance remains pending.
+
+The same room VM publishes fixed-team round wins and capture percentages from the authored score stacks. The compatibility round supplies both teams' current scores and wins. The mode stream carries the active states, shared arrays, and synchronized instance inputs, including the 99.99 overtime sample and the 100 percent completion sample.
+
+The room also runs the two authored viewer-relative win stacks. Each playing team receives the results of the expressions evaluated with its own team. Viewers without a playing team receive the graph's default order from the current room state on entry. Prepared Playtest passed three room regressions covering the six variants, both teams, overtime scores, submap rotation, reliable retries, and late join. Original-client acceptance is pending.
+
+The candidate mode stream projects the current point selected by its authored stack. Placement scripts register their entity and display-text resource with the mode before publication. The compatibility round supplies the current submap index. The earlier point publication passed prepared Playtest for fixed and rotating submaps. Validation of the placement registration path is pending.
+
+The same mode VM selects the Control submap name from the point registrations. The mode stream carries that stack and the authored HUD label and lock inputs. The retail presenter consumes the result. Prepared Playtest and original-client acceptance are pending.
+
+The candidate Control mode VM mounts the authored respawn candidate subgraph. It selects placement tags from the current submap and publishes the two team lists. The mode stream waits for each viewer to confirm the referenced placements. Prepared Playtest and original-client acceptance are pending. The room still uses its existing spawn and body replacement path.
+
+The same VM advances the zero-based Control round number through the authored round-end wait. The room supplies the non-final settlement timestamp. The mode stream carries the resulting shared value, synchronized instance input, and active stack. The compatibility round still schedules submap rotation. Prepared Playtest and original-client acceptance are pending.
+
+The same mode VM activates the selected point and subscribes to its authored team ownership publications. The point receives the compatibility room's settled owner as a world fact. The mode VM publishes the effective owner and records the authored capture effect action. The acknowledged mode stream carries both outputs. Prepared Playtest and original-client acceptance are pending.
+
+The candidate Control mode stream uses the active authored phase publication, receiver registration, and shared flag stack. Normal play and the ordinary round result use distinct sources of the same publication. The final receiver takes the winning team from the authored parameter. The room supplies the current phase and assembly time. Three prepared Control regressions passed, including retries, spectator entry, and the final winner on all six variants. Original-client acceptance remains pending.
+
+The candidate Control room uses its authored body phase publication for both the mode stream and the private mode roots of current and newly spawned bodies. The authored round-ended publication takes over at ordinary and final results, and the next setup withdraws it from both the mode stream and body roots. The original mode startup assignment supplies the published parameter. Prepared Playtest coverage of this addition and original-client acceptance are pending.
+
+The candidate mode stream also takes the instance and shared phase values from the original mode stack. The room supplies the selected phase as the stack input. The prepared replay now checks that publisher during the round, across the next submap, and in the final observer baseline. The new assertions await Playtest.
+
+The same scoped phase VM carries the authored scoreboard permission to the client. Each phase uses its own publisher, and match completion withdraws the intermission publisher. Updated prepared Playtest and original-client scoreboard acceptance are pending.
+
 Assault, Escort, Hybrid, and Control share the authored overtime touch window and fuse. Their native HUD receives the active flag, remaining time, and normalized fill through the acknowledged mode stream.
+
+The mounted cart graph now contributes the first automatic segment's overtime hold to the room fuse. The placed waypoint response advances the graph's route-arrival count, and the cart stream carries the active hold stack and its inputs. Prepared Playtest and original-client acceptance are pending.
+
+The same graph runs the two Hybrid unlock waits and their hold stacks. The room supplies the configured delay and duration and continues to enforce the physical unlock boundary. Prepared coverage includes overtime starting during the wait and continuing as automatic movement begins.
 
 Ten 104319 Hybrid map variants combine the shared capture and escort systems in one custom round. The connection confirms A's completed point state and outline removal before the capture sound, cart activation, and payload HUD handoff.
 
+The candidate timed-mode room retains the VM that receives placement registrations. Its current objective stack consumes the registered list and the room's current section. The acknowledged mode stream carries that stack and its selected reference to active viewers and late joiners. The prepared Playtest passed an out-of-order registration contract and three room replays across 22 Escort, Hybrid, and Assault variants. These replays cover the initial target, checkpoint and point changes, reliable retries, and late join. Original-client HUD and waypoint acceptance remains pending.
+
+The candidate also runs the cart reference stack and its linked HUD publisher in that VM. The stack reads the selected placement's shared fields. Escort publishes the current cart from entry, Hybrid switches from zero to the cart at handoff, and Assault publishes zero. Prepared Playtest covers the publisher states, the authored handoff action, reliable retry, and late join. Original-client HUD acceptance remains pending.
+
+The same mode VM now publishes HUD progress from the currently selected point or cart. The capture round supplies the active placement's shared progress sample while the capture producer remains on the compatibility path. The mode stream projects the registered HUD value and the VM stack for both branches. Prepared Playtest for point progress and original-client acceptance are pending.
+
+During initial Assault and Hybrid room preparation, the mode runs the authored point reset broadcast. Point placements execute the reset receiver and supply the shared variables used by the first HUD evaluation. Prepared room regression is pending.
+
+The candidate mounts the cart's authored rail progress stack in the room. The host supplies the ratio of actual rail distance to total rail length. The cart stream projects the VM's active stack, rail input, and shared output. Prepared Escort, Hybrid and overtime Playtest replays passed.
+
+The cart VM mounts its placement's progress mapping receivers. The activation relay starts the mappings, and the cart stream carries their active states and mapping inputs to both teams. The extended prepared room regression and original-client visuals are pending.
+
+The candidate mounts the standard timed-mode live score publisher from its authored startup entry. The current round supplies completed objectives. The mode stream projects the active VM stack and its shared score. Prepared-room and original-client validation are pending.
+
+The standard timed round selects the authored HUD goal expression when battle opens or the registered objective changes. The mode VM registers the ForCode value from its original entry. Queue 1 projects the resulting instance value. Prepared-room and original-client validation are pending.
+
+The candidate derives cart attachments and their overrides from the same 104319 objective placement as the rail and pose. The scoped cart VM applies the placement overrides when mounting, and its observer stream uses the mounted graph. The placement contract passed fresh runtime and prepared room validation.
+
+The timed mode VM samples its authored directed cart publication during the cart's battle phase. The placement VM uses its own section filter and activation stack to start or stop target tracking. The acknowledged cart stream carries the resulting activation flag and stack. Prepared room Playtest passed in Escort and Hybrid. Original-client acceptance is pending.
+
+The candidate cart VM also runs the defender block switch, stack, and release wait. The switch follows the authored defender roster, and the room integrates player-driven motion from the VM's release boundary. The cart stream projects the active block stack and its output. The prepared Dorado replay passed the defender's return, wait restart, and sub-frame release checks. Original-client acceptance is pending.
+
+The shared VM's signed rail speed passed the 104319 player-drive probe. Normal prepared rooms mount the authored player branch and ruleset multiplier stack. The track mover consumes the command from that cart's VM, including after a defender release. Prepared room Playtest passed in Dorado and King's Row. Original-client acceptance is pending.
+
+The VM accepts physical rail-target feedback at the active command site. It writes the graph's progress and target outputs, traverses the arrival plug, and finishes the drive on terminal feedback. The candidate feeds arrivals from the room's authored player command to the cart VM and delivers the resulting message to the attached waypoint VM. The prepared Dorado replay passed with both a scoring waypoint and a non-scoring override at the same physical position. The scoring section commits the checkpoint and its rollback limit once. The adjacent Escort reliable-delivery and Hybrid handoff replays also passed.
+
+The placed waypoint's arrival broadcast reaches the candidate cart's authored dwell branch. The spline clips the commanded step at the waypoint and clips the resumed step to the VM timer's deadline. The cart stream projects the hold stack and its value. Prepared room Playtest passed for player-driven dwell and reliable delivery. Original-client acceptance is pending.
+
+The candidate also routes the placed waypoint's directed gate-tag response to the mounted cart VM alongside the dwell broadcast. The cart entry binds the two script parameters from the waypoint's placement overrides or schema defaults. The prepared arrival replays are queued for Playtest. Gate animation, collision, and replication still use the existing room path.
+
+Prepared payload rooms bind the automatic speed command from the same cart graph as the player branch. The King's Row Playtest passed for automatic speed and player handoff. The candidate now feeds crossed placements back to the automatic command site and uses the same authored waypoint message and dwell path. The current pack has seven automatic ends with waypoint attachments and two geometry-only ends. The room still supplies unlock and physical route bounds. Playtest for automatic arrival and original-client acceptance are pending.
+
+The candidate binds the mode's cart exit branch and the placed cart's settlement receivers. The cart VM addresses body credit to its tracked attackers through the room's placement message route. The reliable cart stream takes the settlement latch and animation timing from the cart VM. The prepared body credit, arrival, defending timeout, retry, and late-join regressions are queued for Playtest. Retail client presentation remains open.
+
+The runtime derivation preserves waypoint placements and script attachments on the rail. Fresh derivation and the prepared-room catalog probe passed with 61 scripted nodes across 16 routes. The candidate starts the range subscriber from each waypoint attachment and reconciles the cart VM's room publication against those subscriptions. Dorado and King's Row passed Playtest for range narrowing, withdrawal and rebinding. The checkpoint first frame retains the room's cart reference.
+
+The candidate runtime generator now collects the placed server subscriptions to route gate notifications. It selects placements by the active mode's rail tags and authored identifiers, carries the effect and voice overrides, and includes the subscribed graphs in the runtime bundle. Fresh generation and catalog verification are pending.
+
+The candidate mounts the addressed effect receivers from that catalog on the prepared room's placement identities. Their VMs consume the mode's open and close publications. The existing placed script stream carries the effects after identity acknowledgement and uses the current effect state on late join. The Junkertown tracking slice runs as a server-only root and uses the actual placement pivot, frozen room sample and checkpoint broadcasts. The location-based voice and associated effects still require their host bindings.
+
+The candidate mounts single-attachment route doors from the selected room's existing mirror bindings and feeds them the mode's directed requests. The door graph supplies animation and the timed pose consumed by the room collision layer. Queue 1 uses the same mounted instance after identity acknowledgement. Door timing, packet retry and late join await the prepared Playtest. Initial route gate publication and special multi-attachment and handoff gates have separate paths.
+
+The candidate mounts the direction stack, animation, and mapping beneath each forward rail command. Queue 1 reads active states and the animation's start counter from the mounted cart. Prepared Playtest and original-client animation acceptance are pending.
+
 The full objective flows require a separately prepared 104319 PvP map catalog, StateScript graphs, and collision caches. The one-command runtime installer currently prepares Practice Range geometry.
 
-The locked cart receives its pose after placement acknowledgement during map entry. Restricted signs use their own positive team flags in the stage room presenter. Hero picker changes across modes update the existing owner script instances and keep the original map entry as the sole controller initialization.
+The cart receives its pose after placement acknowledgement during map entry. The candidate cart VM supplies the initial locked clip and the unlock clip from the authored switch and wait. The cart stream samples the active clips, start counters, and playback offset. Prepared room regression and original-client acceptance are pending. Restricted signs use their own positive team flags in the stage room presenter. Hero picker changes across modes update the existing owner script instances and keep the original map entry as the sole controller initialization.
 
 Escort attackers can confirm or reopen hero selection during assembly and spawn after the acknowledged setup transition. Setup headings follow the viewer's assigned side. Live lobby seat changes publish the new roster and team filter, and the cart movement record carries its rail pitch.
 
+## Spawn-room membership data
+
+The 104319 runtime derives membership placements from authored AREA links,
+definition and instance script bindings, target tags and mode identifiers.
+Room preparation selects the current mode's records, resolves their graphs
+and registers the authored boxes for the shared placement AREA operand.
+The room routes each active mode publication to its authored placements.
+Their target filters select the bodies that receive membership, and the
+player-body subscription owns healing and picker eligibility. Leaving
+a volume or rotating the active submap withdraws the contribution.
+Practice Range, Control, Assault, Hybrid and Escort are covered by prepared
+104319 room regressions. Original-client acceptance remains open.
+
+## Ordinary health-pack placement data
+
+The 104319 runtime derives the coordinates and startup bindings on the mirrored
+placement records. Room preparation resolves their graphs and uses the same
+placement identity for contact and script delivery. The candidate mounts the
+pickup receiver through `RoomScriptWorld`. The placement submits healing to
+room settlement, publishes authored actions and supplies its VM snapshot after
+the placeable create acknowledgement. Playtest acceptance for the pickup,
+cooldown, recovery and delivery changes is pending in Practice Range and King's
+Row Hybrid. Original-client acceptance remains open.
+
+## Placed actor radius queries
+
+The shared room host supplies static placement pivots and room-frame capsule
+samples to authored radius tracking. The VM keeps its authored radius, sight
+flag, entity filter and target outputs. The synthetic and prepared Paris
+geometry regressions passed in Playtest. The runtime derives mode-scoped voice
+placements, and room preparation validates the voice set and graph before
+creating the speaker in the initial world. A fresh 104319 runtime passed graph
+preflight and the Paris speaker create check. In Paris Assault, the mode's scoped
+assembly publisher supplies its authored topic and countdown. After withdrawal,
+the placed VM owns proximity triggers and voice stimulus timing. The room host
+resolves lines and playback occupancy and submits them to the reliable queue.
+Playback and original-client acceptance are pending for this candidate.
+
+## Fixed scenery collision
+
+The 104319 runtime derives fixed server-spawned props from each mode's authored
+room placements. The room uses the same model geometry for movement, hitscan,
+and projectile sweeps. Prepared Paris Assault checks cover player approaches
+from four directions and shots into an authored parked car. Original-client
+acceptance remains open.
+
+## Payload checkpoint baselines
+
+The room initializes checkpoint baselines with the placed objective's
+StateScript startup writes and binds the live cart as a room input. The
+checkpoint time and the casual round clock use their respective authored values.
+This changes baseline publication. Mode target registration still uses the
+compatibility round. Fresh 104319 Playtest and original-client acceptance are
+pending for the checkpoint baseline.
+
+The candidate initializes capture points and checkpoints through their authored placement scripts. Their registration messages run the mode receiver, and its indexed list feeds the mode snapshots. Prepared Playtest covered the registered order, selected objective, reliable delivery, and late join in Escort, Hybrid, and Assault using a fresh 104319 runtime.
+
+The same mode VM now runs the cart stack, HUD publisher, and cart presence switch. The switch emits the authored short action when the cart first becomes current. The reliable mode stream carries that output with the cart reference and seeds its action cursor on full frames. Playtest for these HUD changes and original-client verification are pending.
+
+## Moving platform support
+
+The candidate ground probe resolves room-layer faces alongside static
+terrain and identifies the shape supporting a player. The Escort and
+Hybrid room host moves riders with the cart pose while sweeping against
+map geometry and room barriers. On the freshly derived 104319 runtime,
+the supporting-face and rider Playtest checks passed. Both Dorado riders
+stayed grounded for 240 frames as the cart moved 6.313 m horizontally.
+Their maximum distance from the expected cart-local anchor was 0.793 mm.
+Original-client acceptance is open.
+
+## Breakable scenery
+
+The native 104319 collision deriver records client placement ordinals and
+authored fracture zones. Weapon rays, projectile sweeps, body contacts and
+ground probes share the room's broken-placement state. Live world frames
+project that state into absolute channel 5 masks. Per-peer delivery tracks
+successful sends, loss and acknowledgement. Candidate Playtest passed
+the Paris fence and world-mask scenarios. Follow-up ground probe changes
+project mesh support onto the selected face and limit abrupt upward landing
+correction. The 1,536-pose reference, slope support, and capsule recovery
+checks passed on the same audited runtime. Original-client acceptance is open.
+
+Owner movement reconciliation now gates the correction channel by actually
+active mounted mobility states instead of a kit-wide static veto, an airborne
+jump cancellation keeps the cancelled drive's measured velocity for the one
+retirement step, and the shared match roster projects localized display names to
+the largest fitting UTF-8-boundary ceiling when the datagram budget overflows.
+Synthetic contracts cover all three; the original client entered a Russian
+Practice Range, spawned, and walked, scoped, took hits and cancelled the hook in
+the air without rollback on the accepted candidate.
+
+The native deriver now indexes movement and expanded-ray static roots
+independently from 104319 entity definitions and model shapes. Both views keep
+the original client placement ordinals. The fresh-pack audit verified
+382 manifest entries and 95 cache pairs. The expanded view gained 2,528
+placements across 64 variants, while all 95 movement cache hashes matched
+the prior candidate. Prepared Kanezaka Deathmatch and the Oasis placement
+identity checks passed.
+
 ## Practice Range playtest follow-up
+
+The candidate mover derivation includes additional stored entity definitions
+with authored character mover components. The combat catalog consumes those
+profiles and resolves the bodies' model hit volumes. A freshly derived 104319
+pack restored 31 movement profiles and 12 hit-volume profiles. Prepared tests
+passed for acknowledged alternate-body possession and tutorial model ray
+contacts. Original-client acceptance remains pending.
 
 The shared static grapple trace reads the firing body's model attachment and
 uses the mover's collision category. In a prepared 104319 Practice Range
@@ -897,6 +1225,14 @@ published a third generation.
 ---
 
 ## Junkenstein's Revenge & Normal Cassidy (`0x3C`) Status
+
+Custom room preparation resolves the saved preset against the derived mode
+variables and ruleset defaults. The room steps the existing gate and encounter
+once per tick and supplies the selected heroes and admitted roster size to the
+encounter VM. Candidate Playtest with a newly derived 104319 bundle passed the
+two-player worker and Arcade retry tests. Encrypted loopbacks covered ordinary
+solo return, Endless two-player restart, and a saved Expert difficulty.
+Original-client audiovisual acceptance is pending.
 
 Headless offline regressions against pinned Python `e1128509` and prepared 104319 packs pass across the core encounter loop:
 

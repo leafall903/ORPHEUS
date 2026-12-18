@@ -1,0 +1,56 @@
+{
+  "schema_version": 1,
+  "target_build": 104319,
+  "case_id": "custom-mode-referral-v1",
+  "evidence": "synthetic-reference",
+  "source": "104319 lobby Start (24018), mode start setting 9672, original 0F4A and 0EC2 waiting branches and 0CBB phase receiver",
+  "client_acceptance": "pending",
+  "team_sizes": [1, 1],
+  "spectator_capacity": 2,
+  "controls": {
+    "load_room": 1,
+    "start_mode": 5,
+    "start_rule": 9672,
+    "identifier_type": 3,
+    "waiting_graph": 8171,
+    "assembly_flag": 19528,
+    "waiting_flag": 19529,
+    "countdown": 1303,
+    "assembly_seconds": 30
+  },
+  "cases": [
+    {
+      "name": "Assault",
+      "map": "0800000000000165",
+      "mode": "0230000000000014",
+      "preset": "0FD000000000002A",
+      "mode_start": 9673,
+      "transition": "immediate"
+    },
+    {
+      "name": "Escort",
+      "map": "08000000000002C3",
+      "mode": "0230000000000015",
+      "preset": "0FD000000000002E",
+      "mode_start": 9674,
+      "transition": "full"
+    },
+    {
+      "name": "Hybrid",
+      "map": "08000000000000D4",
+      "mode": "0230000000000016",
+      "preset": "0FD000000000002C",
+      "mode_start": 9675,
+      "transition": "manual"
+    },
+    {
+      "name": "Control",
+      "map": "08000000000004B7",
+      "mode": "0230000000000017",
+      "preset": "0FD0000000000030",
+      "mode_start": 9673,
+      "map_start": 9675,
+      "transition": "manual"
+    }
+  ]
+}

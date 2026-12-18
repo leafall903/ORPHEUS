@@ -1,0 +1,86 @@
+{
+  "schema_version": 1,
+  "case_id": "custom-assembly-broadcasts-v1",
+  "target_build": "104319",
+  "source": "First assembly switch and scoped placement receivers. Synthetic loading counts and opening commands across six assault maps and representative payload rooms.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "waiting": [
+      0,
+      0
+    ],
+    "loaded": [
+      1,
+      1
+    ],
+    "cases": [
+      {
+        "map": "0x0800000000000165",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 4
+      },
+      {
+        "map": "0x08000000000002C3",
+        "mode": "0x0230000000000015",
+        "sequence": "with_reset",
+        "bound_doors": 8
+      },
+      {
+        "map": "0x08000000000000D4",
+        "mode": "0x0230000000000016",
+        "sequence": "with_reset",
+        "bound_doors": 8
+      },
+      {
+        "map": "0x08000000000004B7",
+        "mode": "0x0230000000000017",
+        "sequence": "controller_only",
+        "bound_doors": 0
+      },
+      {
+        "map": "0x080000000000005B",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 5
+      },
+      {
+        "map": "0x08000000000001DB",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 5
+      },
+      {
+        "map": "0x08000000000006B5",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 4
+      },
+      {
+        "map": "0x08000000000006D3",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 6
+      },
+      {
+        "map": "0x0800000000000891",
+        "mode": "0x0230000000000014",
+        "sequence": "with_reset",
+        "bound_doors": 4
+      }
+    ]
+  },
+  "expected": {
+    "with_reset": [
+      "0x0240000000000669",
+      "0x024000000000093B"
+    ],
+    "controller_only": [
+      "0x0240000000000669"
+    ],
+    "reset_parameter": 1279,
+    "reset_value": false,
+    "unchanged_phase": []
+  }
+}

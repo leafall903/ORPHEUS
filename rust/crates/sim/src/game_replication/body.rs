@@ -8,11 +8,18 @@ pub(super) struct StepBuffers<'a> {
     pub(super) hitscan: &'a mut Vec<(PosedHitscan, crate::game_hitscan::HitTargetPolicy)>,
 }
 
-pub(super) fn stage_scripted_motion(runtime: &mut dyn OwnerBodyRuntime, mover: &mut Mover) {
+pub(crate) fn stage_scripted_motion(runtime: &mut dyn OwnerBodyRuntime, mover: &mut Mover) {
+    let release = runtime.take_owner_motion_release(mover.pose().frame);
     if mover.is_stunned() {
         // Consume VM motion produced while controls are blocked.
         runtime.take_scripted_motion();
         return;
+    }
+    if release && mover.is_airborne() && !mover.has_pending_script_motion() {
+        // Airborne jump cancellation with no superseding motion queued: drop
+        // the drive bookkeeping without subtraction; the step keeps the pose
+        // velocity (which already carries any due external impulses).
+        mover.release_move_request();
     }
     mover.set_owner_move(runtime.owner_move());
     if mover.has_pending_script_motion() {
@@ -183,6 +190,18 @@ impl BodyScript {
                 mover.set_authored_facing(None);
                 return Err(error);
             }
+            // Frame-based eligibility: copy the runtime's cached verdict,
+            // refreshed by the completed posed step. On (re-)eligibility the
+            // correction history starts or resumes from the current pose;
+            // while ineligible its pending mandatory impulse, contact and
+            // server-motion entries and any unsent retry simply survive.
+            self.continuous_corrections = runtime.continuous_corrections();
+            if self.continuous_corrections {
+                self.corrections.get_or_insert_with(|| {
+                    CorrectionHistory::new(self.id.entity, self.id.generation)
+                        .with_processed_at_spawn(self.processed_at_spawn.max(previously_processed))
+                });
+            }
             *buffers.frame = command.frame;
             self.frame = command.frame;
         }
@@ -250,6 +269,20 @@ impl BodyScript {
             });
             history.server_motion(command.frame, frame_us);
             self.server_camera_window = true;
+        }
+        if frame_us != 0
+            && self.continuous_corrections
+            && runtime.snapshot().is_some_and(|snap| {
+                snap.resolved_bindings
+                    .keys()
+                    .any(|&(inst, var)| inst == 0 && var == 23184)
+            })
+        {
+            let history = self.corrections.get_or_insert_with(|| {
+                CorrectionHistory::new(self.id.entity, self.id.generation)
+                    .with_processed_at_spawn(self.processed_at_spawn.max(previously_processed))
+            });
+            history.walking_ability_window(command.frame, frame_us);
         }
         if step == BodyStep::Posed && mover.needs_owner_correction_at(command.frame) {
             let history = self.corrections.get_or_insert_with(|| {
@@ -322,12 +355,13 @@ impl BodyScript {
         } else {
             flight
         };
-        let flight = flight
+        let mut flight = flight
             .with_target_policy(projectile.target_policy)
             .with_piercing(projectile.piercing)
             .with_post_bounce_fuse(projectile.post_bounce_fuse)
             .with_sticky_delay(projectile.sticky_delay)
             .with_effects(projectile.direct_effect, projectile.blast_effect);
+        flight.source_volley = Some(projectile.shot);
         let token = if projectile.predicted {
             let Some((projectiles, def)) = self.projectiles.as_mut().zip(definition) else {
                 #[cfg(feature = "inspector")]
@@ -360,6 +394,7 @@ impl BodyScript {
                 projectile.direction
             ));
             launches.push(AdmittedFlight {
+                expiry_volley: projectile.expiry_volley,
                 token,
                 launch_frame: projectile.shot.frame,
                 flight,
@@ -383,6 +418,8 @@ impl BodyScript {
         &mut self,
         runtime: &dyn OwnerBodyRuntime,
         created: bool,
+        references: &scripted_projectiles::ProjectileReferences,
+        resolve: &impl Fn(u32) -> u32,
     ) -> io::Result<Option<(Record, Option<u32>)>> {
         if !created {
             return Ok(None);
@@ -392,10 +429,12 @@ impl BodyScript {
             .snapshot()
             .ok_or_else(|| invalid("body VM is unavailable"))?;
         let (chunk, kind) = if self.stream.last() == 0 {
-            let snapshot = encoder.project(snapshot, View::Owner).map_err(invalid)?;
+            let mut snapshot = encoder.project(snapshot, View::Owner).map_err(invalid)?;
+            snapshot.map_entity_references(|id| references.resolve(id));
+            snapshot.resolve_entity_values(resolve);
             (
                 encoder
-                    .queue_full(&mut self.stream, &snapshot)
+                    .queue_full_replaying_callouts(&mut self.stream, &snapshot)
                     .map_err(invalid)?,
                 None,
             )
@@ -416,7 +455,9 @@ impl BodyScript {
                 .stream
                 .base()
                 .expect("owner delta requires the baseline");
-            let snapshot = encoder.project_next(snapshot, base).map_err(invalid)?;
+            let mut snapshot = encoder.project_next(snapshot, base).map_err(invalid)?;
+            snapshot.map_entity_references(|id| references.resolve(id));
+            snapshot.resolve_entity_values(resolve);
             if same_frame_refresh && &snapshot == self.stream.latest_snapshot().unwrap_or(base) {
                 return Ok(None);
             }
@@ -521,6 +562,18 @@ impl BodyScript {
         if self.unsent_delta.is_some_and(|(queued, _)| queued == last) {
             self.unsent_delta = None;
         }
+    }
+
+    /// Open a smooth 62.5 Hz server reconciliation window on the owner body
+    /// (e.g. immediately upon returning possession from temporary remote control).
+    pub(super) fn open_return_smoothing_window(&mut self, frame_us: u32) {
+        let frame = self.frame;
+        let history = self.corrections.get_or_insert_with(|| {
+            CorrectionHistory::new(self.id.entity, self.id.generation)
+                .with_processed_at_spawn(self.processed_at_spawn)
+        });
+        history.server_motion(frame, frame_us.max(16_000));
+        self.server_camera_window = true;
     }
 }
 

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "case_id": "hybrid-handoff-feedback",
+  "target_build": 104319,
+  "source": "104319 first capture and authored mode frame actions",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000000D4",
+    "mode": "0x0230000000000016",
+    "leave_battle_after_ms": 496,
+    "observer_teams": [1, 0]
+  },
+  "expected": {
+    "wait_ms": 1000,
+    "attacking_team_variable": 10795,
+    "attacking_team": 1,
+    "actions": [
+      { "message": "0x0240000000000290", "remote_slot": 37 },
+      { "message": "0x0240000000000930", "remote_slot": 45 }
+    ],
+    "retired_effect_graph": 8782,
+    "retired_server_stimuli": [96, 97]
+  }
+}

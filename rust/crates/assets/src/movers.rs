@@ -1,9 +1,7 @@
 //! Pure-Rust character mover parameters (`data/game_movers_174.json`).
 //!
-//! Combines `tools/extract_game_movers.py` (32 playable heroes + AI spawner
-//! heroes), `scripts/runtime_possessables.py` (possessable alternate bodies
-//! such as D.Va MEKA `0x0407` and Junkrat RIP-Tire `0x039C`), and
-//! `orpheus_runtime::npc_movers` (Junkenstein NPC bodies).
+//! Preserves the named hero and NPC profiles and includes character mover
+//! components authored on other stored entity definitions.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -147,6 +145,20 @@ pub fn derive(install: &Install, out: &Path) -> Result<Vec<Output>> {
         }
     }
 
+    let remaining_entities: Vec<u64> = install
+        .stored_guids(ENTITY_TYPE)
+        .into_iter()
+        .filter(|&guid| !table.contains_key(&guid_hex(guid)))
+        .collect();
+    for (guid, result) in install.stu_all(&remaining_entities) {
+        let Ok(asset) = result else {
+            continue;
+        };
+        if let Some(mover) = extract_mover_from_asset(&asset, guid)? {
+            table.insert(guid_hex(guid), Json::Object(mover));
+        }
+    }
+
     let map: Map<String, Json> = table.into_iter().collect();
     Ok(vec![Output::json(GAME_MOVERS, &Json::Object(map))])
 }
@@ -157,7 +169,10 @@ fn extract_mover(install: &Install, body_guid: u64) -> Result<Option<Map<String,
     if install.game().asset(guid).is_none() {
         return Ok(None);
     }
-    let asset: Asset = install.stu(guid)?;
+    extract_mover_from_asset(&install.stu(guid)?, body_guid)
+}
+
+fn extract_mover_from_asset(asset: &Asset, body_guid: u64) -> Result<Option<Map<String, Json>>> {
     let Some(mover) = asset
         .instances
         .iter()

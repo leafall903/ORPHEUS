@@ -1,5 +1,8 @@
 //! Text chat messages for the General and Match channels in retail 104319.
 
+#[path = "lobby_chat/ambient.rs"]
+pub mod ambient;
+
 use crate::{
     jam_codec::{Fields, Value},
     lobby_transport::LobbyMessage,

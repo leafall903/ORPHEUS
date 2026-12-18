@@ -1,13 +1,43 @@
 {
   "contract": "control-round",
   "version": 1,
+  "vm_recapture": {
+    "hud_goal": 1,
+    "hud_overtime_progress": 0.99,
+    "capture_scale": 2.0,
+    "score_scale": 5.0,
+    "stored_overtime_score": 99.99,
+    "opening_samples": [0.0, 30.0, 60.0, 90.0],
+    "steps": [
+      {"time": 90.0, "teams": [1]},
+      {"time": 91.0, "teams": [1]},
+      {"time": 94.0, "teams": [1], "owner": 1},
+      {"time": 116.9, "teams": [0, 1], "contested": true},
+      {"time": 117.8, "teams": [0, 1], "overtime": true},
+      {"time": 118.0, "teams": [0]},
+      {"time": 122.0, "teams": [0], "owner": 0, "stored_scores": [1]},
+      {"time": 122.1, "teams": [0], "overtime": false},
+      {"time": 144.8, "teams": [0, 1]},
+      {"time": 145.8, "teams": [0, 1], "overtime": true},
+      {"time": 146.0, "teams": [1]},
+      {"time": 150.0, "teams": [1], "owner": 1, "overtime": true, "stored_scores": [0, 1]},
+      {"time": 155.0, "teams": [1], "overtime": true},
+      {"time": 155.1, "teams": [1], "winner": 1}
+    ]
+  },
   "input": {
     "points": [[0, 0, 0], [30, 0, 0], [60, 0, 0]],
+    "point_registration": {"mount_order": [2, 1, 0], "remove_submap_tag": 0},
     "area_half_extents": [3, 1, 3],
     "score_to_win": {"setting": 3, "winners": [0, 1, 1, 0, 1], "stages": [2, 0, 1, 2, 0]},
     "custom_rules": {
       "mode": [[1073741824, 9518, 2], [1056964608, 9519, 2], [9592, 9545, 3]],
       "map": [[2139095040, 9518, 2], [1069547520, 9519, 2]],
+      "stage_selection": {
+        "rule": 9545,
+        "default": "0x0D80000000002576",
+        "cases": [["0x0D80000000002578", 1], ["0x0D80000000002579", 2], ["0x0D80000000002577", 0]]
+      },
       "capture_seconds": 4,
       "scoring_sample_seconds": 40
     },
@@ -68,7 +98,17 @@
     "room_panel": {"viewers": [1], "rim_viewers": [0], "position": [0, 0, -0.1],
                    "scale": [1.25757, 1.272915, 1.5]},
     "round_end_scale": 0.375,
-    "round_summary_delay": 7,
+    "intermission_clock": {
+      "slow_wait": 60,
+      "number_wait": 88,
+      "setup_wait": 58,
+      "slow_script_ms": 2900,
+      "number_script_ms": 9900,
+      "setup_script_ms": 10900,
+      "summary_wall_ns": 7733333333,
+      "number_wall_ns": 14733333333,
+      "setup_wall_ns": 15733333333
+    },
     "neutral_retake": [[0, 0.25], [0, 0.0625], [-1, 0], [1, 0.1875]],
     "overtime_grace": [5.0, 5.0, 5.0, 3.8333333333, 2.6666666667, 1.5],
     "round_result_actions": [158, 408],
@@ -76,8 +116,113 @@
     "next_round_music": "0x030000000000294A",
     "opening_door_poses": ["Closed", "Closed", "Opening", "Open"],
     "round_hud_owner": -1,
+    "owner_publication": {
+      "variable": 4914,
+      "publisher_state": 156,
+      "remote_state": 78,
+      "neutral": -1,
+      "cue_position": 232,
+      "cue_remote": 46
+    },
+    "current_point": {
+      "stack_state": 155,
+      "rotation_changes_entity": true,
+      "registered_order": [0, 1, 2],
+      "reject_incomplete_registration": true
+    },
+    "stage_hud": {
+      "name_variable": 7643,
+      "registered_names": 7653,
+      "name_publisher_state": 65,
+      "name_remote_state": 33,
+      "context_variable": 23004,
+      "client_context_state": 165,
+      "label_member": 1753,
+      "lock_member": 10838,
+      "labels": ["0x0DE0000000005E3C", "0x0DE0000000005E3D", "0x0DE0000000005E3E"],
+      "locks": {
+        "waiting": true,
+        "assemble": false,
+        "setup": true,
+        "unlock": true,
+        "battle": false,
+        "intermission": false,
+        "final": false
+      }
+    },
+    "phase_hud": {
+      "scope": "Rust prepared 104319 rooms",
+      "input": "Current room phase and terminal winner",
+      "flags": [19529, 19528, 12113, 19527, 19526],
+      "providers": [5, 10, 15, 19, 84, 21],
+      "receivers": [12, 1, 10, 2, 3],
+      "stacks": [51, 52, 53, 54, 55],
+      "scoreboard_permission": {
+        "states": [4, 8, 14, 18, 85],
+        "expected": {
+          "waiting": 4,
+          "assemble": 8,
+          "setup": 14,
+          "unlock": 18,
+          "battle": 18,
+          "intermission": 85,
+          "final": null
+        }
+      },
+      "expected": {
+        "waiting": [5, 0],
+        "assemble": [10, 1],
+        "setup": [15, 2],
+        "unlock": [19, 3],
+        "battle": [19, 3],
+        "intermission": [84, 3],
+        "final": [21, 4]
+      },
+      "final_winner_variable": 7525,
+      "mode_phase": {
+        "target_build": "104319",
+        "source": "Synthetic expectations from the authored Control phase switch and startup stack",
+        "variable": 59,
+        "publisher_state": 167,
+        "remote_state": 87,
+        "expected": {
+          "waiting": 0,
+          "assemble": 1,
+          "setup": 2,
+          "unlock": 3,
+          "battle": 3,
+          "intermission": 4,
+          "final": 5
+        }
+      }
+    },
+    "round_number_publication": {
+      "variable": 7901,
+      "publisher_state": 154,
+      "remote_state": 76,
+      "initial": 0,
+      "after_intermission_wait": 1,
+      "final_round": 1
+    },
+    "hud_goal": 1,
+    "hud_progress": [
+      {"owner": -1, "scores": [0.0, 0.0], "value": 0.0},
+      {"owner": 0, "scores": [42.731, 12.5], "value": 0.42},
+      {"owner": 1, "scores": [99.99, 12.625], "value": 0.12},
+      {"owner": 0, "scores": [99.99, 12.5], "value": 0.99},
+      {"owner": -1, "scores": [0.0, 0.0], "value": 0.0}
+    ],
     "setup_waypoint_visible": true,
-    "match_result": {"last_hud_percent": 99, "phase_receiver_states": [3, 42, 55]},
+    "match_result": {"last_hud_percent": 100, "phase_receiver_states": [3, 42, 55]},
+    "score_hud": {
+      "publisher_states": [153, 157, 168, 169],
+      "initial_wins": [0, 0],
+      "ordinary_round_wins": [1, 0],
+      "final_wins": [2, 0],
+      "ordinary_viewer_wins": [[1, 0], [0, 1], [1, 0]],
+      "fresh_round_percent": [0.0, 0.0],
+      "ordinary_round_percent": [100.0, 0.0]
+    },
     "intermission_seconds": 8,
     "native_phases": {
       "WAITING": 0, "ASSEMBLE": 1, "SETUP": 2, "UNLOCK": 3, "ACTIVE": 3,

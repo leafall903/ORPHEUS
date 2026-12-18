@@ -2,8 +2,14 @@
 
 use std::{
     fmt,
+    fs::{self, File, OpenOptions},
+    io::{self, Write},
+    path::{Path, PathBuf},
     str::FromStr,
-    sync::atomic::{AtomicU8, Ordering},
+    sync::{
+        Mutex,
+        atomic::{AtomicU8, Ordering},
+    },
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -65,6 +71,59 @@ impl fmt::Display for LogLevel {
 }
 
 static MAX_LEVEL: AtomicU8 = AtomicU8::new(LogLevel::Info as u8);
+static LOG_FILE: Mutex<Option<(PathBuf, File)>> = Mutex::new(None);
+
+fn rotated_prev_path(path: &Path) -> PathBuf {
+    let file_name = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("orpheus_server");
+    match path.extension().and_then(|e| e.to_str()) {
+        Some(ext) if !ext.is_empty() => path.with_file_name(format!("{file_name}.prev.{ext}")),
+        _ => path.with_file_name(format!("{file_name}.prev")),
+    }
+}
+
+/// Enable teeing structured server logs to `path` in addition to `stderr`.
+///
+/// If an existing log file is present at `path`, it is rotated to `<stem>.prev.<ext>`.
+pub fn set_log_file(path: impl AsRef<Path>) -> io::Result<PathBuf> {
+    let path = path.as_ref().to_path_buf();
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            fs::create_dir_all(parent)?;
+        }
+    }
+    if path.is_file() {
+        let prev = rotated_prev_path(&path);
+        let _ = fs::remove_file(&prev);
+        let _ = fs::rename(&path, &prev);
+    }
+    let file = OpenOptions::new()
+        .create(true)
+        .write(true)
+        .truncate(true)
+        .open(&path)?;
+    if let Ok(mut slot) = LOG_FILE.lock() {
+        *slot = Some((path.clone(), file));
+    }
+    Ok(path)
+}
+
+/// Disable file log teeing and close any open log file handle.
+pub fn clear_log_file() {
+    if let Ok(mut slot) = LOG_FILE.lock() {
+        *slot = None;
+    }
+}
+
+/// Return the currently configured log file path, if file teeing is active.
+pub fn log_file_path() -> Option<PathBuf> {
+    LOG_FILE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.as_ref().map(|(path, _)| path.clone()))
+}
 
 /// Initialize the global log threshold from the `ORPHEUS_LOG` environment variable
 /// if set to a valid level name.
@@ -104,12 +163,20 @@ pub fn format_record(level: LogLevel, target: &str, args: fmt::Arguments<'_>) ->
     format!("[{secs}.{millis:03}] [{level}] [{thread_name}] {target}: {args}")
 }
 
-/// Emit a formatted log line to `stderr` if `level` is enabled.
+/// Emit a formatted log line to `stderr` (and the configured log file, if any)
+/// if `level` is enabled.
 pub fn emit(level: LogLevel, target: &str, args: fmt::Arguments<'_>) {
     if !enabled(level) {
         return;
     }
-    eprintln!("{}", format_record(level, target, args));
+    let line = format_record(level, target, args);
+    eprintln!("{line}");
+    if let Ok(mut slot) = LOG_FILE.lock() {
+        if let Some((_, file)) = slot.as_mut() {
+            let _ = writeln!(file, "{line}");
+            let _ = file.flush();
+        }
+    }
 }
 
 #[macro_export]
@@ -185,5 +252,33 @@ mod tests {
         );
         assert!(line.contains("[INFO]"), "{line}");
         assert!(line.contains("orpheus::test: ready 42"), "{line}");
+    }
+
+    #[test]
+    fn log_file_tees_records_and_rotates_previous_file() {
+        let unique = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos();
+        let dir = std::env::temp_dir().join(format!("orpheus_log_test_{unique}"));
+        let path = dir.join("orpheus_server.log");
+        let prev = dir.join("orpheus_server.prev.log");
+
+        let opened = set_log_file(&path).expect("open first log");
+        assert_eq!(opened, path);
+        assert_eq!(log_file_path(), Some(path.clone()));
+        emit(LogLevel::Info, "orpheus::test", format_args!("first run"));
+
+        set_log_file(&path).expect("rotate and open second log");
+        emit(LogLevel::Warn, "orpheus::test", format_args!("second run"));
+        clear_log_file();
+        assert_eq!(log_file_path(), None);
+
+        let first_body = fs::read_to_string(&prev).expect("read rotated log");
+        let second_body = fs::read_to_string(&path).expect("read active log");
+        assert!(first_body.contains("first run"), "{first_body}");
+        assert!(second_body.contains("second run"), "{second_body}");
+
+        let _ = fs::remove_dir_all(&dir);
     }
 }

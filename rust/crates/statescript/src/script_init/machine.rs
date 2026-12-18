@@ -1,7 +1,7 @@
 //! Internal StateScript machine storage, queues, stacks, and variable links.
 
 use std::{
-    collections::{BTreeMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashSet},
     sync::{
         Arc,
         atomic::{AtomicU64, Ordering},
@@ -37,7 +37,9 @@ enum MessageDestination {
         message: u64,
     },
     BodyDeath,
+    ConfirmedElimination,
     Room(u64),
+    AuthoredEntity(u64),
     Host(HostEventKind),
 }
 
@@ -47,8 +49,12 @@ impl MessageDestination {
             Self::Ordinary(_, message)
             | Self::Command(message, _)
             | Self::SettledDamage { message, .. }
-            | Self::Room(message) => EntryTopic::Message(message),
+            | Self::Room(message)
+            | Self::AuthoredEntity(message) => EntryTopic::Message(message),
             Self::Host(kind) => EntryTopic::Host(kind),
+            Self::ConfirmedElimination => {
+                EntryTopic::Message(super::ELIMINATION_PRESENTATION_MESSAGE)
+            }
             Self::BodyDeath => EntryTopic::Message(0x0240_0000_0000_003e),
         }
     }
@@ -341,6 +347,22 @@ pub fn component_random_at(entity: u32, frame: u32, draw: u64) -> u64 {
     next_sample(component_seed(entity, frame).wrapping_add(draw.wrapping_mul(SPLITMIX_STEP)))
 }
 
+/// State activation/replacement alone cannot restore an airborne budget.
+#[derive(Clone, Copy, Default)]
+pub(super) struct WallClimbBudget {
+    pub(super) started_ms: Option<u64>,
+    pub(super) duration: f32,
+    pub(super) spent: bool,
+    pub(super) life_generation: u64,
+    pub(super) sample_site: Option<super::world::Site>,
+}
+
+#[derive(Clone)]
+pub(super) struct RoomSubscription {
+    pub(super) sources: Vec<(super::Site, u64)>,
+    pub(super) defaults: Vec<(VarKey, Value)>,
+}
+
 pub(super) struct Machine {
     pub(super) public_schemas: bool,
     /// The reference component policy (runtime.py `Component.strict`).
@@ -354,9 +376,12 @@ pub(super) struct Machine {
     pub(super) snapshot: Snapshot,
     pub(super) snapshot_dirty: bool,
     pub(super) registered: IndexMap<StateKey, RegisteredState>,
+    pub(super) room_subscriptions: BTreeMap<StateKey, RoomSubscription>,
+    pub(super) node_scopes: BTreeMap<u16, Arc<BTreeSet<u16>>>,
     pub(super) queues: Timeline<Event>,
     pub(super) watchers: BTreeMap<VarKey, Vec<StateKey>>,
     pub(super) state_watches: BTreeMap<StateKey, Vec<VarKey>>,
+    pub(super) priority_watches: BTreeSet<(VarKey, StateKey)>,
     pub(super) foreign_watchers: BTreeMap<(u32, u32), Vec<StateKey>>,
     pub(super) state_foreign_watches: BTreeMap<StateKey, Vec<(u32, u32)>>,
     pub(super) ticking: BTreeMap<u16, IndexMap<u16, u64>>,
@@ -369,6 +394,7 @@ pub(super) struct Machine {
     pub(super) direction_modifiers: BTreeMap<ModifierKey, DirectionModifier>,
     pub(super) mover_overrides: BTreeMap<StateKey, MoverProfile>,
     pub(super) shots: Vec<ReportedShot>,
+    pub(super) delivered_move_result: Option<MoveToKey>,
     pub(super) permit_weapon_shots: bool,
     pub(super) ability_presses: BTreeMap<StateKey, Vec<AbilityPress>>,
     next_public_id: u32,
@@ -392,6 +418,7 @@ pub(super) struct Machine {
     pub(super) control_blocked: bool,
     pub(super) disabled_start_entries: HashSet<(u16, u16)>,
     pub(super) cooldown_scale: f64,
+    pub(super) wall_climb: WallClimbBudget,
 }
 
 impl Clone for Machine {
@@ -405,9 +432,12 @@ impl Clone for Machine {
             snapshot: self.snapshot.clone(),
             snapshot_dirty: self.snapshot_dirty,
             registered: self.registered.clone(),
+            room_subscriptions: self.room_subscriptions.clone(),
+            node_scopes: self.node_scopes.clone(),
             queues: self.queues.clone(),
             watchers: self.watchers.clone(),
             state_watches: self.state_watches.clone(),
+            priority_watches: self.priority_watches.clone(),
             foreign_watchers: self.foreign_watchers.clone(),
             state_foreign_watches: self.state_foreign_watches.clone(),
             ticking: self.ticking.clone(),
@@ -420,6 +450,7 @@ impl Clone for Machine {
             direction_modifiers: self.direction_modifiers.clone(),
             mover_overrides: self.mover_overrides.clone(),
             shots: self.shots.clone(),
+            delivered_move_result: self.delivered_move_result,
             permit_weapon_shots: self.permit_weapon_shots,
             ability_presses: self.ability_presses.clone(),
             next_public_id: self.next_public_id,
@@ -443,6 +474,7 @@ impl Clone for Machine {
             control_blocked: self.control_blocked,
             disabled_start_entries: self.disabled_start_entries.clone(),
             cooldown_scale: self.cooldown_scale,
+            wall_climb: self.wall_climb,
         }
     }
 }
@@ -504,8 +536,11 @@ impl Machine {
             snapshot_dirty: true,
             queues: Timeline::new(MAX_PENDING_EVENTS),
             registered: IndexMap::new(),
+            room_subscriptions: BTreeMap::new(),
+            node_scopes: BTreeMap::new(),
             watchers: BTreeMap::new(),
             state_watches: BTreeMap::new(),
+            priority_watches: BTreeSet::new(),
             foreign_watchers: BTreeMap::new(),
             state_foreign_watches: BTreeMap::new(),
             ticking: BTreeMap::new(),
@@ -518,6 +553,7 @@ impl Machine {
             direction_modifiers: BTreeMap::new(),
             mover_overrides: BTreeMap::new(),
             shots: Vec::new(),
+            delivered_move_result: None,
             permit_weapon_shots: true,
             ability_presses: BTreeMap::new(),
             next_public_id: 1,
@@ -541,6 +577,7 @@ impl Machine {
             control_blocked: false,
             disabled_start_entries: HashSet::new(),
             cooldown_scale: 1.0,
+            wall_climb: WallClimbBudget::default(),
             public_schemas: false,
             strict: true,
         })
@@ -738,6 +775,22 @@ impl Machine {
         )
     }
 
+    pub(super) fn queue_confirmed_elimination_entries(
+        &mut self,
+        graphs: &GraphStore,
+        parameters: Variables,
+        health_context: HostHealthContext,
+    ) -> Result<usize, InitFault> {
+        self.queue_message_entries(
+            graphs,
+            MessageDestination::ConfirmedElimination,
+            Some(self.snapshot.entity),
+            parameters,
+            self.now_ms,
+            health_context,
+        )
+    }
+
     pub(super) fn queue_local_game_message(
         &mut self,
         graphs: &GraphStore,
@@ -782,6 +835,23 @@ impl Machine {
         self.queue_message_entries(
             graphs,
             MessageDestination::Room(message.id),
+            Some(sender),
+            message.parameters,
+            due_ms,
+            HostHealthContext::default(),
+        )
+    }
+
+    pub(super) fn queue_authored_entity_entries_from(
+        &mut self,
+        graphs: &GraphStore,
+        sender: u32,
+        message: RoomMessage,
+        due_ms: u64,
+    ) -> Result<usize, InitFault> {
+        self.queue_message_entries(
+            graphs,
+            MessageDestination::AuthoredEntity(message.id),
             Some(sender),
             message.parameters,
             due_ms,
@@ -844,9 +914,11 @@ impl Machine {
                             || node.accepts_directed_numeric_message(&parameters)
                     }
                     MessageDestination::Ordinary(_, _)
+                    | MessageDestination::AuthoredEntity(_)
                     | MessageDestination::BodyDeath
                     | MessageDestination::Command(_, _)
-                    | MessageDestination::SettledDamage { .. } => {
+                    | MessageDestination::SettledDamage { .. }
+                    | MessageDestination::ConfirmedElimination => {
                         !node.declares_room_message_entry()
                             && (node.is_message_entry()
                                 || node.state.is_some_and(|raw| {
@@ -857,6 +929,31 @@ impl Machine {
                     }
                 })
             {
+                if matches!(destination, MessageDestination::ConfirmedElimination) {
+                    let complete = match node.field("m_params") {
+                        None | Some(serde_json::Value::Null) => true,
+                        Some(serde_json::Value::Array(rows)) => rows.iter().all(|row| {
+                            row.get("m_B5051BCE")
+                                .and_then(crate::script_graph::asset_guid)
+                                .filter(|guid| guid >> 48 == 0x0a40)
+                                .and_then(|guid| u32::try_from(guid & 0x0000_ffff_ffff_ffff).ok())
+                                .is_some_and(|key| parameters.contains_key(&key))
+                        }),
+                        _ => false,
+                    };
+                    if !complete {
+                        continue;
+                    }
+                }
+                // A receiver outside this instance's scope cannot consume a
+                // delivery or count as a successful local route.
+                if self
+                    .node_scopes
+                    .get(&id)
+                    .is_some_and(|nodes| !nodes.contains(&node.pos))
+                {
+                    continue;
+                }
                 // Bound the temporary batch as well as the VM queue. No
                 // receiver gets a partial delivery on a capacity failure.
                 self.queues.reserve(entries.len() + 1)?;
@@ -878,8 +975,15 @@ impl Machine {
                     sender,
                     parameters: Arc::clone(&parameters),
                     health_context: health_context.clone(),
-                    settled_damage: matches!(destination, MessageDestination::SettledDamage { .. }),
-                    room_directed: matches!(destination, MessageDestination::Room(_)),
+                    settled_damage: matches!(
+                        destination,
+                        MessageDestination::SettledDamage { .. }
+                            | MessageDestination::ConfirmedElimination
+                    ),
+                    room_directed: matches!(
+                        destination,
+                        MessageDestination::Room(_) | MessageDestination::AuthoredEntity(_)
+                    ),
                 },
                 origin,
             )?;

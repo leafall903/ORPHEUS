@@ -281,6 +281,8 @@ pub fn derive_with_progress(
 
     // 12. Mode rulesets (all .0C5 modes + .075 / .0C6 hero defaults)
     let (mode_rulesets, hero_ruleset_defaults) = collect_rulesets(install, heroes)?;
+    let static_sight_masks = sight_profiles::derive(install, graphs.values())?;
+    let static_ray_profiles = sight_profiles::derive_ray_profiles(install)?;
 
     // 13. Target tags (`["0x0D60...", ...]`) & `component92_present` on bodies, entities, junkenstein.entities
     let mut bundle = Map::new();
@@ -295,7 +297,17 @@ pub fn derive_with_progress(
     bundle.insert("entities".into(), Json::Object(entities));
     bundle.insert("missing".into(), json!(missing));
     bundle.insert("graphs".into(), Json::Array(graphs.into_values().collect()));
+    bundle.insert("static_sight_masks".into(), json!(static_sight_masks));
+    bundle.insert("static_ray_profiles".into(), json!(static_ray_profiles));
+    bundle.insert(
+        "ray_receiver_catalog".into(),
+        json!(ray_receivers::derive(install)?),
+    );
     bundle.insert("mode_variables".into(), Json::Object(mode_variables));
+    bundle.insert(
+        "preset_mode_variables".into(),
+        Json::Object(collect_preset_mode_variables(install)?),
+    );
     bundle.insert("mode_scripts".into(), Json::Object(mode_scripts));
     bundle.insert("mode_rulesets".into(), Json::Array(mode_rulesets));
     bundle.insert(
@@ -323,6 +335,13 @@ pub fn derive_with_progress(
     progress.report(7, 8, "target tags, mirror components & gzip");
     apply_target_tags_and_component92(&assets, &mut bundle_val)?;
     attach_entity_mirror_components(&assets, &mut bundle_val);
+    crate::raycast_receivers::attach_raycast_receivers(install, &mut bundle_val)?;
+    projectile_fields::attach_projectile_fields(&mut bundle_val);
+    crate::model::attach_entity_models(install, &mut bundle_val);
+    let critical_profiles = entity_profiles::attach_entity_profiles(install, &mut bundle_val)?;
+    if let Some(obj) = bundle_val.as_object_mut() {
+        obj.insert("critical_profiles".into(), Json::Object(critical_profiles));
+    }
 
     let text = serde_json::to_vec(&bundle_val).expect("JSON values serialize");
     let mut encoder = GzEncoder::new(Vec::new(), Compression::new(9));
@@ -366,11 +385,16 @@ fn collect_entity_guids_in_json(value: &Json, out: &mut BTreeSet<u64>) {
 }
 
 /// Inspect `.003` CASC entity definitions referenced anywhere in the graph bundle
-/// and record `(has STUTargetTagComponent #26, has STUHealthComponent #51)`.
+/// and record:
+/// - `entity_mirror_components`: `(has STUTargetTagComponent #26, has STUHealthComponent #51)`
+/// - `entity_component_flags`: 5-bit bitmask `(STU_50BA775C=0x01, STUCharacterMoverComponent=0x02,
+///   STUContactSetComponent=0x04, STUPetComponent=0x08, STU_F6AAC17F=0x10)` driving generic
+///   `OP_CREATE` movement, attachment, and skin-override policy.
 fn attach_entity_mirror_components(assets: &Assets<'_>, bundle: &mut Json) {
     let mut entity_guids = BTreeSet::new();
     collect_entity_guids_in_json(bundle, &mut entity_guids);
     let mut mirror_map = Map::new();
+    let mut flags_map = Map::new();
     for guid in entity_guids {
         let Ok(asset) = assets.entity(guid & INDEX) else {
             continue;
@@ -378,19 +402,29 @@ fn attach_entity_mirror_components(assets: &Assets<'_>, bundle: &mut Json) {
         let doc = Document::new(&asset);
         let mut has_target_tag = false;
         let mut has_health = false;
+        let mut flags: u8 = 0;
         for (obj, _) in &doc.objects {
             match class_name(obj) {
                 "STUTargetTagComponent" => has_target_tag = true,
                 "STUHealthComponent" => has_health = true,
+                "STU_50BA775C" => flags |= 1 << 0,
+                "STUCharacterMoverComponent" => flags |= 1 << 1,
+                "STUContactSetComponent" => flags |= 1 << 2,
+                "STUPetComponent" => flags |= 1 << 3,
+                "STU_F6AAC17F" => flags |= 1 << 4,
                 _ => {}
             }
         }
         if has_target_tag || has_health {
             mirror_map.insert(guid_hex(guid), json!([has_target_tag, has_health]));
         }
+        if flags != 0 {
+            flags_map.insert(guid_hex(guid), json!(flags));
+        }
     }
     if let Some(obj) = bundle.as_object_mut() {
         obj.insert("entity_mirror_components".into(), Json::Object(mirror_map));
+        obj.insert("entity_component_flags".into(), Json::Object(flags_map));
     }
 }
 
@@ -1145,5 +1179,104 @@ impl<'a> GraphView<'a> {
 // Entity body / AI / mode / ruleset / Junkenstein helpers
 // ---------------------------------------------------------------------------
 
+pub(crate) mod area_placements;
+mod entity_profiles;
 mod extract;
+mod projectile_fields;
+mod ray_receivers;
+mod rigid_bodies;
+mod sight_profiles;
+pub(crate) use extract::target_tags_u64;
 use extract::*;
+
+/// A placed graph subscribes to an authored route gate notification on the server.
+pub(crate) fn subscribes_to_route_gate_notification(asset: &Asset) -> bool {
+    const OPENED: u64 = 0x0240_0000_0000_0939;
+    const CLOSED: u64 = 0x0240_0000_0000_093a;
+
+    let Some(Value::Array(nodes)) = asset.root().and_then(|root| root.get("m_nodes")) else {
+        return false;
+    };
+    nodes
+        .iter()
+        .filter_map(|value| asset.resolve(value))
+        .any(|node| {
+            class_name(node) == "STUStatescriptStateGameMessageEntry"
+                && node.u64("m_clientOnly").unwrap_or(0) == 0
+                && node
+                    .get("m_gameMessage")
+                    .and_then(|value| asset.resolve(value))
+                    .is_some_and(|message| matches!(message.guid("m_gameMessage"), OPENED | CLOSED))
+        })
+}
+
+/// A placement receives room properties and publishes membership to bodies
+/// selected by an authored AREA filter.
+pub(crate) fn publishes_spawn_room_membership(asset: &Asset) -> bool {
+    const ROOM_PROPERTIES: u64 = 0x0240_0000_0000_0724;
+    const ROOM_MEMBERSHIP: u64 = 0x0240_0000_0000_0723;
+
+    let document = Document::new(asset);
+    let mut receives_properties = false;
+    let mut publishes_membership = false;
+    let mut tracks_targets = false;
+    let mut has_area_filter = false;
+    let message = |object: &Object| {
+        object
+            .get("m_gameMessage")
+            .and_then(|value| asset.resolve(value))
+            .map_or(0, |message| message.guid("m_gameMessage"))
+    };
+    for (object, _) in document.objects {
+        match class_name(object) {
+            "STUStatescriptStateGameMessageEntry" => {
+                receives_properties |= message(object) == ROOM_PROPERTIES;
+            }
+            "STU_38EE1100" => {
+                publishes_membership |= message(object) == ROOM_MEMBERSHIP;
+            }
+            "STUStatescriptStateTrackTargets" => tracks_targets = true,
+            "STU_73E1C5F0" => has_area_filter = true,
+            _ => {}
+        }
+    }
+    receives_properties && publishes_membership && tracks_targets && has_area_filter
+}
+
+/// Detect the server-visible node shape for a proximity voice placement.
+pub(crate) fn is_placed_voice_graph(asset: &Asset) -> bool {
+    let Some(Value::Array(nodes)) = asset.root().and_then(|root| root.get("m_nodes")) else {
+        return false;
+    };
+    let mut has_subscription = false;
+    let mut tracks_radius = false;
+    let mut plays_voice = false;
+    for node in nodes.iter().filter_map(|value| asset.resolve(value)) {
+        if node.u64("m_clientOnly").unwrap_or(0) != 0 {
+            continue;
+        }
+        match class_name(node) {
+            "STUStatescriptStateGameMessageEntry" => {
+                has_subscription |= node
+                    .get("m_gameMessage")
+                    .and_then(|value| asset.resolve(value))
+                    .is_some_and(|message| message.guid("m_gameMessage") != 0);
+            }
+            "STUStatescriptStateTrackTargets" => {
+                tracks_radius |= node.u64("m_DD792FF0") == Some(4)
+                    && node
+                        .get("m_8DCA77B6")
+                        .and_then(|value| asset.resolve(value))
+                        .is_some_and(|origin| class_name(origin) == "STU_B5A0CAF0");
+            }
+            "STU_40E05F6B" => plays_voice = true,
+            "STUStatescriptEntry"
+            | "STUStatescriptState"
+            | "STUStatescriptStateBooleanSwitch"
+            | "STUStatescriptStateWait"
+            | "STU_3D419B63" => {}
+            _ => return false,
+        }
+    }
+    has_subscription && tracks_radius && plays_voice
+}

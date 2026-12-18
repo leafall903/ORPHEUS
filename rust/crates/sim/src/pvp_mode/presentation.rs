@@ -6,13 +6,15 @@ use serde::Deserialize;
 
 use super::{
     AssaultRound, ControlRound, EscortRound, FIRST_ATTACKING_TEAM, FIRST_DEFENDING_TEAM,
-    MatchPhase, OvertimeFuse, hud_clock_seconds,
+    MatchPhase, OvertimeFuse, cart_progress::FIRST_ATTACHMENT_INSTANCE, hud_clock_seconds,
 };
 use crate::{
+    game_combat::RoomSimulation,
+    game_content::PlacementScriptBinding,
     room_primitives::{BarrierEntry, BarrierKind, DoorPose, DoorState, MAP_ENTITY_BIT},
     script_codecs::StatePayload,
     script_graph::{Graph, GraphStore, asset_guid, graph_asset_index},
-    script_snapshot_wire::ProjectedSnapshot,
+    script_snapshot_wire::{ProjectedSnapshot, SnapshotEncoder},
     script_wire::{Value, Variables},
     world::GAME_MODE_ENTITY,
 };
@@ -32,6 +34,7 @@ const OVERTIME_CAPACITY: u32 = 0x1e25;
 const OVERTIME_FRACTION: u32 = 0x59da;
 const TEXT_ASSET: u64 = 0x0de0_0000_0000_0000;
 pub(crate) const CHECKPOINT_SOUND_INSTANCE: u16 = 0x100;
+pub(crate) const POINT_GUIDANCE_INSTANCE: u16 = 6;
 
 pub(crate) struct ObjectiveClock {
     pub now: f64,
@@ -91,7 +94,6 @@ struct ModeBindings {
     phases: BTreeMap<String, PhaseBindings>,
     waiting_hud_attachment: u16,
     waiting_hud_states: Vec<u16>,
-    final_music: u16,
     overtime: Vec<u16>,
     overtime_countdown: u16,
     progress_bindings: Vec<u16>,
@@ -108,14 +110,8 @@ struct PhaseBindings {
 
 #[derive(Deserialize)]
 struct CartBindings {
-    locked: u16,
-    unlocking: u16,
-    forward: u16,
     reverse: u16,
-    automatic: u16,
-    result: u16,
     waypoint: u16,
-    finish_music: u16,
 }
 
 #[derive(Deserialize)]
@@ -177,22 +173,59 @@ fn resolve_graph<'a>(
         .ok_or_else(|| invalid(format!("missing objective presentation graph ({label})")))
 }
 
-fn cart_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "payload cart", |g| {
-        has_sync(g, CHECKPOINT_FRACTIONS) && has_sync(g, 0x1a9f) && has_sync(g, 0x1aa0)
-    })
+pub(super) fn cart_graph<'a, 'b>(
+    graphs: &'a GraphStore,
+    bindings: &'b [PlacementScriptBinding],
+) -> io::Result<(&'a Graph, &'b PlacementScriptBinding)> {
+    let mut matches = bindings
+        .iter()
+        .filter_map(|binding| graphs.graph(binding.graph).map(|graph| (graph, binding)))
+        .filter(|(graph, _)| {
+            has_sync(graph, CHECKPOINT_FRACTIONS)
+                && has_sync(graph, 0x1a9f)
+                && has_sync(graph, 0x1aa0)
+        });
+    matches
+        .next()
+        .filter(|_| matches.next().is_none())
+        .ok_or_else(|| invalid("payload placement has no unique attached cart graph"))
 }
 
-fn capture_point_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "capture point", |g| {
-        has_sync(g, 0x268b) && has_sync(g, 0x2f61) && has_sync(g, 0x3f75)
-    })
+pub(super) fn capture_point_graph<'a>(
+    graphs: &'a GraphStore,
+    bindings: &[PlacementScriptBinding],
+) -> Option<&'a Graph> {
+    let mut matches = bindings
+        .iter()
+        .filter_map(|binding| graphs.graph(binding.graph))
+        .filter(|graph| is_capture_point_graph(graph));
+    matches.next().filter(|_| matches.next().is_none())
 }
 
-fn capture_outline_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "capture outline", |g| {
-        has_sync(g, 0x2ec4) && has_sync(g, 0x27ac) && has_sync(g, 34560)
-    })
+fn is_capture_point_graph(graph: &Graph) -> bool {
+    has_sync(graph, 0x268b) && has_sync(graph, 0x2f61) && has_sync(graph, 0x3f75)
+}
+
+pub(super) fn capture_outline_graph<'a>(
+    graphs: &'a GraphStore,
+    bindings: &[PlacementScriptBinding],
+) -> Option<&'a Graph> {
+    let mut matches = bindings
+        .iter()
+        .filter_map(|binding| graphs.graph(binding.graph))
+        .filter(|graph| {
+            is_capture_outline_graph(graph)
+                && graph.nodes.iter().any(|node| {
+                    node.runs_on_server()
+                        && node.class == "STUStatescriptStateGameMessageEntry"
+                        && node.literal_game_message_id() == Some(0x0240_0000_0000_079f)
+                })
+        });
+    matches.next().filter(|_| matches.next().is_none())
+}
+
+fn is_capture_outline_graph(graph: &Graph) -> bool {
+    has_sync(graph, 0x2ec4) && has_sync(graph, 0x27ac) && has_sync(graph, 34560)
 }
 
 fn checkpoint_sound_graph(graphs: &GraphStore, action: u16) -> io::Result<&Graph> {
@@ -219,16 +252,20 @@ fn room_barrier_graph(graphs: &GraphStore) -> io::Result<&Graph> {
     })
 }
 
+fn is_room_overlay_graph(g: &Graph) -> bool {
+    has_sync(g, 0x0878) && has_sync(g, 12961) && has_sync(g, 12962)
+}
+
+fn is_room_sign_graph(g: &Graph) -> bool {
+    has_sync(g, 0x0877) && has_sync(g, 0x0878) && !has_sync(g, 12961) && g.states.len() == 5
+}
+
 fn room_overlay_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "room overlay", |g| {
-        has_sync(g, 0x0878) && has_sync(g, 12961) && has_sync(g, 12962)
-    })
+    resolve_graph(graphs, "room overlay", is_room_overlay_graph)
 }
 
 fn room_sign_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "room restricted sign", |g| {
-        has_sync(g, 0x0877) && has_sync(g, 0x0878) && !has_sync(g, 12961) && g.states.len() == 5
-    })
+    resolve_graph(graphs, "room restricted sign", is_room_sign_graph)
 }
 
 fn gate_impact_graph(graphs: &GraphStore) -> io::Result<&Graph> {
@@ -274,12 +311,6 @@ fn waiting_hud_graph<'a>(
     })
 }
 
-fn health_pack_graph(graphs: &GraphStore) -> io::Result<&Graph> {
-    resolve_graph(graphs, "health pack", |g| {
-        has_sync(g, 0x0180) && has_sync(g, 0x01d3) && has_sync(g, 0x1d23)
-    })
-}
-
 fn practice_console_graph(graphs: &GraphStore) -> io::Result<&Graph> {
     resolve_graph(graphs, "practice target console", |g| {
         has_sync(g, 25456) && has_sync(g, 29635)
@@ -313,10 +344,6 @@ fn entities(ids: impl IntoIterator<Item = u32>) -> Value {
     Value::Array(ids.into_iter().map(Value::Entity).collect())
 }
 
-fn round_fraction(value: f64) -> Value {
-    Value::Float((value * 1000.0).round_ties_even() / 1000.0)
-}
-
 fn project_overtime(
     fuse: &OvertimeFuse,
     now: f64,
@@ -327,8 +354,8 @@ fn project_overtime(
     countdown_state: u16,
 ) {
     let active = fuse.started.is_some();
-    let capacity = (fuse.capacity(now) * 4.0).ceil() / 4.0;
-    let remaining = ((fuse.remaining(now) * 4.0).ceil() / 4.0).min(capacity);
+    let capacity = fuse.capacity(now);
+    let remaining = if active { fuse.remaining(now) } else { 0.0 };
     entity.insert(OVERTIME_ACTIVE, Value::Bool(active));
     entity.insert(OVERTIME_REMAINING, Value::Float(remaining));
     instance.insert(OVERTIME_CAPACITY, Value::Float(capacity));
@@ -338,7 +365,11 @@ fn project_overtime(
     if let Value::Map(fields) = context {
         fields.push((
             Value::Integer(i64::from(OVERTIME_FRACTION)),
-            round_fraction(remaining / capacity),
+            Value::Float(if capacity > 0.0 {
+                (remaining / capacity).clamp(0.0, 1.0)
+            } else {
+                0.0
+            }),
         ));
     }
     if active {
@@ -358,14 +389,82 @@ fn project_overtime(
     }
 }
 
+fn append_objective_states(
+    states: &mut Vec<(u16, StatePayload)>,
+    entity: &mut Variables,
+    objectives: &super::objective_registration::TimedObjectives,
+) {
+    states.extend(objectives.stacks.iter().map(objective_stack_state));
+    states.push(plain(objectives.publisher));
+    states.extend(objectives.body_phase.map(plain));
+    states.extend(
+        objectives
+            .round_ended
+            .as_ref()
+            .map(|view| plain(view.state)),
+    );
+    states.push(objective_stack_state(&objectives.hud.stack));
+    states.extend(objectives.score_stack.iter().map(objective_stack_state));
+    if let Some(candidates) = &objectives.spawn_candidates {
+        entity.insert(
+            super::control_hud::SPAWN_CANDIDATES.id,
+            Value::Array(
+                candidates
+                    .iter()
+                    .map(|team| entities(team.iter().copied()))
+                    .collect(),
+            ),
+        );
+    }
+    if let Some(music) = &objectives.final_music {
+        states.push(objective_stack_state(&music.stack));
+        states.extend(music.publisher.map(plain));
+        entity.insert(music.rounded.0, music.rounded.1.clone());
+    }
+}
+
+fn append_objective_goal(
+    instance: &mut Variables,
+    hud: &super::objective_registration::ObjectiveHudView,
+) {
+    if let Some(goal) = &hud.goal {
+        instance.insert(super::objective_registration::HUD_GOAL, goal.clone());
+    }
+}
+
+fn append_round_ended_input(
+    instance: &mut Variables,
+    objectives: &super::objective_registration::TimedObjectives,
+) {
+    if let Some((id, value)) = objectives
+        .round_ended
+        .as_ref()
+        .and_then(|view| view.parameter.as_ref())
+    {
+        instance.insert(*id, value.clone());
+    }
+}
+
+fn objective_stack_state(
+    stack: &super::objective_registration::ObjectiveStack,
+) -> (u16, StatePayload) {
+    (
+        stack.state,
+        StatePayload::from([
+            ("top".into(), Value::Bool(stack.top)),
+            ("under".into(), Value::Bool(stack.under)),
+        ]),
+    )
+}
+
 pub(crate) fn mode(
     graphs: &GraphStore,
     map: &crate::game_content::GameMap,
     round: &EscortRound,
     phase: MatchPhase,
-    assembly_seconds: u32,
-    now: f64,
+    clock: ObjectiveClock,
     viewer_team: u8,
+    objectives: &super::objective_registration::TimedObjectives,
 ) -> io::Result<ProjectedSnapshot> {
     let config = &bindings().mode;
     let phase_bindings = config
@@ -373,18 +472,17 @@ pub(crate) fn mode(
         .get(phase.name())
         .ok_or_else(|| invalid("unsupported payload phase"))?;
     let root = mode_root(graphs, map.mode_guid)?;
-    let (stage, section) = round.stage_progress();
+    let hud = &objectives.hud;
+    let stage = round.stage_progress().0;
     let cart = MAP_ENTITY_BIT
         | round
             .payload_placeable
             .ok_or_else(|| invalid("missing payload placement"))?;
-    let current_goal =
-        Value::Entity(MAP_ENTITY_BIT | round.checkpoints[stage - round.stage_offset].1);
-    let seconds = match phase {
-        MatchPhase::Waiting | MatchPhase::Complete => 0.0,
-        MatchPhase::Assemble => f64::from(assembly_seconds),
-        _ => hud_clock_seconds(round.deadline - now),
-    };
+    let current_goal = objectives.current.clone();
+    let ObjectiveClock {
+        now,
+        remaining: seconds,
+    } = clock;
     let heading = if viewer_team == FIRST_DEFENDING_TEAM {
         phase_bindings
             .defend_heading
@@ -392,30 +490,12 @@ pub(crate) fn mode(
     } else {
         phase_bindings.heading
     };
-    let goal_ids: Vec<_> = map
-        .objectives
-        .iter()
-        .filter(|goal| goal.kind == "point")
-        .filter_map(|goal| goal.placeable)
-        .take(round.stage_offset)
-        .chain(round.checkpoints.iter().map(|(_, id)| *id))
-        .map(|id| MAP_ENTITY_BIT | id)
-        .collect();
-    let goals = entities(goal_ids.iter().copied());
-    let total_progress = if round.stage_offset == 0 {
-        round.mover.distance / round.mover.track.total_length
-    } else {
-        (stage as f64 + section) / goal_ids.len() as f64
-    };
-    let candidates = spawn_candidates(map, stage);
+    let goals = Value::Array(objectives.goals.clone());
     let stage = Value::Integer(stage as i64);
     let phase_number = Value::Integer(phase as i64);
     let attack = Value::Integer(i64::from(FIRST_ATTACKING_TEAM));
     let defend = Value::Integer(i64::from(FIRST_DEFENDING_TEAM));
-    let scores = Value::Array(vec![
-        Value::Integer(0),
-        Value::Integer(round.room_stage() as i64),
-    ]);
+    let scores = objectives.score.clone();
     let mut entity = Variables::from([
         (59, phase_number.clone()),
         (0x0517, Value::Float(seconds)),
@@ -432,12 +512,15 @@ pub(crate) fn mode(
         (0x1edd, Value::Integer(0)),
         (0x2548, Value::Bool(false)),
         (OBJECTIVE_KIND, PAYLOAD_OBJECTIVE),
-        (OBJECTIVE_STAGE, stage.clone()),
+        (OBJECTIVE_STAGE, objectives.section.clone()),
         (0x2a2b, attack.clone()),
         (0x2a2c, defend),
         (0x2f51, Value::Bool(phase == MatchPhase::Setup)),
         (0x3058, goals.clone()),
-        (0x349c, round_fraction(section)),
+        (
+            super::objective_registration::HUD_PROGRESS,
+            hud.progress.clone(),
+        ),
         (0x4c46, Value::Bool(phase == MatchPhase::Complete)),
         (0x4c47, Value::Bool(phase == MatchPhase::Active)),
         (0x4c48, Value::Bool(phase == MatchPhase::Assemble)),
@@ -458,27 +541,20 @@ pub(crate) fn mode(
             ),
         ),
     ]);
-    if let Some(candidates) = candidates {
-        entity.insert(0x8006, candidates);
-    }
     if round.stage_offset != 0 {
         entity.insert(0x3101, scores.clone());
-        entity.insert(0x34f3, round_fraction(total_progress));
     }
     let mut states: Vec<_> = config
         .common
         .iter()
         .chain(&phase_bindings.mode)
         .copied()
+        .filter(|&state| state != hud.stack.state)
         .map(plain)
         .collect();
-    if phase == MatchPhase::Active {
-        if round.stage_offset != 0 {
-            states.push(plain(bindings().capture.scoreboard));
-        }
-        if seconds > 0.0 && seconds < 30.0 {
-            states.push(plain(config.final_music));
-        }
+    append_objective_states(&mut states, &mut entity, objectives);
+    if phase == MatchPhase::Active && round.stage_offset != 0 {
+        states.push(plain(bindings().capture.scoreboard));
     }
     let mut instance = Variables::from([
         (59, phase_number),
@@ -501,15 +577,15 @@ pub(crate) fn mode(
         ),
         (OBJECTIVE_KIND, PAYLOAD_OBJECTIVE),
         (0x2937, current_goal),
-        (0x34f3, round_fraction(total_progress)),
-        (0x4f21, Value::Entity(cart)),
+        (0x4f21, objectives.cart.clone()),
     ]);
+    append_objective_goal(&mut instance, hud);
+    append_round_ended_input(&mut instance, objectives);
     if round.stage_offset != 0 {
         instance.extend([
             (0x0517, Value::Float(seconds)),
             (0x2a36, Value::Integer(round.stage_progress().0 as i64)),
             (0x3058, goals),
-            (0x349c, round_fraction(section)),
         ]);
     }
     project_overtime(
@@ -522,10 +598,45 @@ pub(crate) fn mode(
         config.overtime_countdown,
     );
     let mut out = ProjectedSnapshot::scene(GAME_MODE_ENTITY, entity);
-    out.mount(1, root, None, instance, states)
-        .map_err(invalid)?;
+    out.mount(
+        super::objective_registration::MODE_ROOT_INSTANCE,
+        root,
+        None,
+        instance,
+        states,
+    )
+    .map_err(invalid)?;
+    out.callouts.clone_from(&objectives.frame_actions);
     mount_phase_receivers(graphs, root, &mut out, phase)?;
+    mount_opening_guidance(graphs, &mut out, objectives)?;
     Ok(out)
+}
+
+fn mount_opening_guidance(
+    graphs: &GraphStore,
+    out: &mut ProjectedSnapshot,
+    objectives: &super::objective_registration::TimedObjectives,
+) -> io::Result<()> {
+    let Some(guidance) = &objectives.opening_guidance else {
+        return Ok(());
+    };
+    let [common, announcer] = guidance.attachments;
+    if common != bindings().mode.receiver_attachment {
+        return Err(invalid(
+            "objective announcer does not belong to the mounted mode receiver",
+        ));
+    }
+    let graph = graphs
+        .graph(guidance.graph)
+        .ok_or_else(|| invalid("missing objective announcer graph"))?;
+    out.mount(
+        POINT_GUIDANCE_INSTANCE,
+        graph,
+        Some((2, announcer)),
+        Variables::new(),
+        guidance.pulses.iter().cloned(),
+    )
+    .map_err(invalid)
 }
 
 fn mount_phase_receivers(
@@ -540,7 +651,9 @@ fn mount_phase_receivers(
         graphs,
         root,
         out,
-        &phase_bindings.receiver,
+        config.receiver_attachment,
+        Variables::new(),
+        phase_bindings.receiver.iter().copied().map(plain),
         phase == MatchPhase::Waiting,
     )
 }
@@ -549,16 +662,17 @@ fn mount_receivers(
     graphs: &GraphStore,
     root: &Graph,
     out: &mut ProjectedSnapshot,
-    phase_states: &[u16],
+    receiver_attachment: u16,
+    receiver_variables: Variables,
+    phase_states: impl IntoIterator<Item = (u16, StatePayload)>,
     waiting: bool,
 ) -> io::Result<()> {
     let config = &bindings().mode;
-    let receiver = child(graphs, root, config.receiver_attachment)?;
+    let receiver = child(graphs, root, receiver_attachment)?;
     let values_graph = child(graphs, receiver, config.hud_values_attachment)?;
     let receivers = config
         .receiver_common
         .iter()
-        .chain(phase_states)
         .map(|&state| {
             let mut payload = StatePayload::new();
             if receiver
@@ -568,12 +682,13 @@ fn mount_receivers(
                 payload.insert("stacked".into(), Value::Bool(true));
             }
             (state, payload)
-        });
+        })
+        .chain(phase_states);
     out.mount(
         2,
         receiver,
-        Some((1, config.receiver_attachment)),
-        Variables::new(),
+        Some((1, receiver_attachment)),
+        receiver_variables,
         receivers,
     )
     .map_err(invalid)?;
@@ -656,7 +771,7 @@ impl CapturePresentation {
 }
 
 pub(crate) fn capture_point(
-    graphs: &GraphStore,
+    graph: &Graph,
     round: &AssaultRound,
     index: usize,
     phase: MatchPhase,
@@ -694,7 +809,7 @@ pub(crate) fn capture_point(
             (
                 0x28a0,
                 entities(
-                    round
+                    point
                         .capturing_bodies
                         .iter()
                         .copied()
@@ -707,7 +822,6 @@ pub(crate) fn capture_point(
             (0x2938, Value::Float(point.spec.round_seconds)),
         ]),
     );
-    let graph = capture_point_graph(graphs)?;
     let states = [
         Some(plain(config.point_presenter)),
         waypoint.then(|| plain(config.local_ui)),
@@ -753,11 +867,11 @@ pub(crate) fn capture_point(
 }
 
 pub(crate) fn capture_outline(
-    graphs: &GraphStore,
+    graph: &Graph,
     entity: u32,
     locked: bool,
 ) -> io::Result<ProjectedSnapshot> {
-    outline(graphs, entity, locked, i64::from(FIRST_DEFENDING_TEAM))
+    outline_snapshot(graph, entity, locked, i64::from(FIRST_DEFENDING_TEAM))
 }
 
 pub(crate) fn outline(
@@ -766,11 +880,21 @@ pub(crate) fn outline(
     locked: bool,
     owner: i64,
 ) -> io::Result<ProjectedSnapshot> {
+    let graph = resolve_graph(graphs, "capture outline", is_capture_outline_graph)?;
+    outline_snapshot(graph, entity, locked, owner)
+}
+
+fn outline_snapshot(
+    graph: &Graph,
+    entity: u32,
+    locked: bool,
+    owner: i64,
+) -> io::Result<ProjectedSnapshot> {
     let config = &bindings().capture;
     let mut out = ProjectedSnapshot::scene(entity, Variables::new());
     out.mount(
         1,
-        capture_outline_graph(graphs)?,
+        graph,
         None,
         Variables::from([
             (0x2ec4, Value::Integer(owner)),
@@ -789,7 +913,7 @@ pub(crate) fn capture_mode(
     phase: MatchPhase,
     clock: ObjectiveClock,
     team: u8,
-    payload: Option<&EscortRound>,
+    objectives: &super::objective_registration::TimedObjectives,
 ) -> io::Result<ProjectedSnapshot> {
     let ObjectiveClock {
         now,
@@ -811,28 +935,12 @@ pub(crate) fn capture_mode(
     let stage = Value::Integer(round.stage as i64);
     let phase_number = Value::Integer(phase as i64);
     let attack = Value::Integer(i64::from(FIRST_ATTACKING_TEAM));
-    let current = Value::Entity(MAP_ENTITY_BIT | round.current().spec.placeable);
-    let goals = entities(
-        round
-            .points
-            .iter()
-            .map(|point| point.spec.placeable)
-            .chain(
-                payload
-                    .into_iter()
-                    .flat_map(|route| route.checkpoints.iter().map(|(_, id)| *id)),
-            )
-            .map(|id| MAP_ENTITY_BIT | id),
-    );
-    let goal_count = round.points.len() + payload.map_or(0, |route| route.checkpoints.len());
-    let scores = Value::Array(vec![
-        Value::Integer(0),
-        Value::Integer(round.captured as i64),
-    ]);
+    let current = objectives.current.clone();
+    let goals = Value::Array(objectives.goals.clone());
+    let scores = objectives.score.clone();
     let winner = round
         .winner
         .map_or(Value::Null, |winner| Value::Integer(i64::from(winner)));
-    let progress = round.current().progress;
     let mut instance = Variables::from([
         (59, phase_number),
         (0x0517, Value::Float(seconds)),
@@ -846,11 +954,19 @@ pub(crate) fn capture_mode(
         (0x2a2b, attack.clone()),
         (0x2a36, stage.clone()),
         (0x3058, goals),
-        (0x349c, Value::Float(progress)),
+        (0x4f21, objectives.cart.clone()),
     ]);
     let mut entity = instance.clone();
+    append_objective_goal(&mut instance, &objectives.hud);
+    append_round_ended_input(&mut instance, objectives);
     entity.shift_remove(&0x2a36);
+    entity.shift_remove(&0x4f21);
     entity.extend([
+        (OBJECTIVE_STAGE, objectives.section.clone()),
+        (
+            super::objective_registration::HUD_PROGRESS,
+            objectives.hud.progress.clone(),
+        ),
         (
             0x0783,
             if heading == 0 {
@@ -863,10 +979,6 @@ pub(crate) fn capture_mode(
         (0x2a2c, Value::Integer(i64::from(FIRST_DEFENDING_TEAM))),
         (0x2f51, Value::Bool(phase == MatchPhase::Setup)),
         (0x3101, scores),
-        (
-            0x34f3,
-            Value::Float((round.stage as f64 + progress) / goal_count as f64),
-        ),
         (0x4c46, Value::Bool(phase == MatchPhase::Complete)),
         (0x4c47, Value::Bool(phase == MatchPhase::Active)),
         (0x4c48, Value::Bool(phase == MatchPhase::Assemble)),
@@ -892,19 +1004,18 @@ pub(crate) fn capture_mode(
         .iter()
         .chain(&phase_bindings.mode)
         .copied()
+        .filter(|&state| state != objectives.hud.stack.state)
         .map(plain)
         .collect();
-    if phase == MatchPhase::Active {
+    append_objective_states(&mut states, &mut entity, objectives);
+    if matches!(
+        phase,
+        MatchPhase::Assemble | MatchPhase::Setup | MatchPhase::Active
+    ) {
         states.push(plain(capture.scoreboard));
-        if seconds > 0.0 && seconds < 30.0 {
-            states.push(plain(config.final_music));
-        }
     }
     if phase == MatchPhase::Waiting {
         entity.shift_remove(&0x0517);
-    }
-    if let Some(candidates) = spawn_candidates(map, round.stage) {
-        entity.insert(0x8006, candidates);
     }
     project_overtime(
         &round.fuse,
@@ -916,22 +1027,18 @@ pub(crate) fn capture_mode(
         config.overtime_countdown,
     );
     let mut out = ProjectedSnapshot::scene(GAME_MODE_ENTITY, entity);
-    out.mount(1, root, None, instance, states)
-        .map_err(invalid)?;
+    out.mount(
+        super::objective_registration::MODE_ROOT_INSTANCE,
+        root,
+        None,
+        instance,
+        states,
+    )
+    .map_err(invalid)?;
+    out.callouts.clone_from(&objectives.frame_actions);
     mount_phase_receivers(graphs, root, &mut out, phase)?;
+    mount_opening_guidance(graphs, &mut out, objectives)?;
     Ok(out)
-}
-
-fn spawn_candidates(map: &crate::game_content::GameMap, stage: usize) -> Option<Value> {
-    let candidates = map.capture_course.as_ref()?.spawn_candidates.get(stage)?;
-    candidates.iter().all(|spawns| !spawns.is_empty()).then(|| {
-        Value::Array(
-            candidates
-                .iter()
-                .map(|spawns| entities(spawns.iter().map(|id| MAP_ENTITY_BIT | id)))
-                .collect(),
-        )
-    })
 }
 
 pub(crate) fn checkpoint_sound(
@@ -965,112 +1072,134 @@ pub(crate) fn mount_sound_effect(
     Ok((CHECKPOINT_SOUND_INSTANCE, config.action))
 }
 
-pub(crate) fn checkpoints(round: &EscortRound) -> impl Iterator<Item = ProjectedSnapshot> + '_ {
-    round
-        .checkpoints
-        .iter()
-        .zip(&round.stage_seconds)
-        .enumerate()
-        .map(|(stage, ((_, entity), seconds))| {
-            ProjectedSnapshot::scene(
-                MAP_ENTITY_BIT | entity,
-                Variables::from([
-                    (OBJECTIVE_KIND, PAYLOAD_OBJECTIVE),
-                    (0x2934, Value::Integer((stage + round.stage_offset) as i64)),
-                    (0x2938, Value::Float(*seconds)),
-                    (
-                        0x088e,
-                        Value::Entity(
-                            MAP_ENTITY_BIT
-                                | round
-                                    .payload_placeable
-                                    .expect("validated payload placement"),
-                        ),
-                    ),
-                ]),
-            )
-        })
+pub(crate) fn cart_with_attachments(
+    encoder: &SnapshotEncoder<'_>,
+    round: &EscortRound,
+    simulation: &RoomSimulation,
+    refresh: bool,
+    now: f64,
+    previous: Option<&ProjectedSnapshot>,
+) -> io::Result<ProjectedSnapshot> {
+    let progress = simulation
+        .cart_progress()
+        .ok_or_else(|| invalid("missing cart progress VM view"))?;
+    let scripts = simulation
+        .cart_script_snapshot()
+        .ok_or_else(|| invalid("missing cart VM snapshot"))?;
+    let mut out = cart(encoder.graphs, round, progress, refresh, now, previous)?;
+    for &id in scripts
+        .instances
+        .keys()
+        .filter(|&&id| id >= FIRST_ATTACHMENT_INSTANCE)
+    {
+        let attachment = encoder
+            .project_observer_instance(scripts, id)
+            .map_err(invalid)?;
+        out.instances.extend(attachment.instances);
+    }
+    Ok(out)
 }
 
 pub(crate) fn cart(
     graphs: &GraphStore,
     round: &EscortRound,
+    progress: &super::cart_progress::CartProgressView,
     refresh: bool,
     now: f64,
     previous: Option<&ProjectedSnapshot>,
 ) -> io::Result<ProjectedSnapshot> {
     let config = &bindings().cart;
-    let graph = cart_graph(graphs)?;
+    let graph = graphs
+        .graph(progress.graph)
+        .ok_or_else(|| invalid("missing mounted payload cart graph"))?;
     let cart = MAP_ENTITY_BIT
         | round
             .payload_placeable
             .ok_or_else(|| invalid("missing payload placement"))?;
     let moved = round.mover.effective_direction();
-    let (stage, section) = round.stage_progress();
+    let (stage, _) = round.stage_progress();
     let stage = Value::Integer(stage as i64);
-    let active = round.phase == MatchPhase::Active && round.unlocked_objective();
+    let active = progress.activation.is_some();
     let complete = round.phase == MatchPhase::Complete;
-    let unlock_started = round.unlock.as_ref().and_then(|unlock| unlock.starts_at());
-    let unlocking = round
-        .unlock
-        .as_ref()
-        .zip(unlock_started)
-        .filter(|(unlock, start)| now >= *start && now < *start + unlock.duration)
-        .map(|(_, start)| start);
     let mut out = ProjectedSnapshot::scene(
         cart,
         Variables::from([
-            (0x009a, round_fraction(section)),
-            (0x01b3, Value::Integer(i64::from(moved))),
+            (super::cart_progress::PROGRESS.id, progress.progress.clone()),
+            (
+                super::cart_progress::DIRECTION.id,
+                progress
+                    .direction
+                    .clone()
+                    .unwrap_or(Value::Integer(i64::from(moved.min(0)))),
+            ),
             (0x01df, Value::Float(round.mover.distance)),
             (0x02bb, Value::Bool(active)),
-            (0x1d9f, Value::Float(round.mover.track.total_length)),
-            (0x1ec7, Value::Float(1.0)),
+            (
+                super::cart_progress::TRACK_LENGTH,
+                Value::Float(round.mover.track.total_length),
+            ),
+            (super::cart_progress::GOAL, progress.goal.clone()),
             (OBJECTIVE_STAGE, stage.clone()),
+            (
+                super::cart_progress::HELD_OPEN.id,
+                Value::Bool(progress.overtime_held_open),
+            ),
         ]),
     );
-    let mut states = Vec::new();
-    if active {
+    let mut states = vec![objective_stack_state(&progress.stack)];
+    if let Some(block) = &progress.push_block.stack {
+        states.push(objective_stack_state(block));
+    }
+    if let Some((stack, _)) = &progress.dwell {
+        states.push(objective_stack_state(stack));
+    }
+    if let Some(hold) = &progress.automatic_hold {
+        states.push(objective_stack_state(&hold.stack));
+    }
+    if let Some(hold) = &progress.unlock_hold {
+        states.push(objective_stack_state(hold));
+    }
+    for forward in progress.forward.iter().flatten() {
+        states.push(objective_stack_state(&forward.direction));
+        states.push((
+            forward.animation,
+            StatePayload::from([("counter".into(), Value::Integer(forward.counter))]),
+        ));
+        states.push(plain(forward.mapping));
+    }
+    if let Some(activation) = &progress.activation {
+        states.push(objective_stack_state(activation));
         states.push(plain(config.waypoint));
     }
-    if round.near_finish() {
-        states.push(plain(config.finish_music));
+    if let Some(state) = progress.finish_warning {
+        states.push(plain(state));
     }
-    let clip = if complete {
-        Some(animation(config.result, 1, 0.0))
-    } else if let Some(start) = unlocking {
-        Some(
-            previous
-                .and_then(|old| old.state_payload(1, config.unlocking))
-                .map_or_else(
-                    || animation(config.unlocking, 1, now - start),
-                    |payload| (config.unlocking, payload.clone()),
-                ),
-        )
-    } else if !active || unlock_started.is_some_and(|start| now < start) {
-        Some(animation(config.locked, 1, 0.0))
-    } else if round.mover.last_step_scripted && round.mover.speed > 0.0 {
-        Some(animation(config.automatic, 1, 0.0))
-    } else {
-        match moved {
-            1 => Some(animation(config.forward, 1, 0.0)),
-            -1 => Some(animation(config.reverse, 1, 0.0)),
-            _ => None,
-        }
-    };
-    states.extend(clip);
-    let mut blockers = if active && !round.mover.scripted_movement() {
-        round.mover.blockers.clone()
-    } else {
-        Vec::new()
-    };
-    let mut pushers = if active {
-        round.mover.effective_pushers().to_vec()
-    } else {
-        Vec::new()
-    };
-    pushers.sort_unstable();
-    blockers.sort_unstable();
+    if let Some((state, counter)) = progress.unlock.locked {
+        states.push(animation(state, counter, 0.0));
+    }
+    for (state, counter, start_ms) in [progress.unlock.unlocking, progress.unlock.settlement]
+        .into_iter()
+        .flatten()
+    {
+        let payload = previous
+            .and_then(|old| old.state_payload(1, state))
+            .filter(|payload| payload.get("counter") == Some(&Value::Integer(counter)));
+        states.push(payload.map_or_else(
+            || {
+                let elapsed = now - std::time::Duration::from_millis(start_ms).as_secs_f64();
+                animation(state, counter, elapsed.max(0.0))
+            },
+            |payload| (state, payload.clone()),
+        ));
+    }
+    if !complete
+        && moved < 0
+        && progress.direction.is_none()
+        && progress.unlock.locked.is_none()
+        && progress.unlock.unlocking.is_none()
+    {
+        states.push(animation(config.reverse, 1, 0.0));
+    }
     let fractions = if refresh {
         Vec::new()
     } else {
@@ -1081,25 +1210,40 @@ pub(crate) fn cart(
             .collect()
     };
     let mut variables = Variables::from([
-        (0x0270, Value::Bool(complete)),
-        (0x1a9f, entities(pushers)),
-        (0x1aa0, entities(blockers)),
+        (
+            super::cart_progress::RAIL_SAMPLE.id,
+            progress.sample.clone(),
+        ),
+        (
+            progress.push_block.variable,
+            Value::Bool(progress.push_block.stack.is_some()),
+        ),
+        progress.unlock.settled.clone(),
         (CHECKPOINT_FRACTIONS, Value::Array(fractions)),
         (OBJECTIVE_STAGE, stage),
+        (
+            super::objective_registration::ATTACKING_TEAM,
+            progress.attacking_team.clone(),
+        ),
         (0x30a6, Value::Integer(round.stage_offset as i64)),
     ]);
-    if let Some(unlock) = &round.unlock {
-        variables.extend([
-            (0x0846, Value::Float(unlock.duration)),
-            (
-                0x0854,
-                Value::Bool(unlock_started.is_some_and(|start| now >= start)),
-            ),
-            (0x30a7, Value::Integer(round.checkpoints.len() as i64)),
-        ]);
+    if let Some((_, hold)) = &progress.dwell {
+        variables.insert(super::cart_progress::WAYPOINT_HOLD.id, hold.clone());
+    }
+    if let Some(hold) = &progress.automatic_hold {
+        variables.insert(
+            super::cart_progress::ROUTE_ARRIVALS.id,
+            hold.arrivals.clone(),
+        );
+    }
+    variables.extend(progress.target_inputs.clone());
+    variables.extend([progress.unlock.duration.clone()]);
+    if round.unlock.is_some() {
+        variables.insert(0x30a7, Value::Integer(round.checkpoints.len() as i64));
     }
     out.mount(1, graph, None, variables, states)
         .map_err(invalid)?;
+    out.callouts.clone_from(&progress.frame_actions);
     let impact = &bindings().gate_impact;
     if let Some(start) = round
         .gate_impact_started
@@ -1219,6 +1363,33 @@ pub(crate) fn door(
     Ok(out)
 }
 
+pub fn spawn_room_visual(
+    graphs: &GraphStore,
+    visual: &crate::map_environment::SpawnRoomVisual,
+) -> io::Result<ProjectedSnapshot> {
+    let config = &bindings().room_visuals;
+    let graph = graphs
+        .graph(visual.graph)
+        .ok_or_else(|| invalid("missing spawn room visibility graph"))?;
+    let (state, entity) = match (is_room_sign_graph(graph), is_room_overlay_graph(graph)) {
+        (true, false) => (
+            config.show_sign,
+            Variables::from([(0x0786, Value::Bool(false))]),
+        ),
+        (false, true) => (config.show, Variables::new()),
+        (true, true) => return Err(invalid("ambiguous spawn room visibility graph")),
+        (false, false) => return Err(invalid("unsupported spawn room visibility graph")),
+    };
+    let mut out = ProjectedSnapshot::scene(MAP_ENTITY_BIT | visual.placeable, entity);
+    let values = Variables::from([
+        (0x0877, Value::Bool(visual.hidden[0])),
+        (0x0878, Value::Bool(visual.hidden[1])),
+    ]);
+    out.mount(1, graph, None, values, [plain(state)])
+        .map_err(invalid)?;
+    Ok(out)
+}
+
 pub(crate) fn room_visual(
     graphs: &GraphStore,
     entry: &BarrierEntry,
@@ -1246,58 +1417,6 @@ pub(crate) fn room_visual(
     let mut out = ProjectedSnapshot::scene(entry.entity, entity);
     out.mount(1, graph, None, values, [plain(state)])
         .map_err(invalid)?;
-    Ok(out)
-}
-
-pub(crate) fn health_pack(
-    graphs: &GraphStore,
-    placeable: u32,
-    visual: crate::game_combat::HealthPackVisual,
-) -> io::Result<ProjectedSnapshot> {
-    let child_graph = health_pack_graph(graphs)?;
-    let counter = Value::Integer(i64::from(visual.generation.max(1)));
-    let mut states = vec![
-        (1, StatePayload::from([("counter".into(), counter)])),
-        plain(3),
-        plain(8),
-    ];
-    if !visual.ready {
-        states.push((
-            2,
-            StatePayload::from([
-                ("cur".into(), Value::Float(0.0)),
-                ("reached".into(), Value::Bool(false)),
-                (
-                    "remaining".into(),
-                    Value::Integer(i64::from(visual.remaining_ms)),
-                ),
-            ]),
-        ));
-    }
-    let mut out = ProjectedSnapshot::scene(MAP_ENTITY_BIT | placeable, Variables::new());
-    out.mount(
-        1,
-        child_graph,
-        None,
-        Variables::from([
-            (0x0028, Value::Entity(visual.picker)),
-            (0x0180, Value::Float(visual.cooldown_secs)),
-            (0x01D3, Value::Float(if visual.ready { 1.0 } else { 0.0 })),
-            (
-                0x1D23,
-                Value::Float(if visual.ready {
-                    0.0
-                } else {
-                    visual.cooldown_secs
-                }),
-            ),
-        ]),
-        states,
-    )
-    .map_err(invalid)?;
-    if !visual.ready {
-        out.mark_state_inactive(1, 1);
-    }
     Ok(out)
 }
 
@@ -1333,4 +1452,41 @@ pub(crate) fn practice_target_pedestal(
     out.mount(1, graph, None, Variables::new(), [plain(0)])
         .map_err(invalid)?;
     Ok(out)
+}
+
+#[cfg(test)]
+#[test]
+fn held_overtime_projects_the_decaying_capacity_without_rounding() {
+    let contract: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/objective-overtime-v1.json"
+    ))
+    .unwrap();
+    let deadline = contract["input"]["deadline"].as_f64().unwrap();
+    let mut fuse = OvertimeFuse::default();
+    for (time, capacity) in contract["input"]["decay_samples"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .zip(
+            contract["expected"]["delay_then_held_fuse"]
+                .as_array()
+                .unwrap(),
+        )
+    {
+        let now = time.as_f64().unwrap();
+        fuse.advance(now, true, Some((deadline, deadline)));
+        let mut entity = Variables::new();
+        let mut instance = Variables::new();
+        let mut states = Vec::new();
+        project_overtime(&fuse, now, &mut entity, &mut instance, &mut states, &[], 0);
+        let Value::Float(value) = instance[&OVERTIME_CAPACITY] else {
+            panic!("missing capacity")
+        };
+        assert!((value - capacity.as_f64().unwrap()).abs() < 1e-6);
+        let Value::Float(seconds) = entity[&OVERTIME_REMAINING] else {
+            panic!("missing held fuse")
+        };
+        assert!((seconds - value).abs() < 1e-6);
+        assert!(states.is_empty());
+    }
 }

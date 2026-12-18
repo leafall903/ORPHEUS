@@ -31,6 +31,13 @@ const STU_CRITERIA_STATESCRIPT: u32 = 0xD036_4821;
 const STU_CRITERIA_ON_MAP: u32 = 0xE9DB_72FF;
 const STU_CRITERIA_WRAPPER: u32 = 0x32A1_9631;
 
+pub(crate) fn entity_voice_set(asset: &Asset) -> Option<u64> {
+    let set = asset
+        .instance(STU_VOICE_SET_COMPONENT)?
+        .guid("m_voiceDefinition");
+    (guid_type(set) == VOICE_SET_TYPE).then_some(set)
+}
+
 const CHUNKED_MAGIC: u32 = 0xF123_456F;
 const CHUNK_SERIALIZATION_TAG: u16 = 0xC65C;
 /// `"ECVS"` reversed in little-endian (`teChunkedData` reverses chunk ID bytes).
@@ -122,9 +129,7 @@ pub fn derive(install: &Install, _out: &Path) -> Result<Vec<Output>> {
         .into_iter()
         .filter_map(|(entity, result)| {
             let asset = result.ok()?;
-            let comp = asset.instance(STU_VOICE_SET_COMPONENT)?;
-            let set = comp.guid("m_voiceDefinition");
-            (set != 0).then_some((entity, set))
+            Some((entity, entity_voice_set(&asset)?))
         })
         .collect();
     let mut heroes: BTreeMap<String, String> = BTreeMap::new();
@@ -711,5 +716,51 @@ mod tests {
         file.extend_from_slice(&0i32.to_le_bytes());
         file.extend_from_slice(&chunk);
         assert_eq!(unique_ecvs_stimulus(&file), Some(stim));
+    }
+
+    #[test]
+    fn voice_catalog_completeness_validates_timings_and_maps() {
+        let raw = include_str!("../../../../fixtures/behavior/voice-catalog-completeness-v1.json");
+        let doc: serde_json::Value = serde_json::from_str(raw).expect("valid fixture json");
+        let input = &doc["input"];
+        let heroes = input["heroes"].as_object().unwrap();
+        let sets = input["sets"].as_object().unwrap();
+        assert!(!heroes.is_empty());
+
+        let is_complete = |timings: &serde_json::Value| -> bool {
+            let Some(tmap) = timings.as_object() else {
+                return false;
+            };
+            for (_set_id, stim_map) in sets {
+                let Some(stim_obj) = stim_map.as_object() else {
+                    continue;
+                };
+                for (_stim, lines) in stim_obj {
+                    let Some(arr) = lines.as_array() else {
+                        continue;
+                    };
+                    for line in arr {
+                        let Some(id) = line.as_str() else {
+                            continue;
+                        };
+                        let Some(val) = tmap.get(id).and_then(|v| v.as_f64()) else {
+                            return false;
+                        };
+                        if !val.is_finite() || val <= 0.0 {
+                            return false;
+                        }
+                    }
+                }
+            }
+            true
+        };
+
+        assert!(is_complete(&doc["valid_timing"]));
+        for invalid in doc["invalid_timing"].as_array().unwrap() {
+            assert!(
+                !is_complete(invalid),
+                "expected invalid timing {invalid} to be rejected"
+            );
+        }
     }
 }

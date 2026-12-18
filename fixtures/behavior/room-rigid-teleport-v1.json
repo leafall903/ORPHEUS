@@ -1,0 +1,231 @@
+{
+  "schema_version": 1,
+  "case_id": "room-rigid-teleport-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "input": {
+    "definition": "0x040000000000F401",
+    "position": [
+      1,
+      2,
+      3
+    ],
+    "yaw_radians": 0.5,
+    "topic": "0x024000000000F101",
+    "now_ms": 112,
+    "foreign_target": {
+      "$": "STUConfigVarDynamic",
+      "m_identifier": 19,
+      "m_60DB8F99": true
+    },
+    "outside_limit": 4097,
+    "tag_action": {
+      "m_ADEB6E05": true,
+      "m_targetTags": {
+        "$": "STU_357DABBB",
+        "m_7D7C86A1": "0x0D6000000000F101",
+        "m_resourceKey": null
+      },
+      "m_31714AFC": {
+        "$": "STU_B5A0CAF0"
+      }
+    }
+  },
+  "expected": {
+    "destination": [
+      5,
+      800,
+      -7
+    ],
+    "stopped": [
+      0,
+      0,
+      0
+    ],
+    "moving": [
+      0,
+      7,
+      0
+    ],
+    "continued_variable": 20,
+    "continued_value": 41
+  },
+  "bundle": {
+    "version": 1,
+    "graphs": [
+      {
+        "index": 98,
+        "items": 4,
+        "header": {
+          "m_nodesBitCount": 4,
+          "m_statesBitCount": 4,
+          "m_remoteSyncNodesBitCount": 4,
+          "m_syncVarsBitCount": 5
+        },
+        "fields": {},
+        "containers": {},
+        "nodes": [
+          {
+            "pos": 0,
+            "uid": 0,
+            "rid": 0,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptEntryGameMessage",
+            "fields": {
+              "m_gameMessage": {
+                "$": "STUConfigVarGameMessage",
+                "m_gameMessage": "0x024000000000F101"
+              },
+              "m_B60ABDA4": {
+                "$": "STUConfigVarDynamic",
+                "m_identifier": 19,
+                "m_60DB8F99": true
+              },
+              "m_outPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    3,
+                    "m_beginPlug"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "pos": 1,
+            "uid": 1,
+            "rid": 1,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STU_CFCE55DC",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_target": {
+                "$": "STU_B5A0CAF0"
+              },
+              "m_AF774F7D": {
+                "$": "STUConfigVarVec3",
+                "m_value": {
+                  "X": 5.0,
+                  "Y": 800.0,
+                  "Z": -7.0
+                }
+              },
+              "m_outPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    2,
+                    "m_inPlug"
+                  ]
+                ]
+              }
+            }
+          },
+          {
+            "pos": 2,
+            "uid": 2,
+            "rid": 2,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptActionSetVar",
+            "fields": {
+              "m_ADEB6E05": true,
+              "m_value": 41,
+              "m_out_Var": {
+                "$": "STUConfigVarDynamic",
+                "m_identifier": 20,
+                "m_60DB8F99": true
+              }
+            }
+          },
+          {
+            "pos": 3,
+            "uid": 3,
+            "rid": 3,
+            "remote": 0,
+            "state": 0,
+            "client_only": false,
+            "server_only": false,
+            "class": "STU_33A46033",
+            "fields": {
+              "m_2BBEEAB8": true,
+              "m_ADEB6E05": false,
+              "m_381879C1": {
+                "$": "STUConfigVarBool",
+                "m_value": 1
+              },
+              "m_7E42F868": {
+                "$": "STUConfigVarBool",
+                "m_value": 1
+              },
+              "m_DFD8E2EA": {
+                "$": "STUConfigVarBool",
+                "m_value": 0
+              },
+              "m_6771D268": {
+                "$": "STUConfigVarBool",
+                "m_value": 1
+              },
+              "m_onBeginPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    1,
+                    "m_inPlug"
+                  ]
+                ]
+              }
+            }
+          }
+        ],
+        "entries": [
+          0
+        ],
+        "states": [
+          3
+        ],
+        "remote": [
+          3
+        ],
+        "sync_vars": [],
+        "unknown_nodes": []
+      }
+    ],
+    "bodies": {},
+    "entities": {
+      "0x040000000000F401": {
+        "name": "synthetic teleport receiver",
+        "graphs": [
+          {
+            "graph": 98,
+            "m_1EB5A024": [],
+            "m_75408640": 0
+          }
+        ],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100751,
+          "collision_mask": 8,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {}
+        }
+      }
+    },
+    "missing": []
+  }
+}

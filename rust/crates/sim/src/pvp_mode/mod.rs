@@ -3,27 +3,48 @@
 
 use std::collections::BTreeMap;
 
+use self::cart_progress::WaypointArrival;
 use crate::room_primitives::{
     ActorSample, BarrierKind, DoorState, DynamicBarrierRegistry, MAP_ENTITY_BIT, ObbZone,
-    SPECTATOR_TEAM, SplineMover, SplineSpeedCurve, SplineTrack, TeamOccupancy, VoiceCue,
-    rotate_vec,
+    RailCommands, RailDrive, SPECTATOR_TEAM, SplineMover, SplineSpeedCurve, SplineTrack,
+    TeamOccupancy, VoiceCue, rotate_vec,
 };
 
+pub(crate) const BODY_PHASE_TOPIC: u64 = 0x0240_0000_0000_0735;
+pub(crate) const BODY_ROUND_ENDED_TOPIC: u64 = 0x0240_0000_0000_0713;
+
+// The phase and round-end providers replace one another. Keep both in the
+// scope even when the current snapshot has no source for either topic.
+pub(crate) const BODY_PUBLICATION_TOPICS: [u64; 2] = [BODY_PHASE_TOPIC, BODY_ROUND_ENDED_TOPIC];
+
+pub(crate) mod cart_progress;
 pub(crate) mod collision;
+pub(crate) mod control_hud;
+pub(crate) mod ctf;
+pub(crate) mod deathmatch;
+pub(crate) mod elimination;
+pub(crate) mod objective_registration;
 pub(crate) mod presentation;
+pub(crate) mod room_signs;
+pub(crate) mod route_gate_doors;
+pub(crate) mod route_gate_effects;
 
 pub(crate) mod runtime;
 
 pub use crate::pvp_rules::{
     ASSEMBLY_TIME, CAPTURE_DECAY_DELAY, CAPTURE_RATES, CONTROL_INTERMISSION_SECONDS,
-    CONTROL_ROUND_END_MOVEMENT_SCALE, CONTROL_ROUND_SUMMARY_DELAY, CONTROL_SETUP_SECONDS,
-    CONTROL_UNLOCK_SECONDS, ControlRuleSettings, CustomMatchStart, CustomModeRules,
-    FINISH_WARNING_DISTANCE, FIRST_ATTACKING_TEAM, FIRST_DEFENDING_TEAM, MODE_ASSAULT,
-    MODE_CONTROL, MODE_ESCORT, MODE_HYBRID, MatchPhase, ModePlaceablesCatalog, OVERTIME_SECONDS,
+    CONTROL_ROUND_SUMMARY_DELAY, CONTROL_SETUP_SECONDS, CONTROL_UNLOCK_SECONDS,
+    ControlRuleSettings, CustomMatchStart, CustomModeRules, FIRST_ATTACKING_TEAM,
+    FIRST_DEFENDING_TEAM, MODE_ASSAULT, MODE_CONTROL, MODE_CTF, MODE_ELIMINATION, MODE_ESCORT,
+    MODE_FFA, MODE_HYBRID, MODE_TDM, MatchPhase, ModePlaceablesCatalog, OVERTIME_SECONDS,
     OvertimeFuse, SETTING_CAPTURE_SPEED, SETTING_CONTROL_SCORE_SPEED, SETTING_CONTROL_SCORE_TO_WIN,
-    SETTING_CONTROL_VALID_POINTS, SETTING_PAYLOAD_SPEED, SETTING_START_MODE, SETUP_SECONDS,
-    START_IMMEDIATELY, START_MANUALLY, START_WHEN_FULL, SettingRow, hud_clock_seconds,
+    SETTING_PAYLOAD_SPEED, SETTING_START_MODE, SETUP_SECONDS, START_IMMEDIATELY, START_MANUALLY,
+    START_WHEN_FULL, SettingRow, hud_clock_seconds,
 };
+pub use ctf::{CtfRound, FlagState};
+pub use deathmatch::DeathmatchRound;
+pub use elimination::EliminationRound;
+pub use presentation::spawn_room_visual;
 pub use runtime::*;
 
 pub fn active_spawn_candidates(spawns: &[(u8, Option<u32>)]) -> [Vec<u32>; 2] {
@@ -87,6 +108,7 @@ pub struct CapturePointStage {
     pub peak: f64,
     pub contested: bool,
     pub capture_scale: f64,
+    pub(crate) capturing_bodies: Vec<u32>,
 }
 
 impl CapturePointStage {
@@ -97,6 +119,7 @@ impl CapturePointStage {
             peak: 0.0,
             contested: false,
             capture_scale,
+            capturing_bodies: Vec::new(),
         }
     }
 
@@ -138,7 +161,6 @@ pub struct AssaultRound {
     fuse: OvertimeFuse,
     pub winner: Option<u8>,
     pub(crate) occupancy: TeamOccupancy,
-    pub(crate) capturing_bodies: Vec<u32>,
     pub(crate) outlines: Vec<Option<u32>>,
     pub(crate) barriers: DynamicBarrierRegistry,
     decay_seconds: Vec<f64>,
@@ -164,7 +186,6 @@ impl AssaultRound {
             fuse: OvertimeFuse::default(),
             winner: None,
             occupancy: TeamOccupancy::default(),
-            capturing_bodies: Vec::new(),
             outlines,
             barriers: DynamicBarrierRegistry::default(),
             decay_seconds,
@@ -231,9 +252,7 @@ impl AssaultRound {
             point.progress = 1.0;
             point.peak = 1.0;
             point.contested = false;
-            if self.stage == 0 {
-                self.capturing_bodies.clone_from(&self.occupancy.team1);
-            }
+            point.capturing_bodies.clone_from(&self.occupancy.team1);
             self.occupancy = TeamOccupancy::default();
             self.captured += 1;
             self.overtime = false;
@@ -356,9 +375,25 @@ pub(crate) struct PayloadUnlock {
     pub(crate) handoff_at: Option<f64>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum CartDriveWindow {
+    Closed,
+    Automatic,
+    Player,
+}
+
+pub(crate) struct CartStep {
+    commands: RailCommands,
+    overtime_held_open: bool,
+}
+
 impl PayloadUnlock {
     pub(crate) fn starts_at(&self) -> Option<f64> {
         self.handoff_at.map(|handoff| handoff + self.delay)
+    }
+
+    fn ends_at(&self) -> Option<f64> {
+        self.starts_at().map(|start| start + self.duration)
     }
 }
 
@@ -467,14 +502,6 @@ impl EscortRound {
         pose
     }
 
-    pub fn near_finish(&self) -> bool {
-        let rem = self.mover.track.total_length - self.mover.distance;
-        self.phase == MatchPhase::Active
-            && self.mover.distance > 0.0
-            && rem > 0.0
-            && rem < FINISH_WARNING_DISTANCE
-    }
-
     pub(crate) fn room_stage(&self) -> usize {
         if self.unlocked_objective() {
             self.stage + self.stage_offset
@@ -489,7 +516,44 @@ impl EscortRound {
             .is_none_or(|unlock| unlock.handoff_at.is_some())
     }
 
+    fn cart_drive_window(&self, now: f64) -> CartDriveWindow {
+        // Sample the current unlock and route limits until their authored producers are mounted.
+        let unlocked = self
+            .unlock
+            .as_ref()
+            .is_none_or(|unlock| unlock.ends_at().is_some_and(|end| now >= end));
+        if !unlocked || now < self.mover.route_wait_until {
+            CartDriveWindow::Closed
+        } else if self.mover.distance < self.mover.auto_drive_end.max(self.mover.route_drive_end) {
+            CartDriveWindow::Automatic
+        } else {
+            CartDriveWindow::Player
+        }
+    }
+
     pub fn advance(&mut self, now: f64, actors: &[ActorSample]) {
+        let Ok(()) = self.advance_with_cart_sample(
+            now,
+            actors,
+            &mut (),
+            |_, round, actors| compatibility_cart_sample(round, actors),
+            |_, _, _, _| Ok(None),
+        );
+    }
+
+    fn advance_with_cart_sample<C, E>(
+        &mut self,
+        now: f64,
+        actors: &[ActorSample],
+        context: &mut C,
+        sample_cart: impl FnOnce(&mut C, &mut EscortRound, &[ActorSample]) -> Result<CartStep, E>,
+        mut resolve_arrival: impl FnMut(
+            &mut C,
+            &SplineTrack,
+            usize,
+            RailDrive,
+        ) -> Result<Option<WaypointArrival>, E>,
+    ) -> Result<(), E> {
         let (before_phase, before_stage) = (self.phase, self.stage);
         if self.phase == MatchPhase::Setup && now >= self.deadline {
             self.phase = MatchPhase::Active;
@@ -498,25 +562,57 @@ impl EscortRound {
             self.deadline += self.stage_seconds[0];
         }
         if self.phase != MatchPhase::Active {
-            return;
+            return Ok(());
         }
         let prev_dist = self.mover.distance;
-        self.mover.sample_occupants(
-            self.pose().position,
-            actors,
-            FIRST_ATTACKING_TEAM,
-            FIRST_DEFENDING_TEAM,
-        );
+        let cart = sample_cart(context, self, actors)?;
+        let attackers_present = !self.mover.pushers.is_empty();
         let window = (now >= self.deadline).then_some((self.deadline, self.deadline));
         self.fuse
-            .advance(now, !self.mover.pushers.is_empty(), window);
+            .advance(now, attackers_present || cart.overtime_held_open, window);
         self.overtime = self.fuse.started.is_some();
         let end = if self.overtime {
             self.fuse.end
         } else {
             self.deadline
         };
-        let events = self.mover.step_sampled(now, end);
+        let mut authored_sections = BTreeMap::new();
+        let mut overtime_held_open = cart.overtime_held_open;
+        let mut events = self.mover.step_with_rail_commands(
+            now,
+            end,
+            cart.commands,
+            |track, index, drive| -> Result<Option<f64>, E> {
+                let Some(arrival) = resolve_arrival(context, track, index, drive)? else {
+                    return Ok(None);
+                };
+                overtime_held_open = arrival.overtime_held_open;
+                // Track-end settlement uses a separate authored completion branch.
+                if let Some(checkpoint) = track.nodes[index]
+                    .checkpoint
+                    .filter(|_| index + 1 < track.nodes.len())
+                {
+                    authored_sections.insert(checkpoint, arrival.section);
+                }
+                Ok(Some(arrival.resume_at))
+            },
+        )?;
+        // A geometry-only end marker still closes the host's automatic command window.
+        if cart.overtime_held_open
+            && (!overtime_held_open || self.cart_drive_window(now) != CartDriveWindow::Automatic)
+        {
+            self.fuse.advance(now, attackers_present, None);
+        }
+        let mut expected = self.room_stage();
+        let mut rejected = false;
+        events.reached_checkpoints.retain(|checkpoint| {
+            if let Some(section) = authored_sections.get(checkpoint) {
+                rejected |= *section != i64::try_from(expected).ok();
+            }
+            expected += 1;
+            !rejected
+        });
+        self.mover.commit_checkpoints(&events.reached_checkpoints);
         for (tag, wait) in events.open_gates {
             self.barriers.request_route_gate(tag, true, now, wait);
         }
@@ -541,7 +637,7 @@ impl EscortRound {
                 self.mover.pushers.clear();
                 self.mover.blockers.clear();
                 self.transition_spawn_doors(before_phase, before_stage, now);
-                return;
+                return Ok(());
             }
             let extra = self.stage_seconds.get(self.stage).copied().unwrap_or(0.0);
             self.deadline = self.deadline.max(now) + extra;
@@ -556,6 +652,7 @@ impl EscortRound {
             self.mover.blockers.clear();
         }
         self.transition_spawn_doors(before_phase, before_stage, now);
+        Ok(())
     }
 
     pub fn door_state(&self, entity: u32, now: f64, previous: Option<&DoorState>) -> DoorState {
@@ -621,6 +718,22 @@ impl EscortRound {
     }
 }
 
+pub(super) fn compatibility_cart_sample(
+    round: &mut EscortRound,
+    actors: &[ActorSample],
+) -> Result<CartStep, std::convert::Infallible> {
+    round.mover.sample_occupants(
+        round.pose().position,
+        actors,
+        FIRST_ATTACKING_TEAM,
+        FIRST_DEFENDING_TEAM,
+    );
+    Ok(CartStep {
+        commands: round.mover.compatibility_rail_commands(),
+        overtime_held_open: false,
+    })
+}
+
 // ---------------------------------------------------------------------------
 // 6. HybridRound (CapturePointStage -> EscortRound)
 // ---------------------------------------------------------------------------
@@ -666,6 +779,28 @@ impl HybridRound {
     }
 
     pub fn advance(&mut self, now: f64, actors: &[ActorSample]) {
+        let Ok(()) = self.advance_with_cart_sample(
+            now,
+            actors,
+            &mut (),
+            |_, round, actors| compatibility_cart_sample(round, actors),
+            |_, _, _, _| Ok(None),
+        );
+    }
+
+    fn advance_with_cart_sample<C, E>(
+        &mut self,
+        now: f64,
+        actors: &[ActorSample],
+        context: &mut C,
+        sample_cart: impl FnOnce(&mut C, &mut EscortRound, &[ActorSample]) -> Result<CartStep, E>,
+        resolve_arrival: impl FnMut(
+            &mut C,
+            &SplineTrack,
+            usize,
+            RailDrive,
+        ) -> Result<Option<WaypointArrival>, E>,
+    ) -> Result<(), E> {
         let round = &mut self.escort;
         let unlock = round
             .unlock
@@ -693,10 +828,10 @@ impl HybridRound {
                 (round.phase, stage),
                 now,
             );
-            return;
+            return Ok(());
         }
         if round.phase != MatchPhase::Active {
-            return;
+            return Ok(());
         }
         let start = unlock.starts_at().expect("completed capture");
         let end = start + unlock.duration;
@@ -716,11 +851,20 @@ impl HybridRound {
         }
         round.mover.last_update = round.mover.last_update.max(now.min(end));
         if now >= end {
-            round.advance(now, actors);
-        } else if now >= round.deadline {
-            round.phase = MatchPhase::Complete;
-            round.winner = Some(FIRST_DEFENDING_TEAM);
+            round.advance_with_cart_sample(now, actors, context, sample_cart, resolve_arrival)?;
+        } else {
+            let cart = sample_cart(context, round, actors)?;
+            let window = (now >= round.deadline).then_some((round.deadline, round.deadline));
+            round.fuse.advance(now, cart.overtime_held_open, window);
+            round.overtime = round.fuse.started.is_some();
+            if now >= round.deadline && (!round.overtime || now >= round.fuse.end) {
+                round.phase = MatchPhase::Complete;
+                round.winner = Some(FIRST_DEFENDING_TEAM);
+                round.overtime = false;
+                round.fuse = OvertimeFuse::default();
+            }
         }
+        Ok(())
     }
 }
 
@@ -731,7 +875,6 @@ impl HybridRound {
 #[derive(Clone, Debug)]
 pub struct ControlStageSpec {
     pub point: CapturePointSpec,
-    pub healing_rooms: [Option<ObbZone>; 2],
 }
 
 #[derive(Clone, Debug)]
@@ -751,11 +894,15 @@ pub struct ControlRound {
     pub contested: bool,
     pub overtime: bool,
     pub round_winner: Option<u8>,
+    movement_scale: f64,
+    continuing_round_ended_at: Option<std::time::Duration>,
+    setup_deadline: Option<f64>,
     pub winner: Option<u8>,
     pub deadline: f64,
     pub last_update: f64,
     pub last_capture: f64,
     fuse: OvertimeFuse,
+    handoff: Option<OvertimeFuse>,
     pub(crate) occupancy: TeamOccupancy,
     pub(crate) capturer: i8,
     pub(crate) capturing: bool,
@@ -811,11 +958,15 @@ impl ControlRound {
             contested: false,
             overtime: false,
             round_winner: None,
+            movement_scale: 1.0,
+            continuing_round_ended_at: None,
+            setup_deadline: None,
             winner: None,
             deadline: 0.0,
             last_update: 0.0,
             last_capture: 0.0,
             fuse: OvertimeFuse::default(),
+            handoff: None,
             occupancy: TeamOccupancy::default(),
             capturer: -1,
             capturing: false,
@@ -831,17 +982,20 @@ impl ControlRound {
     }
 
     pub fn movement_scale(&self) -> f64 {
-        if self.phase == MatchPhase::RoundEnd {
-            CONTROL_ROUND_END_MOVEMENT_SCALE
-        } else {
-            1.0
-        }
+        self.movement_scale
+    }
+
+    // Room samples are Duration values. Add on that same nanosecond grid so
+    // a fractional intermission cannot put a deadline one float above its tick.
+    fn phase_deadline(start: f64, seconds: f64) -> f64 {
+        use std::time::Duration;
+        (Duration::from_secs_f64(start) + Duration::from_secs_f64(seconds)).as_secs_f64()
     }
 
     pub fn start_setup(&mut self, now: f64) {
         let previous = (self.phase, self.stage());
         self.phase = MatchPhase::Setup;
-        self.deadline = now + CONTROL_SETUP_SECONDS;
+        self.deadline = Self::phase_deadline(now, CONTROL_SETUP_SECONDS);
         self.last_update = now;
         self.transition_doors(previous, now);
     }
@@ -872,18 +1026,8 @@ impl ControlRound {
         }
     }
 
-    pub fn in_healing_room(&self, team: u8, pos: [f64; 3]) -> bool {
-        team < 2
-            && matches!(
-                self.phase,
-                MatchPhase::Setup | MatchPhase::Unlock | MatchPhase::Active
-            )
-            && self.stages[self.stage()].healing_rooms[team as usize]
-                .as_ref()
-                .is_some_and(|zone| zone.contains(pos))
-    }
-
     fn clear_overtime(&mut self) {
+        self.handoff = None;
         self.overtime = false;
         self.fuse = OvertimeFuse::default();
     }
@@ -907,6 +1051,7 @@ impl ControlRound {
 
     pub fn finish_round(&mut self, winner: u8, now: f64) {
         let previous = (self.phase, self.stage());
+        self.setup_deadline = None;
         self.round_winner = Some(winner);
         self.round_wins[winner as usize] += 1;
         self.scores[winner as usize] = 100.0;
@@ -923,23 +1068,42 @@ impl ControlRound {
         } else {
             self.phase = MatchPhase::RoundEnd;
             self.deadline = now + CONTROL_ROUND_SUMMARY_DELAY;
+            self.continuing_round_ended_at = Some(std::time::Duration::from_secs_f64(now));
         }
         self.transition_doors(previous, now);
     }
 
-    pub fn advance(&mut self, now: f64, actors: &[ActorSample]) {
-        let before = (self.phase, self.stage());
+    fn apply_intermission(&mut self, summary: f64, setup: f64, now: f64) {
+        if self.winner.is_none()
+            && matches!(self.phase, MatchPhase::RoundEnd | MatchPhase::Complete)
+        {
+            self.deadline = summary;
+            self.setup_deadline = Some(setup);
+            self.phase = MatchPhase::RoundEnd;
+            self.advance_intermission(now);
+        }
+    }
+
+    fn advance_intermission(&mut self, now: f64) {
         if self.phase == MatchPhase::RoundEnd && now >= self.deadline {
             self.phase = MatchPhase::Complete;
-            self.deadline += CONTROL_INTERMISSION_SECONDS;
+            self.deadline = self
+                .setup_deadline
+                .take()
+                .unwrap_or(self.deadline + CONTROL_INTERMISSION_SECONDS);
         }
         if self.phase == MatchPhase::Complete && self.winner.is_none() && now >= self.deadline {
             self.next_round(self.deadline);
         }
+    }
+
+    pub fn advance(&mut self, now: f64, actors: &[ActorSample]) {
+        let before = (self.phase, self.stage());
+        self.advance_intermission(now);
         if self.phase == MatchPhase::Setup && now >= self.deadline {
             self.phase = MatchPhase::Unlock;
             self.last_update = self.deadline;
-            self.deadline += CONTROL_UNLOCK_SECONDS;
+            self.deadline = Self::phase_deadline(self.deadline, CONTROL_UNLOCK_SECONDS);
         }
         if self.phase == MatchPhase::Unlock && now >= self.deadline {
             self.phase = MatchPhase::Active;
@@ -977,7 +1141,9 @@ impl ControlRound {
         self.overtime = self.fuse.started.is_some();
         if self.overtime {
             self.scores[owner] = 99.99;
-            if now >= self.fuse.end {
+            // At the burn boundary the score is still clamped. Completion
+            // requires time on the resumed score chase.
+            if now > self.fuse.end {
                 self.finish_round(owner as u8, now);
             }
         } else if score >= 100.0 - 1e-7 {
@@ -1018,7 +1184,10 @@ impl ControlRound {
                     self.capturer = -1;
                     self.progress = 0.0;
                     self.capturing = false;
+                    // Keep the sampled fuse until the mounted owner publication settles.
+                    let handoff = self.overtime.then(|| std::mem::take(&mut self.fuse));
                     self.clear_overtime();
+                    self.handoff = handoff;
                 }
             }
         } else {

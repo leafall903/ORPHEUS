@@ -213,6 +213,7 @@ impl RoomSimulation {
                 Ok(update)
             })
             .collect::<io::Result<Vec<_>>>()?;
+        updates.extend(self.ultimate_station_creates());
         updates.extend(self.initial_deployable_creates());
         Ok(updates)
     }
@@ -406,6 +407,13 @@ impl RoomSimulation {
         false
     }
 
+    pub fn script_graphs(&self) -> Option<&crate::script_graph::GraphStore> {
+        self.config()
+            .script_graphs
+            .as_ref()
+            .map(|(graphs, _)| graphs.as_ref())
+    }
+
     pub fn script_graphs_and_codecs(
         &self,
     ) -> Option<(
@@ -473,6 +481,24 @@ impl RoomSimulation {
         }
     }
 
+    /// Clear active bots in the room (for host-console `ClearBots`).
+    pub fn clear_active_bots(&mut self) -> usize {
+        self.config_mut().stock_bots = None;
+        let entities: Vec<Entity> = self.actors_index().by_wire.values().copied().collect();
+        let mut cleared = 0usize;
+        for entity in entities {
+            if let Some(mut state) = self.world.get_mut::<BotState>(entity) {
+                if !state.bot.dead || state.stock_script.is_some() || state.bot.slot.is_some() {
+                    state.stock_script = None;
+                    state.bot.dead = true;
+                    state.bot.slot = None;
+                    cleared += 1;
+                }
+            }
+        }
+        cleared
+    }
+
     pub fn seat_bots(&mut self, map: &crate::game_content::GameMap, player_count: usize) {
         if map.free_for_all {
             return;
@@ -502,6 +528,7 @@ impl RoomSimulation {
     }
 
     pub fn seated_bots(&self) -> Vec<SeatedBotInfo> {
+        let is_practice = self.config().environment.ultimate_station.is_some();
         self.actors_index()
             .by_wire
             .values()
@@ -519,6 +546,7 @@ impl RoomSimulation {
                     hero: state.bot.spawn.hero,
                     team: state.bot.spawn.team,
                     name: state.bot.spawn.name.clone(),
+                    hidden: is_practice,
                 })
             })
             .collect()
@@ -563,16 +591,38 @@ impl RoomSimulation {
             if let Some(script) = state.stock_script.as_mut() {
                 let bot = &mut state.bot;
                 let before_vitals = script.vitals_snapshot();
+                let prior_move = script.owner_move();
+                if let Some((key, destination, speed)) = prior_move.filter(|_| !bot.dead) {
+                    if let Some(contacts) = &contacts {
+                        contacts.stage_bot(bot, tick);
+                    }
+                    if queries.ensure_bot_mover(bot) {
+                        if let Some(outcome) = bot.follow_script_move(tick, destination, speed) {
+                            script.report_move(tick, key, outcome);
+                        }
+                    }
+                } else {
+                    bot.end_script_move(tick);
+                }
                 let prior_walk = script.walk_request();
-                if let Some((destination, speed)) = prior_walk
-                    .filter(|_| !bot.dead && !bot.is_stunned(tick) && !bot.patrol_active())
-                {
+                if let Some((destination, speed)) = prior_walk.filter(|_| {
+                    prior_move.is_none()
+                        && !bot.dead
+                        && !bot.is_stunned(tick)
+                        && !bot.patrol_active()
+                }) {
                     if let Some(contacts) = &contacts {
                         contacts.stage_bot(bot, tick);
                     }
                     queries.step_ai_walk(bot, tick, destination, speed);
                 }
                 script.advance(tick, bot);
+                if prior_move.is_some() && script.owner_move().is_none() {
+                    bot.end_script_move(tick);
+                }
+                if let Some(modifiers) = script.movement_modifiers() {
+                    bot.track_movement_modifiers(tick, &modifiers);
+                }
                 let velocity_changes = script.take_velocity_changes();
                 if !velocity_changes.is_empty() && !bot.dead && state.vitals.death().is_none() {
                     bot.queue_status_velocity_changes(velocity_changes);
@@ -680,6 +730,7 @@ impl RoomSimulation {
         world.insert_resource(RoomEventsOutboxResource::default());
         world.insert_resource(RoomServicesResource::default());
         world.insert_resource(mine_room::MineTrackerResource::default());
+        world.insert_resource(message_state::PersistentMessageRegistry::default());
         Ok(Self { world })
     }
 
@@ -709,6 +760,31 @@ impl RoomSimulation {
         self.services().pvp_objective.as_ref()
     }
 
+    pub(crate) fn mount_pvp_objective(
+        &mut self,
+        graphs: &Arc<crate::script_graph::GraphStore>,
+        map: &crate::game_content::GameMap,
+        mut runtime: crate::pvp_mode::PvpObjectiveRuntime,
+        custom_start: bool,
+        custom_rules: Option<&crate::pvp_rules::CustomModeRules>,
+    ) -> io::Result<()> {
+        use crate::pvp_mode::{PvpObjectiveRuntime, control_hud, objective_registration};
+
+        if custom_start {
+            runtime.wait_for_assembly();
+        }
+        objective_registration::mount(&mut self.world, graphs, map, Some(&runtime))?;
+        if let PvpObjectiveRuntime::Control(round) = &mut runtime {
+            control_hud::mount(&mut self.world, graphs, map, round, custom_rules)?;
+        }
+        if let (Some(round), Some(route)) = (runtime.escort_round_mut(), &map.payload_route) {
+            self.mount_route_gate_doors(graphs, route, &mut round.barriers)?;
+            self.mount_room_signs(graphs, route, &round.barriers)?;
+        }
+        self.store_pvp_objective(runtime, custom_start);
+        Ok(())
+    }
+
     pub fn set_pvp_objective(
         &mut self,
         mut runtime: crate::pvp_mode::PvpObjectiveRuntime,
@@ -717,6 +793,14 @@ impl RoomSimulation {
         if custom_start {
             runtime.wait_for_assembly();
         }
+        self.store_pvp_objective(runtime, custom_start);
+    }
+
+    fn store_pvp_objective(
+        &mut self,
+        runtime: crate::pvp_mode::PvpObjectiveRuntime,
+        custom_start: bool,
+    ) {
         self.services_mut().pvp_hud_room_managed = custom_start;
         self.services_mut().pvp_objective = Some(runtime);
     }
@@ -759,6 +843,11 @@ impl RoomSimulation {
         Ok(())
     }
 
+    #[cfg(test)]
+    pub(crate) fn payload_contacts(&self) -> Option<&crate::pvp_mode::collision::PayloadContacts> {
+        self.services().payload_contacts.as_ref()
+    }
+
     pub fn payload_contact_world(&self) -> Option<&Arc<crate::contact_world::ContactWorld>> {
         self.services()
             .payload_contacts
@@ -774,6 +863,7 @@ impl RoomSimulation {
         &mut self,
         tick: u32,
         now: Duration,
+        rays: &crate::collision_index::TriangleIndex,
     ) -> Result<(), CombatError> {
         const MELEE_BUTTON_BIT: u32 = 0x0800;
         let now_secs = now.as_secs_f64();
@@ -915,12 +1005,11 @@ impl RoomSimulation {
             }
         }
         if let Some(mut pvp) = self.services_mut().pvp_objective.take() {
+            let previous_cart = pvp
+                .escort_round()
+                .filter(|_| self.services().payload_contacts.is_some())
+                .map(|round| round.pose());
             let step_result = (|| -> Result<(), CombatError> {
-                use crate::pvp_mode::PvpObjectiveRuntime;
-                let previous_cart = pvp
-                    .escort_round()
-                    .filter(|_| self.services().payload_contacts.is_some())
-                    .map(|round| round.pose());
                 let mut actors = Vec::with_capacity(
                     self.actors_index().players_by_wire.len() + self.actors_index().by_wire.len(),
                 );
@@ -966,7 +1055,27 @@ impl RoomSimulation {
                         });
                     }
                 }
-                pvp.advance(now_secs, &actors);
+                let mut authored_occupancy = false;
+                pvp.advance_with_cart_sample(
+                    now_secs,
+                    &actors,
+                    self,
+                    |room, round, actors| {
+                        if let Some((targets, command)) =
+                            room.sample_cart_targets(tick, now, round)?
+                        {
+                            round.mover.pushers = targets.attackers;
+                            round.mover.blockers = targets.defenders;
+                            authored_occupancy = true;
+                            Ok(command)
+                        } else {
+                            crate::pvp_mode::compatibility_cart_sample(round, actors)
+                                .map_err(|never| match never {})
+                        }
+                    },
+                    |room, track, index, drive| room.resolve_cart_arrival(now, track, index, drive),
+                )
+                .map_err(CombatError::TimedObjectiveScript)?;
                 let dt = crate::game_clock::TICK_PERIOD.as_secs_f64();
                 let (obj_label, obj_min, obj_cd) = if pvp.payload_entity_update().is_some() {
                     (crate::game_progression::SCORE_LABEL_PAYLOAD, 25.0, 5.0)
@@ -977,33 +1086,19 @@ impl RoomSimulation {
                         2.5,
                     )
                 };
-                if let PvpObjectiveRuntime::Control(round) = &pvp {
-                    for actor in actors.iter().filter(|actor| {
-                        actor.alive && round.in_healing_room(actor.team, actor.position)
-                    }) {
-                        let Some(&entity) = self.actors_index().players_by_wire.get(&actor.entity)
-                        else {
-                            continue;
-                        };
-                        let health_component = self
-                            .world
-                            .get_mut::<PlayerBodyState>(entity)
-                            .and_then(|mut state| {
-                                (state.heal(400.0 * dt) > 0.0)
-                                    .then(|| state.take_health_update())
-                                    .flatten()
-                            });
-                        // The room's native heal is environmental and does not generate player credit.
-                        if let Some(component) = health_component {
-                            self.events_mut().scripted_health.push(EntityUpdate {
-                                entity: actor.entity,
-                                operation: Some(crate::world::Operation::Update(vec![component])),
-                                ..Default::default()
-                            });
-                        }
-                    }
-                }
-                for wire in pvp.objective_occupants(&actors) {
+                let occupants =
+                    if let Some(round) = pvp.escort_round().filter(|_| authored_occupancy) {
+                        round
+                            .mover
+                            .pushers
+                            .iter()
+                            .chain(&round.mover.blockers)
+                            .copied()
+                            .collect()
+                    } else {
+                        pvp.objective_occupants(&actors)
+                    };
+                for wire in occupants {
                     if let Some(&owner) = wire_to_owner.get(&wire) {
                         self.services_mut().scoreboard.record_objective_progress(
                             owner, dt, obj_label, obj_min, obj_cd, now_secs,
@@ -1080,90 +1175,103 @@ impl RoomSimulation {
                         }
                     }
                 }
-                if let Some(mut contacts) = self.services_mut().payload_contacts.take() {
-                    let contacts_result = (|| -> Result<(), CombatError> {
-                        use crate::room_primitives::RiderCarry;
-                        let mut riders = Vec::new();
-                        if let (Some(previous_pose), Some(round)) =
-                            (previous_cart, pvp.escort_round())
-                        {
-                            let pose = round.pose();
-                            if pose != previous_pose {
-                                for &entity in self.actors_index().players_by_wire.values() {
-                                    if let Some(player) = self.world.get::<PlayerBodyState>(entity)
-                                    {
-                                        let feet = player.mover.pose();
-                                        let category = crate::scene_assets::mover_category_for_team(
-                                            false,
-                                            player.team,
-                                        );
-                                        if player.alive()
-                                            && feet.velocity[1] <= 0.1
-                                            && contacts.supported_by_cart(feet.position, category)
-                                        {
-                                            let local = RiderCarry::local_anchor(
-                                                previous_pose,
-                                                feet.position,
-                                            );
-                                            let next = RiderCarry::world_target(pose, local);
-                                            riders.push((
-                                                entity,
-                                                std::array::from_fn(|axis| {
-                                                    next[axis] - feet.position[axis]
-                                                }),
-                                            ));
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                        let changed = match &pvp {
-                            PvpObjectiveRuntime::Escort(round) => contacts.update(round, now_secs),
-                            PvpObjectiveRuntime::Hybrid(round) => {
-                                contacts.update(&round.escort, now_secs)
-                            }
-                            PvpObjectiveRuntime::Assault(round) => {
-                                contacts.update_capture(round, now_secs)
-                            }
-                            PvpObjectiveRuntime::Control(round) => {
-                                contacts.update_control(round, now_secs)
-                            }
-                        }
-                        .map_err(CombatError::ObjectiveContacts)?;
-                        if changed {
-                            let mut riders: HashMap<_, _> = riders.into_iter().collect();
-                            let player_entities: Vec<Entity> = self
-                                .actors_index()
-                                .players_by_wire
-                                .values()
-                                .copied()
-                                .collect();
-                            for entity in player_entities {
-                                if let Some(mut player) =
-                                    self.world.get_mut::<PlayerBodyState>(entity)
-                                {
-                                    player
-                                        .mover
-                                        .set_room_contacts(
-                                            Arc::clone(contacts.world()),
-                                            riders.remove(&entity),
-                                            dt,
-                                        )
-                                        .map_err(|error| {
-                                            CombatError::ObjectiveContacts(io::Error::other(error))
-                                        })?;
-                                }
-                            }
-                        }
-                        Ok(())
-                    })();
-                    self.services_mut().payload_contacts = Some(contacts);
-                    contacts_result?;
-                }
                 Ok(())
             })();
             self.services_mut().pvp_objective = Some(pvp);
             step_result?;
+            self.sync_timed_objective(tick, now)
+                .map_err(CombatError::TimedObjectiveScript)?;
+            if let Some(mut contacts) = self.services_mut().payload_contacts.take() {
+                let contacts_result = (|| -> Result<(), CombatError> {
+                    use crate::{pvp_mode::PvpObjectiveRuntime, room_primitives::RiderCarry};
+                    let pvp = self
+                        .pvp_objective()
+                        .expect("room objective restored before contacts");
+                    let dt = crate::game_clock::TICK_PERIOD.as_secs_f64();
+                    let mut riders = Vec::new();
+                    if let (Some(previous_pose), Some(round)) = (previous_cart, pvp.escort_round())
+                    {
+                        let pose = round.pose();
+                        if pose != previous_pose {
+                            for &entity in self.actors_index().players_by_wire.values() {
+                                if let Some(player) = self.world.get::<PlayerBodyState>(entity) {
+                                    let feet = player.mover.pose();
+                                    if player.alive()
+                                        && feet.flags & crate::mover_posture::IN_AIR == 0
+                                        && feet.velocity[1] <= 0.1
+                                        && player
+                                            .mover
+                                            .supporting_shape(rays, contacts.world(), dt)
+                                            .map_err(|error| {
+                                                CombatError::ObjectiveContacts(io::Error::other(
+                                                    error,
+                                                ))
+                                            })?
+                                            .is_some_and(|shape| contacts.is_cart_shape(shape))
+                                    {
+                                        let local =
+                                            RiderCarry::local_anchor(previous_pose, feet.position);
+                                        let next = RiderCarry::world_target(pose, local);
+                                        riders.push((
+                                            entity,
+                                            std::array::from_fn(|axis| {
+                                                next[axis] - feet.position[axis]
+                                            }),
+                                        ));
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    let changed = match pvp {
+                        PvpObjectiveRuntime::Escort(round) => contacts.update(round, now_secs),
+                        PvpObjectiveRuntime::Hybrid(round) => {
+                            contacts.update(&round.escort, now_secs)
+                        }
+                        PvpObjectiveRuntime::Assault(round) => {
+                            contacts.update_capture(round, now_secs)
+                        }
+                        PvpObjectiveRuntime::Control(round) => {
+                            contacts.update_control(round, now_secs)
+                        }
+                        PvpObjectiveRuntime::Deathmatch(_)
+                        | PvpObjectiveRuntime::Elimination(_)
+                        | PvpObjectiveRuntime::Ctf(_) => Ok(false),
+                    }
+                    .map_err(CombatError::ObjectiveContacts)?;
+                    if changed {
+                        let mut riders: HashMap<_, _> = riders.into_iter().collect();
+                        let player_entities: Vec<Entity> = self
+                            .actors_index()
+                            .players_by_wire
+                            .values()
+                            .copied()
+                            .collect();
+                        for entity in player_entities {
+                            if let Some(mut player) = self.world.get_mut::<PlayerBodyState>(entity)
+                            {
+                                player
+                                    .mover
+                                    .set_room_contacts(
+                                        Arc::clone(contacts.world()),
+                                        riders
+                                            .remove(&entity)
+                                            .map(|delta| (delta, contacts.rider_world())),
+                                        dt,
+                                    )
+                                    .map_err(|error| {
+                                        CombatError::ObjectiveContacts(io::Error::other(error))
+                                    })?;
+                            }
+                        }
+                    }
+                    Ok(())
+                })();
+                self.services_mut().payload_contacts = Some(contacts);
+                contacts_result?;
+            }
+            self.sync_control_hud(now)
+                .map_err(CombatError::ControlHudScript)?;
         } else if self.actors_index().encounter_entity.is_none()
             && !self.actors_index().players_by_wire.is_empty()
         {

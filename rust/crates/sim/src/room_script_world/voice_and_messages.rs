@@ -26,6 +26,82 @@ use crate::{
 };
 
 impl RoomScriptWorld<'_> {
+    pub(super) fn capture_placement_dispatch(
+        &mut self,
+        source: Site,
+        target: Option<u32>,
+        id: u64,
+        parameters: &Variables,
+    ) -> bool {
+        if self.publication_subject().map(|subject| subject.wire) != Some(source.entity) {
+            return false;
+        }
+        let Some(dispatches) = self.placement_dispatches.as_deref_mut() else {
+            return false;
+        };
+        dispatches.push(super::PlacementDispatch {
+            source,
+            target,
+            message: RoomMessage {
+                id,
+                parameters: parameters.clone(),
+            },
+        });
+        true
+    }
+
+    pub(super) fn admits_dynamic_definition_source(&self, site: Site) -> bool {
+        self.world
+            .contains_resource::<crate::game_combat::RoomActorsIndexResource>()
+            && self
+                .world
+                .contains_resource::<super::components::ScriptEnvResource>()
+            && ((site.entity == GAME_MODE_ENTITY
+                && self
+                    .publication_subject()
+                    .is_some_and(|subject| subject.wire == site.entity))
+                || crate::game_combat::dynamic_definitions::subject_matches(
+                    self.world,
+                    site.entity,
+                    self.subject,
+                ))
+    }
+
+    pub(super) fn placement_sample(
+        &self,
+        source: Site,
+    ) -> Option<&super::components::RoomPublicationSample> {
+        self.publication_subject().filter(|subject| {
+            subject.wire == source.entity
+                && subject.wire != GAME_MODE_ENTITY
+                && subject.wire & crate::room_primitives::MAP_ENTITY_BIT != 0
+        })?;
+        self.world.get(self.subject)
+    }
+
+    pub(super) fn ecs_hero_definition(&self, hero: u64) -> Option<u64> {
+        let mut definition = None;
+        for (candidate, body) in self.graphs().bodies() {
+            if body.hero.as_deref().and_then(orpheus_core::parse_guid) != Some(hero) {
+                continue;
+            }
+            if definition.is_some() {
+                return None;
+            }
+            definition = Some(*candidate);
+        }
+        definition
+    }
+
+    pub(super) fn placed_voice_emitter(
+        &self,
+        site: Site,
+    ) -> Option<&super::components::PlacedVoiceEmitter> {
+        self.publication_subject()
+            .filter(|subject| subject.wire == site.entity)?;
+        self.world.get(self.subject)
+    }
+
     pub(super) fn ecs_send_message(
         &mut self,
         source: Site,
@@ -33,6 +109,20 @@ impl RoomScriptWorld<'_> {
         message: u64,
         parameters: &Variables,
     ) -> bool {
+        if self.admits_dynamic_definition_source(source)
+            && super::dynamic_definitions::exists(self.world, target).is_some()
+        {
+            return crate::game_combat::definition_messages::enqueue(
+                self.world,
+                source.entity,
+                target,
+                message,
+                parameters,
+            );
+        }
+        if self.capture_placement_dispatch(source, Some(target), message, parameters) {
+            return true;
+        }
         if self.npc_pair().is_some() {
             return self.npc_send_message(source, target, message, parameters);
         }
@@ -64,7 +154,85 @@ impl RoomScriptWorld<'_> {
                 });
             return true;
         }
-        false
+        self.queue_message_from_site(
+            source,
+            target,
+            RoomMessage {
+                id: message,
+                parameters: parameters.clone(),
+            },
+            true,
+        )
+    }
+
+    fn persistent_message_site_owned(&self, site: Site) -> bool {
+        if self.owner_input().is_some() {
+            self.is_owner_site(site)
+        } else {
+            self.subject_comp().is_some_and(|s| site.entity == s.entity)
+        }
+    }
+
+    pub(super) fn ecs_persistent_message_policy(
+        &self,
+        site: Site,
+    ) -> Option<crate::script_init::PersistentMessagePolicy> {
+        self.persistent_message_site_owned(site)
+            .then_some(crate::script_init::PersistentMessagePolicy::DEDICATED_SERVER)
+    }
+
+    pub(super) fn ecs_persistent_message_identity(&self, entity: u32) -> Option<u64> {
+        let frame = self.spatial_frame()?;
+        (!frame.is_retired(entity))
+            .then(|| frame.body_generation(entity))
+            .flatten()
+    }
+
+    pub(super) fn ecs_publish_persistent_message(
+        &mut self,
+        site: Site,
+        sender: crate::script_init::PersistentMessageSender,
+    ) -> bool {
+        if !self.persistent_message_site_owned(site) || sender.token.site != site {
+            return false;
+        }
+        let frame = self.env().spatial_frame.clone();
+        match (frame.as_deref(), self.requests_mut()) {
+            (Some(frame), Some(outbox)) => outbox
+                .script_requests
+                .publish_persistent_message(frame, sender),
+            _ => false,
+        }
+    }
+
+    pub(super) fn ecs_clear_persistent_message(
+        &mut self,
+        site: Site,
+        token: crate::script_init::PersistentMessageToken,
+    ) -> bool {
+        if !self.persistent_message_site_owned(site) || token.site != site {
+            return false;
+        }
+        let frame = self.env().spatial_frame.clone();
+        match (frame.as_deref(), self.requests_mut()) {
+            (Some(frame), Some(outbox)) => outbox
+                .script_requests
+                .clear_persistent_message(frame, token),
+            _ => false,
+        }
+    }
+
+    pub(super) fn ecs_persistent_message_candidates(
+        &self,
+        site: Site,
+        topic: u32,
+        flags: u32,
+    ) -> Option<Vec<crate::script_init::PersistentMessageSender>> {
+        self.persistent_message_site_owned(site).then(|| {
+            self.spatial_frame()
+                .map(|frame| frame.message_state_candidates(site, topic, flags))
+                .unwrap_or_default()
+        })
     }
 
     pub(super) fn ecs_route_game_message(
@@ -73,6 +241,24 @@ impl RoomScriptWorld<'_> {
         message: u64,
         parameters: &Variables,
     ) -> bool {
+        if crate::game_combat::definition_messages::broadcast_to_mode(
+            self.world,
+            self.subject,
+            site.entity,
+            message,
+            parameters,
+        ) {
+            return true;
+        }
+        if site.entity == GAME_MODE_ENTITY
+            && self.placement_dispatches.is_none()
+            && crate::game_combat::placed_messages::broadcast(self.world, site, message, parameters)
+        {
+            return true;
+        }
+        if self.capture_placement_dispatch(site, None, message, parameters) {
+            return true;
+        }
         if self.npc_pair().is_some() {
             return self.npc_route_game_message(site, message, parameters);
         }
@@ -166,6 +352,23 @@ impl RoomScriptWorld<'_> {
         site: Site,
         request: &EntityCreation,
     ) -> Result<Option<u32>, String> {
+        match &request.kind {
+            CreationKind::Definition {
+                definition,
+                yaw_radians,
+            } if self.admits_dynamic_definition_source(site) => {
+                let graphs = Arc::clone(&self.env().graphs);
+                return super::dynamic_definitions::create(
+                    self.world,
+                    graphs,
+                    *definition,
+                    request.position,
+                    *yaw_radians,
+                )
+                .map(Some);
+            }
+            _ => {}
+        }
         let Some((gate, spawner)) = self
             .encounter()
             .map(|e| (e.gate.clone(), e.spawner.clone()))
@@ -281,8 +484,49 @@ impl RoomScriptWorld<'_> {
         target: u32,
         message: RoomMessage,
     ) -> bool {
+        self.queue_message_from_site(site, target, message, false)
+    }
+
+    fn queue_message_from_site(
+        &mut self,
+        site: Site,
+        target: u32,
+        message: RoomMessage,
+        authored: bool,
+    ) -> bool {
         if self.npc_pair().is_some() {
             return self.npc_queue_room_message(site, target, message);
+        }
+        if target == GAME_MODE_ENTITY
+            && site.entity != target
+            && self
+                .publication_subject()
+                .is_some_and(|subject| subject.wire == site.entity)
+        {
+            if let Some(mut startup) = self
+                .world
+                .get_resource_mut::<super::components::RoomStartupScripts>()
+            {
+                startup.mode_inbox.push((site.entity, message));
+                return true;
+            }
+        }
+        if self
+            .publication_subject()
+            .is_some_and(|subject| subject.wire == site.entity)
+            && site.entity & crate::room_primitives::MAP_ENTITY_BIT != 0
+        {
+            let frame = self
+                .world
+                .get::<super::components::RoomPublicationSample>(self.subject)
+                .map(|sample| Arc::clone(&sample.spatial));
+            return frame.as_deref().is_some_and(|frame| {
+                self.requests_mut().is_some_and(|outbox| {
+                    outbox
+                        .script_requests
+                        .queue_placement_message(frame, target, message)
+                })
+            });
         }
         let Some(sub) = self.subject_comp() else {
             return false;
@@ -294,8 +538,18 @@ impl RoomScriptWorld<'_> {
         let Some(frame) = frame.as_deref() else {
             return false;
         };
-        self.requests_mut()
-            .is_some_and(|o| o.script_requests.queue_message(frame, target, message))
+        if authored && frame.is_retired(target) {
+            return true;
+        }
+        self.requests_mut().is_some_and(|outbox| {
+            if authored {
+                outbox
+                    .script_requests
+                    .queue_authored_message(frame, target, message)
+            } else {
+                outbox.script_requests.queue_message(frame, target, message)
+            }
+        })
     }
 
     pub(super) fn ecs_queue_room_cue(&mut self, site: Site, targets: &[u32], cue: RoomCue) -> bool {
@@ -363,6 +617,9 @@ impl RoomScriptWorld<'_> {
         let Some(frame) = frame.as_deref() else {
             return;
         };
+        // A criterion can address the actor's controller. Use the body in
+        // the same sampled possession and voice context as direct actor cues.
+        let speaker = frame.controller_body(speaker).unwrap_or(speaker);
         let Some(generation) = frame.actor_identity(speaker) else {
             return;
         };
@@ -404,6 +661,9 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_voice_context(&self, site: Site) -> Option<bool> {
+        if self.placed_voice_emitter(site).is_some() {
+            return Some(true);
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_context(site);
         }
@@ -423,6 +683,18 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_voice_stimulus(&self, site: Site, guid: u64) -> Option<Option<Stimulus>> {
+        if let Some(emitter) = self.placed_voice_emitter(site) {
+            return Some(
+                emitter
+                    .catalog
+                    .set_stimulus_options(emitter.voice_set, guid)
+                    .map(|_| Stimulus {
+                        guid,
+                        playable: true,
+                        mode: false,
+                    }),
+            );
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_stimulus(site, guid);
         }
@@ -440,6 +712,9 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_voice_allow(&self, site: Site, stimulus: Stimulus) -> Option<bool> {
+        if let Some(emitter) = self.placed_voice_emitter(site) {
+            return Some(stimulus.playable && self.env().now_secs >= emitter.busy_until);
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_allow(site, stimulus);
         }
@@ -447,7 +722,10 @@ impl RoomScriptWorld<'_> {
             .then_some(stimulus.playable)
     }
 
-    pub(super) fn ecs_voice_actor_required(&self, _site: Site, stimulus: Stimulus) -> bool {
+    pub(super) fn ecs_voice_actor_required(&self, site: Site, stimulus: Stimulus) -> bool {
+        if self.placed_voice_emitter(site).is_some() {
+            return true;
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_actor_required(stimulus);
         }
@@ -461,6 +739,36 @@ impl RoomScriptWorld<'_> {
         targets: &[u32],
         actor: Option<&Value>,
     ) -> Result<Option<u32>, &'static str> {
+        if let Some(emitter) = self.placed_voice_emitter(site) {
+            if !targets.contains(&site.entity)
+                || matches!(actor, Some(Value::Array(actors)) if actors.is_empty())
+            {
+                return Ok(Some(0));
+            }
+            let now = self.env().now_secs;
+            let Some((_, line)) = emitter
+                .catalog
+                .set_stimulus_options(emitter.voice_set, stimulus.guid)
+                .and_then(|options| options.choose(&mut |count| emitter.selection % count))
+            else {
+                return Ok(Some(0));
+            };
+            let duration = emitter.catalog.line_duration(line);
+            let mut emitter = self
+                .world
+                .get_mut::<super::components::PlacedVoiceEmitter>(self.subject)
+                .ok_or("placed voice emitter removed during submission")?;
+            emitter.selection = emitter.selection.wrapping_add(1);
+            emitter.duration = duration;
+            emitter.busy_until = now + duration;
+            emitter.pending = Some(VoiceRequest {
+                anchor: site.entity,
+                speaker: site.entity,
+                stimulus: stimulus.guid,
+                line,
+            });
+            return Ok(Some(1));
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_submit(site, stimulus, targets, actor);
         }
@@ -500,6 +808,9 @@ impl RoomScriptWorld<'_> {
         guid: u64,
         mode: bool,
     ) -> Option<f64> {
+        if let Some(emitter) = self.placed_voice_emitter(site) {
+            return (handle == 1).then_some(emitter.duration);
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_duration(site, handle, guid, mode);
         }
@@ -514,6 +825,9 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn ecs_voice_part(&self, site: Site, _number: u16) -> Option<f64> {
+        if self.placed_voice_emitter(site).is_some() {
+            return Some(0.0);
+        }
         if self.npc_pair().is_some() {
             return self.npc_voice_context(site).map(|_| 0.0);
         }

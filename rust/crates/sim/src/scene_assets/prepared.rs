@@ -1,10 +1,13 @@
 //! Immutable-per-room prepared scene state and simulation accessors.
 
 use super::*;
+use crate::game_replication::BodyId;
 use std::time::Duration;
 
 pub(super) struct CustomMode {
     pub(super) start: CustomMatchStart,
+    pub(super) picker_publisher: Option<crate::script_init::Component>,
+    pub(super) picker_source: Option<crate::script_init::RoomPublication>,
     pub(super) graphs: Arc<GraphStore>,
     pub(super) variables: Variables,
     pub(super) presentation: (MatchPhase, u32),
@@ -23,6 +26,7 @@ pub struct PreparedScene {
     pub(super) combat_sweeps: Option<Arc<ContactWorld>>,
     pub(super) contacts: Option<Arc<ContactWorld>>,
     pub(super) breakables: Arc<crate::collision_scene::BreakableState>,
+    pub(super) fracture_zones: Arc<BTreeMap<u32, (u16, u8)>>,
     pub(super) controller: Controller,
     pub(super) mode_ui: BitWriter,
     pub(super) custom_mode: Option<CustomMode>,
@@ -37,6 +41,40 @@ pub struct PreparedScene {
 }
 
 impl PreparedScene {
+    pub fn map_fracture_mask(&self) -> [u8; 256] {
+        let mut mask = [u8::MAX; 256];
+        let broken = self.breakables.broken_placements();
+        if broken.is_empty() || self.fracture_zones.is_empty() {
+            return mask;
+        }
+        let end = self
+            .fracture_zones
+            .values()
+            .filter_map(|&(first, count)| {
+                (count != 0).then_some(usize::from(first) + usize::from(count))
+            })
+            .filter(|&end| end <= mask.len() * 8)
+            .max()
+            .unwrap_or_default();
+        for placement in broken {
+            let Some(&(first, count)) = self.fracture_zones.get(&(placement as u32)) else {
+                continue;
+            };
+            let first = usize::from(first);
+            let last = first + usize::from(count);
+            if count == 0 || last > end {
+                continue;
+            }
+            for bit in first..last {
+                mask[bit / 8] &= !(1 << (bit % 8));
+            }
+            if end % 8 != 0 && (last - 1) / 8 == end / 8 {
+                mask[end / 8] &= u8::MAX >> (8 - end % 8);
+            }
+        }
+        mask
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn fixture_for_owner_admission(heroes: HeroCatalog) -> Self {
         Self::fixture_for_owner_admission_with_bots(heroes, Vec::new())
@@ -135,6 +173,7 @@ impl PreparedScene {
             ground,
             contacts: None,
             breakables,
+            fracture_zones: Arc::default(),
             controller: Controller::fixture_for_test(),
             mode_ui: BitWriter::new(),
             custom_mode: None,
@@ -185,6 +224,14 @@ impl PreparedScene {
     }
     pub fn map(&self) -> &GameMap {
         &self.map
+    }
+
+    pub fn ground_scene(&self) -> &CollisionScene {
+        &self.ground
+    }
+
+    pub fn combat_rays_scene(&self) -> &CollisionScene {
+        &self.combat_rays
     }
 
     pub fn scripted_bots(&self) -> usize {
@@ -275,6 +322,24 @@ impl PreparedScene {
         .map_err(invalid)?;
         mover.set_breakables(Arc::clone(&self.breakables));
         Ok(mover)
+    }
+
+    pub(crate) fn respawn_pose(
+        &mut self,
+        body: BodyId,
+        frame: u32,
+    ) -> io::Result<Option<([f64; 3], i32)>> {
+        let Some(placement) = self.simulation.select_respawn_placement(body, frame)? else {
+            return Ok(None);
+        };
+        let spawn = self
+            .map
+            .spawn_placements
+            .get(&(placement & !crate::room_primitives::MAP_ENTITY_BIT))
+            .ok_or_else(|| invalid("authored spawn reply has no placement pose"))?
+            .spawn;
+        let yaw = (spawn.yaw * 65536.0 / 360.0).round_ties_even() as i32;
+        Ok(Some((spawn.position, yaw)))
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -454,10 +519,39 @@ impl PreparedScene {
             .is_some_and(|mode| mode.start.request_start())
     }
 
+    pub fn advance_placed_voice(
+        &mut self,
+        tick: u32,
+        now: Duration,
+    ) -> io::Result<Vec<crate::pve_encounter::voice::VoiceRequest>> {
+        let opening = self
+            .custom_mode
+            .as_ref()
+            .map(|mode| mode.start.presentation(now));
+        let (phase, seconds) = opening
+            .filter(|(phase, _)| matches!(phase, MatchPhase::Waiting | MatchPhase::Assemble))
+            .or_else(|| {
+                self.simulation
+                    .pvp_objective()
+                    .map(|round| (round.phase(), round.phase_seconds(now.as_secs_f64())))
+            })
+            .or(opening)
+            .unwrap_or((MatchPhase::Waiting, 0));
+        self.simulation
+            .advance_placed_voice(tick, now, phase, seconds)
+    }
+
     pub fn advance_custom_mode(&mut self, now: Duration, loaded: [usize; 2]) -> io::Result<()> {
+        let objective = self.has_objective_presenter();
         let Some(mode) = self.custom_mode.as_mut() else {
             return Ok(());
         };
+        self.simulation.world.insert_resource(
+            crate::room_script_world::components::RoomLoadingSample {
+                loaded,
+                capacities: std::array::from_fn(|i| self.map.team_sizes.get(i).copied()),
+            },
+        );
         mode.start.advance(now, loaded, &self.map.team_sizes);
         let mut presentation = mode.start.presentation(now);
         if presentation.0 == MatchPhase::Assemble {
@@ -471,6 +565,12 @@ impl PreparedScene {
                 presentation = (pvp.phase(), pvp.phase_seconds(now.as_secs_f64()));
             }
         }
+        self.simulation
+            .set_control_assembly_seconds(if presentation.0 == MatchPhase::Assemble {
+                presentation.1
+            } else {
+                0
+            });
         if presentation != mode.presentation {
             if (self.map.payload_route.is_none() && self.map.capture_course.is_none())
                 || mode.codecs.is_none()
@@ -482,6 +582,19 @@ impl PreparedScene {
                     presentation.0,
                     presentation.1,
                 )?;
+            }
+            if objective {
+                mode.picker_source = if presentation.0 == MatchPhase::Assemble {
+                    Some(assembly_picker::publish(
+                        mode,
+                        self.map.mode_guid,
+                        presentation.1,
+                        &mut self.simulation,
+                    )?)
+                } else {
+                    mode.picker_publisher = None;
+                    None
+                };
             }
             mode.presentation = presentation;
         }
@@ -649,10 +762,14 @@ impl PreparedScene {
         self.simulation.encounter_outcome_wire(stamp)
     }
 
-    pub fn try_step_encounter(&mut self, tick: u32, hero: Option<u64>) -> Result<(), CombatError> {
+    pub fn try_step_encounter(
+        &mut self,
+        tick: u32,
+        heroes: impl IntoIterator<Item = u64>,
+    ) -> Result<(), CombatError> {
         let spawn_mover = self.movers.for_body(Some(0x0400_0000_0000_16be));
         self.simulation
-            .step_encounter(&self.ground, spawn_mover, tick, hero)
+            .step_encounter(&self.ground, spawn_mover, tick, heroes)
     }
 
     #[cfg(test)]

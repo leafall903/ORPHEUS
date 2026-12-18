@@ -147,6 +147,18 @@ impl BreakableState {
         }
         self.broken.read().expect("breakable state lock").len()
     }
+
+    pub fn broken_placements(&self) -> Vec<usize> {
+        if !self.any_broken.load(Ordering::Acquire) {
+            return Vec::new();
+        }
+        self.broken
+            .read()
+            .expect("breakable state lock")
+            .iter()
+            .copied()
+            .collect()
+    }
 }
 
 /// Result of a weapon terrain ray that may pierce intact breakable panels.
@@ -170,10 +182,9 @@ struct BreakableTriSpan {
 pub struct CollisionScene {
     triangles: TriangleIndex,
     weapon_terrain_category: Option<u16>,
-    triangle_sources: Vec<(usize, StaticRaySource, bool)>,
-    tri_breakable_placement: Vec<u32>,
+    triangle_sources: Vec<(usize, StaticRaySource, Option<u32>)>,
     breakable_tri_spans: Vec<BreakableTriSpan>,
-    round_props: Vec<(RoundProp, StaticRaySource, bool)>,
+    round_props: Vec<(RoundProp, StaticRaySource, Option<u32>)>,
     round_prop_bounds: Vec<(Vec3, Vec3)>,
     has_breakables: bool,
 }
@@ -226,11 +237,11 @@ impl CollisionScene {
         let mut round_props = Vec::new();
         for (index, mesh) in cache.meshes.iter().enumerate() {
             append_mesh(&mut triangles, mesh, true)?;
-            triangle_sources.push((triangles.len(), StaticRaySource::Mesh { index }, false));
+            triangle_sources.push((triangles.len(), StaticRaySource::Mesh { index }, None));
         }
         for (index, hull) in cache.hulls.iter().enumerate() {
             append_hull(&mut triangles, hull)?;
-            triangle_sources.push((triangles.len(), StaticRaySource::Hull { index }, false));
+            triangle_sources.push((triangles.len(), StaticRaySource::Hull { index }, None));
         }
         let mut local_models = HashMap::new();
         let mut has_breakables = false;
@@ -265,8 +276,10 @@ impl CollisionScene {
                 if slot_tris.is_empty() {
                     continue;
                 }
-                let breakable = cache.header.is_breakable_shape(placement.model, *slot);
-                has_breakables |= breakable;
+                let breakable = cache
+                    .header
+                    .breakable_placement(index, placement.model, *slot);
+                has_breakables |= breakable.is_some();
                 triangles.extend(slot_tris.iter().map(|triangle| SceneTriangle {
                     vertices: triangle.vertices.map(|point| transform.place(point)),
                     ..*triangle
@@ -281,8 +294,10 @@ impl CollisionScene {
                     if round_props.len() >= MAX_SCENE_SHAPES {
                         return Err(SceneError::ExpansionLimit);
                     }
-                    let breakable = cache.header.is_breakable_shape(placement.model, slot);
-                    has_breakables |= breakable;
+                    let breakable = cache
+                        .header
+                        .breakable_placement(index, placement.model, slot);
+                    has_breakables |= breakable.is_some();
                     round_props.push((round.placed(transform), source, breakable));
                 }
             }
@@ -290,21 +305,11 @@ impl CollisionScene {
         let mut tri_breakable_placement = Vec::with_capacity(triangles.len());
         let mut breakable_tri_spans = Vec::new();
         let mut prev_end = 0usize;
-        for &(end_tri, source, breakable) in &triangle_sources {
+        for &(end_tri, _, breakable) in &triangle_sources {
             let start_tri = prev_end;
             prev_end = end_tri;
-            let placement_u32 = if breakable {
-                match source {
-                    StaticRaySource::Placement { index, .. } => {
-                        u32::try_from(index).unwrap_or(u32::MAX)
-                    }
-                    _ => u32::MAX,
-                }
-            } else {
-                u32::MAX
-            };
-            tri_breakable_placement.resize(end_tri, placement_u32);
-            if placement_u32 != u32::MAX && start_tri < end_tri {
+            tri_breakable_placement.resize(end_tri, breakable.unwrap_or(u32::MAX));
+            if let Some(placement) = breakable.filter(|_| start_tri < end_tri) {
                 let mut min = [f64::INFINITY; 3];
                 let mut max = [f64::NEG_INFINITY; 3];
                 for tri in &triangles[start_tri..end_tri] {
@@ -316,7 +321,7 @@ impl CollisionScene {
                     }
                 }
                 breakable_tri_spans.push(BreakableTriSpan {
-                    placement: placement_u32 as usize,
+                    placement: placement as usize,
                     start_tri,
                     end_tri,
                     min,
@@ -333,14 +338,14 @@ impl CollisionScene {
             })
             .collect();
         Ok(Self {
-            triangles: TriangleIndex::new(triangles)?,
+            triangles: TriangleIndex::new(triangles)?
+                .with_breakable_placements(tri_breakable_placement),
             weapon_terrain_category: cache
                 .header
                 .weapon_terrain_category
                 .filter(|_| expanded)
                 .map(|category| category.get()),
             triangle_sources,
-            tri_breakable_placement,
             breakable_tri_spans,
             round_props,
             round_prop_bounds,
@@ -562,11 +567,8 @@ impl CollisionScene {
         }
         let r2 = radius * radius;
         let mut found = BTreeSet::new();
-        for &(prop, source, breakable) in &self.round_props {
-            if !breakable {
-                continue;
-            }
-            let StaticRaySource::Placement { index, .. } = source else {
+        for &(prop, _, placement) in &self.round_props {
+            let Some(index) = placement.map(|id| id as usize) else {
                 continue;
             };
             if breakables.is_some_and(|state| state.is_broken(index)) || found.contains(&index) {
@@ -659,38 +661,28 @@ impl CollisionScene {
         Ok(hit)
     }
 
-    fn triangle_source_entry(&self, index: u32) -> Option<(StaticRaySource, bool)> {
+    fn triangle_source_entry(&self, index: u32) -> Option<StaticRaySource> {
         let span = self
             .triangle_sources
             .partition_point(|&(end, _, _)| end <= index as usize);
         self.triangle_sources
             .get(span)
-            .map(|&(_, source, breakable)| (source, breakable))
+            .map(|&(_, source, _)| source)
     }
 
     fn triangle_breakable_placement(&self, index: u32) -> Option<usize> {
-        let placement = *self.tri_breakable_placement.get(index as usize)?;
-        (placement != u32::MAX).then_some(placement as usize)
+        self.triangles.breakable_placement(index)
     }
 
     fn round_breakable_placement(&self, index: usize) -> Option<usize> {
-        let &(_, source, breakable) = self.round_props.get(index)?;
-        if !breakable {
-            return None;
-        }
-        match source {
-            StaticRaySource::Placement { index, .. } => Some(index),
-            _ => None,
-        }
+        self.round_props.get(index)?.2.map(|id| id as usize)
     }
 
     /// Resolve a hit from this scene to its source mesh, hull or map placement.
     pub fn ray_source(&self, hit: RayHit) -> Option<StaticRaySource> {
         match hit.primitive {
             RayPrimitive::Round(index) => self.round_props.get(index).map(|&(_, source, _)| source),
-            RayPrimitive::Triangle(index) => {
-                self.triangle_source_entry(index).map(|(source, _)| source)
-            }
+            RayPrimitive::Triangle(index) => self.triangle_source_entry(index),
         }
     }
 

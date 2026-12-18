@@ -1,0 +1,122 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-entity-lifetime-target-tag.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "owner": 150,
+  "second_entity": 151,
+  "message": "0x0240000000F00021",
+  "tag": "0x0D60000000F00022",
+  "graphs": [
+    73,
+    91
+  ],
+  "cases": [
+    {
+      "name": "receiver grants its own tag after the message",
+      "requested_entity": 150,
+      "granted_entity": 150,
+      "continue": true
+    },
+    {
+      "name": "repeat delivery keeps one lifetime grant",
+      "deliveries": 2,
+      "requested_entity": 150,
+      "granted_entity": 150,
+      "continue": true
+    },
+    {
+      "name": "the authored entity operand can select another live entity",
+      "entity": 151,
+      "requested_entity": 151,
+      "granted_entity": 151,
+      "continue": true
+    },
+    {
+      "name": "the host rejects a target that is no longer live",
+      "entity": 152,
+      "requested_entity": 152,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "the VM rejects the null entity before calling the host",
+      "entity": 0,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "the VM rejects the reserved entity before calling the host",
+      "entity": 536870911,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "an integer is not an entity operand",
+      "integer_operand": 151,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "the empty tag is rejected",
+      "tag": null,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "a resource from another type is rejected",
+      "tag": "0x0400000000F00022",
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "a host without the capability receives no tag mutation",
+      "admitted": false,
+      "diagnostic": "unsupported"
+    },
+    {
+      "name": "unadmitted generic player action keeps its existing continuation",
+      "admitted": false,
+      "generic_player_runtime": true,
+      "continue": true
+    },
+    {
+      "name": "removal rejects a reserved entity before calling the host",
+      "remove": true,
+      "entity": 536870911,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "the host rejects removal from a retired entity",
+      "remove": true,
+      "entity": 152,
+      "requested_entity": 152,
+      "diagnostic": "target tag action"
+    },
+    {
+      "name": "a host without the capability receives no tag removal",
+      "remove": true,
+      "admitted": false,
+      "diagnostic": "unsupported"
+    },
+    {
+      "name": "unadmitted generic player removal keeps its existing continuation",
+      "remove": true,
+      "admitted": false,
+      "generic_player_runtime": true,
+      "continue": true
+    }
+  ],
+  "remove_message": "0x0240000000F00023",
+  "lifecycle": [
+    {
+      "add": true,
+      "present": true
+    },
+    {
+      "add": false,
+      "present": false
+    },
+    {
+      "add": false,
+      "present": false
+    },
+    {
+      "add": true,
+      "present": true
+    }
+  ]
+}

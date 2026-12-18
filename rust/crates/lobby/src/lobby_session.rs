@@ -6,7 +6,7 @@
 use std::{
     collections::BTreeMap,
     io,
-    net::{SocketAddr, TcpStream},
+    net::{Ipv4Addr, SocketAddr, TcpStream},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -27,7 +27,7 @@ use crate::{
     lobby_presence::Presence,
     lobby_ranked::{LeaderboardPlaces, Ranked},
     lobby_transport::{Event, LobbyMessage, LobbyTransport},
-    retail_templates::{IN_CONNECT, LOBBY, RetailTemplates},
+    retail_templates::{CONFIG, IN_CONNECT, LOBBY, RetailTemplates},
     service_tcp::PeerStream,
 };
 
@@ -39,6 +39,8 @@ pub struct LobbySession<'a> {
     transport: LobbyTransport,
     schemas: &'a Schemas,
     local: bool,
+    local_ipv4: Ipv4Addr,
+    peer_ipv4: Ipv4Addr,
     authenticated: bool,
 }
 
@@ -61,6 +63,7 @@ pub struct LoginContent<'a> {
     pub wall_time: u64,
     pub arcade: &'a Arcade,
     pub celebrations: Option<&'a Celebrations>,
+    pub events: &'a [String],
     pub leaderboard_places: &'a LeaderboardPlaces,
     /// A confirmed single-member party; the caller sends other party rosters.
     pub solo_party: Option<SoloLoginParty>,
@@ -74,7 +77,21 @@ pub struct SoloLoginParty {
     pub members_may_invite: bool,
 }
 
+fn extract_ipv4(addr: SocketAddr) -> Option<Ipv4Addr> {
+    match addr {
+        SocketAddr::V4(v4) => Some(*v4.ip()),
+        SocketAddr::V6(v6) => v6.ip().to_ipv4_mapped(),
+    }
+}
+
 impl<'a> LobbySession<'a> {
+    pub fn local_ipv4(&self) -> Ipv4Addr {
+        self.local_ipv4
+    }
+
+    pub fn peer_ipv4(&self) -> Ipv4Addr {
+        self.peer_ipv4
+    }
     /// Handle a launcher BattleTag query, or open the encrypted game connection.
     pub fn accept(
         stream: TcpStream,
@@ -99,13 +116,16 @@ impl<'a> LobbySession<'a> {
         accounts: &Accounts,
         schemas: &'a Schemas,
     ) -> io::Result<Option<Self>> {
-        let local = stream.peer_addr()?.ip().is_loopback();
+        let peer_addr = stream.peer_addr()?;
+        let local = peer_addr.ip().is_loopback();
+        let peer_ipv4 = extract_ipv4(peer_addr).unwrap_or(Ipv4Addr::LOCALHOST);
         let SocketAddr::V4(address) = stream.local_addr()? else {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "the lobby handshake requires IPv4",
             ));
         };
+        let local_ipv4 = *address.ip();
         stream.set_deadline(Some(Instant::now() + HELLO_TIMEOUT));
         if battle_tag_query::answer_peer(&mut stream, |name| resolve_battle_tag(accounts, name))? {
             return Ok(None);
@@ -117,6 +137,8 @@ impl<'a> LobbySession<'a> {
             transport,
             schemas,
             local,
+            local_ipv4,
+            peer_ipv4,
             authenticated: false,
         }))
     }
@@ -263,8 +285,12 @@ impl PreparedLogin {
         ];
         let preload = (IN_CONNECT, 20505, templates.preload(content.extra_skins)?);
         if let Some(celebrations) = content.celebrations {
-            let [keys, records, progress] =
-                celebrations.login_messages(&profile, collection.items(), now)?;
+            let [keys, records, progress] = celebrations.login_messages_for_events(
+                &profile,
+                content.events,
+                collection.items(),
+                now,
+            )?;
             messages.extend([keys, preload, records, progress]);
         } else {
             messages.push(preload);
@@ -287,7 +313,9 @@ impl PreparedLogin {
                 season,
             )?,
         ));
-        let arcade = content.arcade.state(&profile, season, now)?;
+        let arcade = content
+            .arcade
+            .state_for_events(content.events, season, now)?;
         let mut built = BTreeMap::from([((LOBBY, 20812), player::ux_states(&profile)?)]);
         for (crc, id, fields) in arcade
             .messages
@@ -320,6 +348,8 @@ impl PreparedLogin {
                 menu_hero: party.menu_hero,
                 ratings: &ratings,
                 membership: Membership::Leader,
+                lfg_slots: None,
+                role_choice: None,
             };
             messages.push(lobby_party::state(
                 collection,
@@ -335,10 +365,79 @@ impl PreparedLogin {
     }
 }
 
+/// Build the live GM / profile refresh burst (`36602`, `36600`, `20502`,
+/// `20504`/`38900`/`38902`, `24307`/`24308`/`24309`/`24313`, `24302`, `58501`).
+#[allow(clippy::too_many_arguments)]
+pub fn live_profile_messages(
+    account: &Account,
+    identity: Identity,
+    templates: &RetailTemplates,
+    collection: &Collection,
+    celebrations: &Celebrations,
+    events: &[String],
+    menu_hero: Option<u64>,
+    wall_time: u64,
+) -> io::Result<Vec<LobbyMessage>> {
+    let profile = account.profile();
+    let now = server_time(&profile.server_date, wall_time)?;
+    let record = player::record(
+        &profile,
+        identity,
+        collection.portrait_frame(&profile),
+        wall_time,
+    );
+    let [keys, records, progress] =
+        celebrations.login_messages_for_events(&profile, events, collection.items(), now)?;
+    Ok(vec![
+        (CONFIG, 36602, Fields::from([(0x78, Value::Unsigned(1))])),
+        (
+            CONFIG,
+            36600,
+            templates.menu_config(&profile, identity, menu_hero)?,
+        ),
+        (
+            IN_CONNECT,
+            20502,
+            Fields::from([(0x78, Value::Struct(record))]),
+        ),
+        keys,
+        records,
+        progress,
+        (
+            PROGRESSION,
+            24307,
+            Fields::from([(0x78, Value::Signed(profile.credits))]),
+        ),
+        (
+            PROGRESSION,
+            24308,
+            Fields::from([(0x78, Value::Signed(profile.comp_points))]),
+        ),
+        (
+            PROGRESSION,
+            24309,
+            Fields::from([(0x78, Value::Signed(profile.league_tokens))]),
+        ),
+        (
+            PROGRESSION,
+            24313,
+            Fields::from([
+                (0x78, Value::Signed(profile.level)),
+                (0x80, Value::Signed(0)),
+            ]),
+        ),
+        Collection::boxes_update(&profile.loot_boxes),
+        lobby_passes::counts(&profile)?,
+    ])
+}
+
 fn resolve_battle_tag(accounts: &Accounts, name: &str) -> String {
     let id = account_id_for(name);
+    let wanted = name.trim().to_lowercase();
     if let Ok(Some(account)) = accounts.by_id(id) {
-        return account.battle_tag();
+        if account.name.trim().to_lowercase() == wanted {
+            return account.battle_tag();
+        }
     }
     battle_tag(name, id)
 }
@@ -632,12 +731,14 @@ mod tests {
                         .insert("+0x10D".into(), json!({"+0x0": false, "+0x5": 1}));
                 }
             }
+            let events = prepared.account.profile().events.clone();
             let inputs = LoginContent {
                 menu_hero,
                 extra_skins: &[],
                 wall_time: 1_700_000_000,
                 arcade: &arcade,
                 celebrations: None,
+                events: &events,
                 leaderboard_places: &places,
                 solo_party: None,
             };
@@ -777,5 +878,17 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn resolve_battle_tag_verifies_normalized_name_on_id_match() {
+        let dir = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(dir.path().join("profiles"), dir.path().join("seed")).unwrap();
+        let alice = accounts.get("Alice").unwrap();
+        assert_eq!(resolve_battle_tag(&accounts, " alice "), alice.battle_tag());
+        assert_eq!(
+            resolve_battle_tag(&accounts, "UnknownPlayer"),
+            battle_tag("UnknownPlayer", account_id_for("UnknownPlayer"))
+        );
     }
 }

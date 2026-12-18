@@ -1,132 +1,7 @@
 use super::*;
+use crate::script_init::PhysicsExplosion;
 
 impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
-    #[inline(never)]
-    pub(in crate::script_init) fn begin_grapple(
-        &mut self,
-        key: StateKey,
-        node: &Node,
-    ) -> Result<(), InitFault> {
-        let id = key.instance;
-        let site = self.site(id, node);
-        // The graph supplies the attachment offset and minimum cable length.
-        // Its nested movement modifiers also feed the owner's ordinary mover.
-        let anchor = match self.evaluate(id, node, field(&node.fields, "m_865F3D01"), None) {
-            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
-            _ => {
-                self.post(id, Event::Finish(key.raw))?;
-                return Ok(());
-            }
-        };
-        let attach_offset = match self.evaluate(id, node, field(&node.fields, "m_3BC31C57"), None) {
-            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
-            _ => return self.post(id, Event::Finish(key.raw)),
-        };
-        let min_rope_len = self
-            .evaluate(id, node, field(&node.fields, "m_189141AE"), None)
-            .and_then(pool_number)
-            .filter(|r| r.is_finite() && *r >= 0.0);
-        let (Some(pos), Some(min_rope_len)) = (self.world.position(site.entity), min_rope_len)
-        else {
-            return self.post(id, Event::Finish(key.raw));
-        };
-        let dx = anchor[0] - (pos[0] + attach_offset[0]);
-        let dy = anchor[1] - (pos[1] + attach_offset[1]);
-        let dz = anchor[2] - (pos[2] + attach_offset[2]);
-        let initial_dist = dx.hypot(dy).hypot(dz);
-        let rope_len = initial_dist.max(min_rope_len);
-        let jump_was_held = self.effective_button_held(11);
-        if let Some(state) = self.state_mut(key) {
-            state.grapple = Some(Box::new(crate::script_init::TetherConstraint {
-                anchor,
-                attach_offset,
-                rope_len,
-                min_rope_len,
-                jump_was_held,
-            }));
-        }
-        self.register_tick(key, self.machine.now_ms);
-        Ok(())
-    }
-
-    #[inline(never)]
-    pub(in crate::script_init) fn tick_grapple(
-        &mut self,
-        key: StateKey,
-        node: &Node,
-        elapsed_ms: u64,
-    ) -> Result<(), InitFault> {
-        let jump_held = self.effective_button_held(11);
-        let jump_just_pressed = if let Some(cable) = self
-            .state_mut(key)
-            .and_then(|state| state.grapple.as_deref_mut())
-        {
-            let rising = jump_held && !cable.jump_was_held;
-            cable.jump_was_held = jump_held;
-            rising
-        } else {
-            false
-        };
-        if jump_just_pressed
-            && self
-                .evaluate(
-                    key.instance,
-                    node,
-                    field(&node.fields, "m_9A855ABA"),
-                    Some(key),
-                )
-                .is_some_and(|value| truthy(&value))
-        {
-            return self.post(key.instance, Event::Finish(key.raw));
-        }
-        if elapsed_ms != 0 {
-            let site = self.site(key.instance, node);
-            if let Some(pos) = self.world.position(site.entity) {
-                if let Some(cable) = self
-                    .state_mut(key)
-                    .and_then(|state| state.grapple.as_deref_mut())
-                {
-                    cable.shorten_at(pos);
-                }
-            }
-        }
-        Ok(())
-    }
-
-    #[inline(never)]
-    pub(in crate::script_init) fn tick_recall_history(
-        &mut self,
-        key: StateKey,
-        node: &Node,
-    ) -> Result<(), InitFault> {
-        let site = self.site(key.instance, node);
-        let window_secs = field(&node.fields, "m_F0BE865D")
-            .as_f64()
-            .filter(|w| w.is_finite() && *w > 0.5 && *w <= 10.0)
-            .unwrap_or(3.0);
-        let _ = self.world.record_recall_sample(site, window_secs);
-        Ok(())
-    }
-
-    #[inline(never)]
-    pub(in crate::script_init) fn begin_recall_rewind(
-        &mut self,
-        key: StateKey,
-        node: &Node,
-    ) -> Result<(), InitFault> {
-        let id = key.instance;
-        let site = self.site(id, node);
-        let frame = self.machine.frame.saturating_add(1);
-        if let Some(pos) = self.world.execute_recall(site, frame) {
-            if let Ok(Some(out_var)) = script_expr::lvalue(field(&node.fields, "m_6B5DA460")) {
-                self.write(source_key(id, out_var), Value::Vector(pos))?;
-            }
-        }
-        // Retail Tracer Recall completes rewind in ~0.9s (56 ticks) instead of stalling indefinitely.
-        self.post_after(id, 900, Event::Timer(key.raw, 1))?;
-        Ok(())
-    }
-
     #[inline(never)]
     pub(in crate::script_init) fn begin_spatial_query(
         &mut self,
@@ -178,31 +53,53 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         if self.world.has_dynamic_map_rigid_bodies(site) == Some(false) {
             return Ok(());
         }
+        // A missing dynamic operand must not turn into a hit at the origin
+        // or a radial push in place of a directed one.
+        let dynamic = self.world.admits_dynamic_physics_explosion(site);
         let center = match self.evaluate(id, node, field(&node.fields, "m_position"), None) {
-            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
-            Some(Value::Entity(e)) if script_expr::valid_entity(e) => {
-                self.world.position(e).unwrap_or([0.0; 3])
-            }
-            _ => self.world.position(site.entity).unwrap_or([0.0; 3]),
+            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => Some(v),
+            Some(Value::Entity(e)) if script_expr::valid_entity(e) => self.world.position(e),
+            _ if dynamic => None,
+            _ => self.world.position(site.entity),
+        };
+        let center = match center {
+            Some(value) => value,
+            None if dynamic => return Ok(()),
+            None => [0.0; 3],
         };
         let radius = self
             .evaluate(id, node, field(&node.fields, "m_radius"), None)
             .and_then(pool_number)
-            .filter(|r| r.is_finite() && *r > 0.0)
-            .unwrap_or(4.0)
-            .clamp(0.25, 40.0);
-        let impulse = self
-            .evaluate(id, node, field(&node.fields, "m_65438EEB"), None)
-            .and_then(pool_number)
-            .filter(|v| v.is_finite())
-            .unwrap_or(0.0);
+            .filter(|r| r.is_finite() && *r > 0.0);
+        if dynamic && radius.is_none() {
+            return Ok(());
+        }
+        let radius = radius.unwrap_or(4.0).clamp(0.25, 40.0);
+        let mut scalar = |name| {
+            let raw = field(&node.fields, name);
+            self.evaluate(id, node, raw, None)
+                .and_then(pool_number)
+                .filter(|v| v.is_finite())
+                .or_else(|| (!dynamic || raw.is_null()).then_some(0.0))
+        };
+        let (Some(impulse), Some(strength)) = (scalar("m_65438EEB"), scalar("m_6EFD110C")) else {
+            return Ok(());
+        };
         let direction = match self.evaluate(id, node, field(&node.fields, "m_direction"), None) {
             Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => Some(v),
+            _ if dynamic && !field(&node.fields, "m_direction").is_null() => return Ok(()),
             _ => None,
         };
-        let _ = self
-            .world
-            .apply_physics_explosion(site, center, radius, impulse, direction);
+        let _ = self.world.apply_physics_explosion(
+            site,
+            PhysicsExplosion {
+                center,
+                radius,
+                direction,
+                strength,
+                impulse,
+            },
+        );
         Ok(())
     }
 
@@ -343,6 +240,26 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Result<(), InitFault> {
         let id = key.instance;
         let site = self.site(id, node);
+        // a source scope retains the originating entity for its health effects.
+        // its children can outlive that entity, as a burn outlives its projectile.
+        let source = field(&node.fields, "m_source");
+        if node.class == "STU_85124386"
+            && script_expr::native_shape(source, "STU_111DA905", Some("m_81A364DE"))
+        {
+            if let Some(Value::Entity(entity)) = self.creation_scalar(
+                id,
+                node,
+                field(source, "m_81A364DE"),
+                Value::Entity(site.entity),
+            )? {
+                if let Some(output) = script_expr::lvalue(field(&node.fields, "m_B049E822"))
+                    .map_err(|_| InitFault::InvalidRoot(id))?
+                {
+                    self.write(source_key(id, output), Value::Entity(entity))?;
+                }
+            }
+            return Ok(());
+        }
         let mut target = 0u32;
         for fname in [
             "m_target",
@@ -460,6 +377,37 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         Ok(())
     }
 
+    pub(in crate::script_init) fn begin_camera_orbit(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+    ) -> Result<(), InitFault> {
+        // `STU_582E0D5F`: 3rd-person camera orbit/framing state. Evaluates
+        // `m_F4669F53` (ground-collision camera lift) and `m_1A76C130`
+        // (vertical clearance in meters) without altering movement speed.
+        let id = key.instance;
+        let ground_collision_lift = self
+            .evaluate(id, node, field(&node.fields, "m_F4669F53"), None)
+            .is_some_and(|v| truthy(&v));
+        let vertical_clearance = self
+            .evaluate(id, node, field(&node.fields, "m_1A76C130"), None)
+            .and_then(pool_number)
+            .filter(|v| v.is_finite() && *v >= 0.0)
+            .unwrap_or(0.0);
+        let offset = match self.evaluate(id, node, field(&node.fields, "m_4AB67781"), None) {
+            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => v,
+            _ => [0.0; 3],
+        };
+        if let Some(state) = self.state_mut(key) {
+            state.kind = StateKind::CameraOrbit(crate::script_init::CameraOrbitSettings {
+                ground_collision_lift,
+                vertical_clearance,
+                offset,
+            });
+        }
+        Ok(())
+    }
+
     #[inline(never)]
     pub(in crate::script_init) fn begin_kinematics_control(
         &mut self,
@@ -572,11 +520,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     dir[1] / len * speed,
                     dir[2] / len * speed,
                 ];
-                let _ = self.world.apply_velocity_ops(
-                    site,
-                    self.machine.frame,
-                    &[crate::script_init::VelocityOp::SetVector(vel)],
-                );
+                let op = if (dir[1] / len).abs() <= 1e-4 {
+                    crate::script_init::VelocityOp::SetHorizontalVector([vel[0], vel[2]])
+                } else {
+                    crate::script_init::VelocityOp::SetVector(vel)
+                };
+                let _ = self
+                    .world
+                    .apply_velocity_ops(site, self.machine.frame, &[op]);
                 self.register_tick(key, self.machine.now_ms);
             }
             _ => {
@@ -722,12 +673,25 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                             probe_dist,
                         ) {
                             let nhlen = hit.normal[0].hypot(hit.normal[2]);
-                            if hit.normal[1].abs() < std::f64::consts::FRAC_1_SQRT_2 && nhlen > 1e-4
-                            {
+                            if hit.normal[1] < 0.45 && nhlen > 1e-4 {
                                 let cos_inc =
                                     -(unit[0] * hit.normal[0] + unit[2] * hit.normal[2]) / nhlen;
                                 if cos_inc >= max_angle_deg.to_radians().cos() {
-                                    wall_hit = true;
+                                    let upper_origin = [pos[0], pos[1] + 1.55, pos[2]];
+                                    let step_clear = self
+                                        .world
+                                        .spatial_ray_cast(
+                                            site,
+                                            self.machine.frame,
+                                            upper_origin,
+                                            unit,
+                                            probe_dist,
+                                        )
+                                        .flatten()
+                                        .is_none();
+                                    if !step_clear {
+                                        wall_hit = true;
+                                    }
                                 }
                             }
                         }
@@ -922,6 +886,22 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         frame,
                         crate::script_init::ScriptedMotion::Teleport(reloc),
                     );
+                    // root teleports schedule Finish at their authored duration (104319 CA34CA).
+                    if field(&node.fields, "m_0B1AA8CA").is_null() {
+                        let duration = self
+                            .evaluate(id, node, field(&node.fields, "m_2B98273A"), None)
+                            .and_then(pool_number)
+                            .filter(|seconds| seconds.is_finite() && *seconds > 0.0);
+                        if let Some(seconds) = duration {
+                            let delay = ((seconds * 1000.0).round() as u64).max(1);
+                            if let Some(end_ms) = self.machine.now_ms.checked_add(delay) {
+                                if let Some(state) = self.state_mut(key) {
+                                    state.teleport_end_ms = Some(end_ms);
+                                }
+                                self.post_after(id, delay, Event::Finish(key.raw))?;
+                            }
+                        }
+                    }
                 }
             }
         } else {
@@ -1003,7 +983,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         let site = self.site(id, node);
         match mode {
             1 => {
-                // `STU_C5D842D8`: Fortify / CC-immunity status (Orisa / Wrecking Ball)
+                // `STU_C5D842D8`: Fortify / CC-immunity / `.03B` crit override status
+                let enabled = field(&node.fields, "m_B3FF693E").is_null()
+                    || self
+                        .evaluate(id, node, field(&node.fields, "m_B3FF693E"), None)
+                        .is_none_or(|v| truthy(&v));
+                let critical_profile = enabled
+                    .then(|| asset_guid(field(&node.fields, "m_D3F2EBDE")))
+                    .flatten();
                 let _ = self.world.set_combat_mod(
                     site,
                     Some(crate::script_init::CombatModEntry {
@@ -1011,6 +998,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         multiplicative: true,
                         value: 1.0,
                         cc_immune: true,
+                        critical_profile,
                     }),
                 );
             }

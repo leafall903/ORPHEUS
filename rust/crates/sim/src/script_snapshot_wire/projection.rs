@@ -6,6 +6,7 @@ use std::{
 };
 
 use crate::script_codecs::{Codec, PayloadError, StatePayload};
+use crate::script_expr::Scope;
 use crate::script_graph::{Graph, Node};
 use crate::script_init::{Issue, Snapshot, StackBinding, State, StateKind};
 use crate::script_wire::{Binding, Value, Variables};
@@ -17,12 +18,99 @@ use super::{
 };
 
 impl<'a> SnapshotEncoder<'a> {
+    /// A failed, isolated visual stack must not suppress unrelated model
+    /// states. Its unavailable output is omitted along with the failed state.
+    /// Shared outputs, child control flow and whole-instance faults still block.
+    fn isolated_failed_scene_stack(
+        graph: &Graph,
+        diagnostic: &crate::script_init::Diagnostic,
+    ) -> Option<(u16, u32)> {
+        fn reads(value: &serde_json::Value, variable: crate::script_expr::Variable) -> bool {
+            if crate::script_expr::dynamic(value).ok().flatten() == Some(variable) {
+                return true;
+            }
+            match value {
+                serde_json::Value::Array(items) => items.iter().any(|v| reads(v, variable)),
+                serde_json::Value::Object(items) => items.values().any(|v| reads(v, variable)),
+                _ => false,
+            }
+        }
+        if !matches!(diagnostic.issue, Issue::Expression(_)) {
+            return None;
+        }
+        let node = graph.node(diagnostic.site.node?)?;
+        if node.class != "STUStatescriptStateStack" {
+            return None;
+        }
+        let variable = crate::script_expr::dynamic(node.field("m_out_Var")?).ok()??;
+        if variable.scope != crate::script_expr::Scope::Instance {
+            return None;
+        }
+        if node
+            .fields
+            .as_object()?
+            .keys()
+            .any(|field| node.links(field).next().is_some())
+            || graph
+                .nodes
+                .iter()
+                .any(|other| other.pos != node.pos && reads(&other.fields, variable))
+        {
+            return None;
+        }
+        Some((node.pos, variable.id))
+    }
+
+    /// Whether a diagnostic on a partially initialized scene entity blocks the
+    /// delivery of the branch it belongs to. Cosmetic graphs keep isolated
+    /// visual-stack failures local; other diagnostics block their branch.
+    pub(crate) fn scene_diagnostic_blocks(
+        graph: &Graph,
+        diagnostic: &crate::script_init::Diagnostic,
+    ) -> bool {
+        if diagnostic.server_only || diagnostic.issue == Issue::ObservationUnavailable {
+            return false;
+        }
+        let visual = graph.nodes.iter().any(|n| {
+            matches!(
+                n.class.as_str(),
+                "STUStatescriptStateCosmeticEntity" | "STU_691BFA55"
+            )
+        }) && !graph
+            .nodes
+            .iter()
+            .any(|n| n.class == "STUStatescriptStateWeaponVolley");
+        !visual
+            || diagnostic
+                .site
+                .node
+                .and_then(|pos| graph.node(pos))
+                .is_none_or(|node| {
+                    graph.remote_positions().contains(&node.pos)
+                        && Self::isolated_failed_scene_stack(graph, diagnostic).is_none()
+                })
+    }
+
     pub fn project(
         &self,
         snapshot: &Snapshot,
         view: View,
     ) -> Result<ProjectedSnapshot, SnapshotError> {
         self.project_with_exclusions(snapshot, view, None, None, None)
+    }
+
+    pub(crate) fn project_observer_instance(
+        &self,
+        snapshot: &Snapshot,
+        id: u16,
+    ) -> Result<ProjectedSnapshot, SnapshotError> {
+        self.project_with_exclusions(
+            snapshot,
+            View::Observer,
+            None,
+            Some(std::slice::from_ref(&id)),
+            None,
+        )
     }
 
     /// A later projection keeps the initial graph tree's entity exclusions and
@@ -38,24 +126,43 @@ impl<'a> SnapshotEncoder<'a> {
         self.project_with_exclusions(
             snapshot,
             baseline.view,
-            Some(&baseline.entity_exclusions),
+            Some(baseline),
             None,
             Some(&baseline.instances),
         )
+    }
+
+    pub(crate) fn scene_instances(
+        &self,
+        snapshot: &Snapshot,
+        instances: &[u16],
+        baseline: Option<&ProjectedSnapshot>,
+    ) -> Result<ProjectedSnapshot, SnapshotError> {
+        self.project_with_exclusions(snapshot, View::Observer, baseline, Some(instances), None)
     }
 
     fn project_with_exclusions(
         &self,
         snapshot: &Snapshot,
         view: View,
-        frozen: Option<&BTreeSet<u32>>,
-        only_instance: Option<u16>,
+        frozen: Option<&ProjectedSnapshot>,
+        selected: Option<&[u16]>,
         reuse: Option<&BTreeMap<u16, Arc<ProjectedInstance>>>,
     ) -> Result<ProjectedSnapshot, SnapshotError> {
+        // A spawned object's private placement or controller state can lack an
+        // observation independently of the effects its script actually started.
+        // A selected-branch projection delivers the branches without blocking
+        // diagnostics; a local visual-stack failure never hides the rest.
         let relevant = |diagnostic: &&crate::script_init::Diagnostic| {
             !diagnostic.server_only
                 && diagnostic.issue != Issue::ObservationUnavailable
-                && only_instance.is_none_or(|id| diagnostic.site.instance == id)
+                && selected.is_none_or(|ids| {
+                    ids.contains(&diagnostic.site.instance)
+                        && self
+                            .graphs
+                            .graph(diagnostic.site.graph)
+                            .is_none_or(|graph| Self::scene_diagnostic_blocks(graph, diagnostic))
+                })
         };
         if snapshot
             .diagnostics
@@ -73,13 +180,17 @@ impl<'a> SnapshotEncoder<'a> {
             });
         }
         let mut entity_exclusions = frozen
-            .cloned()
+            .map(|baseline| baseline.entity_exclusions.clone())
             .unwrap_or_else(|| BTreeSet::from([OWNER_HEALTH]));
-        let mut owner_syncs_health = false;
-        let mut server_only_health = false;
+        let mut default_health_exclusion =
+            frozen.is_none_or(|baseline| baseline.default_health_exclusion);
+        let mut syncs_health = false;
+        let mut server_only_health = frozen.is_some_and(|baseline| {
+            baseline.entity_exclusions.contains(&OWNER_HEALTH) && !baseline.default_health_exclusion
+        });
         let mut instances = BTreeMap::new();
         for (&id, instance) in &snapshot.instances {
-            if instance.is_server_only() || only_instance.is_some_and(|only| id != only) {
+            if instance.is_server_only() || selected.is_some_and(|ids| !ids.contains(&id)) {
                 continue;
             }
             if frozen.is_some() {
@@ -101,23 +212,40 @@ impl<'a> SnapshotEncoder<'a> {
                 }
             }
             let graph = self.graph(id, instance.graph)?;
+            let omitted: Vec<_> = if selected.is_some() {
+                snapshot
+                    .diagnostics
+                    .iter()
+                    .filter(|diagnostic| diagnostic.site.instance == id)
+                    .filter_map(|diagnostic| Self::isolated_failed_scene_stack(graph, diagnostic))
+                    .collect()
+            } else {
+                Vec::new()
+            };
             let exclusions: BTreeSet<u32> = graph.server_only_variables().collect();
-            let variables =
-                self.project_variables(snapshot, id, &instance.variables, &exclusions, view)?;
+            let mut instance_exclusions = exclusions.clone();
+            instance_exclusions.extend(omitted.iter().map(|(_, variable)| *variable));
+            let variables = self.project_variables(
+                snapshot,
+                id,
+                &instance.variables,
+                &instance_exclusions,
+                view,
+            )?;
             if frozen.is_none() {
                 if exclusions.contains(&OWNER_HEALTH) {
                     server_only_health = true;
                 }
-                if view == View::Owner
-                    && graph
-                        .sync_vars
-                        .iter()
-                        .any(|var| var.0 == Some(OWNER_HEALTH) && var.1 == 1)
-                {
-                    owner_syncs_health = true;
-                }
                 entity_exclusions.extend(exclusions);
+            } else {
+                server_only_health |= exclusions.contains(&OWNER_HEALTH);
             }
+            // A presentation script can start after the entity's first tree.
+            // Its authored remote declaration can lift the default health
+            // exclusion, but never an explicit server-only exclusion.
+            syncs_health |= graph.sync_vars.iter().any(|var| {
+                var.0 == Some(OWNER_HEALTH) && var.1 == 1 && (view == View::Owner || var.2 == 1)
+            });
             let mut states = BTreeMap::new();
             for (&raw, state) in &instance.states {
                 let site = StateSite {
@@ -128,7 +256,8 @@ impl<'a> SnapshotEncoder<'a> {
                 let node = graph
                     .state(usize::from(raw))
                     .ok_or(SnapshotError::MissingState(site))?;
-                if !node.is_networked()
+                if omitted.iter().any(|(pos, _)| *pos == node.pos)
+                    || !node.is_networked()
                     || (view == View::Observer
                         && (presenter(node) || !graph.remote_positions().contains(&node.pos)))
                 {
@@ -233,17 +362,25 @@ impl<'a> SnapshotEncoder<'a> {
                 }),
             );
         }
-        if frozen.is_none() && owner_syncs_health && !server_only_health {
+        if server_only_health {
+            entity_exclusions.insert(OWNER_HEALTH);
+            default_health_exclusion = false;
+        } else if syncs_health {
             entity_exclusions.remove(&OWNER_HEALTH);
+            default_health_exclusion = false;
         }
-        let variables = if let Some(id) = only_instance {
-            let graph = self.graph(id, snapshot.instances[&id].graph)?;
-            let related: BTreeSet<_> = graph
-                .sync_vars
-                .iter()
-                .filter(|var| var.1 == 1)
-                .filter_map(|var| var.0)
-                .collect();
+        let variables = if let Some(ids) = selected {
+            let mut related = BTreeSet::new();
+            for &id in ids {
+                let graph = self.graph(id, snapshot.instances[&id].graph)?;
+                related.extend(
+                    graph
+                        .sync_vars
+                        .iter()
+                        .filter(|var| var.1 == 1)
+                        .filter_map(|var| var.0),
+                );
+            }
             let excluded = snapshot
                 .variables
                 .keys()
@@ -268,7 +405,17 @@ impl<'a> SnapshotEncoder<'a> {
                 if owner == 0 {
                     !entity_exclusions.contains(&variable)
                 } else {
-                    owner == id && private.is_none_or(|vars| vars.binary_search(&variable).is_err())
+                    owner == id
+                        && private.is_none_or(|vars| vars.binary_search(&variable).is_err())
+                        && (selected.is_none()
+                            || !snapshot
+                                .diagnostics
+                                .iter()
+                                .filter(|diagnostic| diagnostic.site.instance == id)
+                                .filter_map(|diagnostic| {
+                                    Self::isolated_failed_scene_stack(graph, diagnostic)
+                                })
+                                .any(|(_, omitted)| omitted == variable))
                 }
             });
             callouts.push(action);
@@ -278,6 +425,7 @@ impl<'a> SnapshotEncoder<'a> {
             view,
             variables,
             entity_exclusions,
+            default_health_exclusion,
             instances,
             callout: 0,
             callouts,
@@ -418,6 +566,182 @@ impl<'a> SnapshotEncoder<'a> {
         Ok(links)
     }
 
+    fn project_bindings_at_shot(
+        &self,
+        snapshot: &Snapshot,
+        owner: u16,
+        variable: u32,
+        bindings: &[StackBinding],
+        captured: &[(u16, u16, State)],
+    ) -> Result<Vec<Binding>, SnapshotError> {
+        let mut links = Vec::with_capacity(bindings.len());
+        for &binding in bindings {
+            let invalid = || SnapshotError::InvalidBinding {
+                owner,
+                variable,
+                binding,
+            };
+            let source = snapshot
+                .instances
+                .get(&binding.instance)
+                .ok_or_else(invalid)?;
+            if source.is_server_only() {
+                continue;
+            }
+            let provider = captured
+                .iter()
+                .find(|(instance, raw, _)| {
+                    *instance == binding.instance && *raw == binding.raw_state
+                })
+                .map(|(_, _, state)| state)
+                .or_else(|| source.states.get(&binding.raw_state));
+            if !provider.is_some_and(|state| {
+                state.active
+                    && matches!(
+                        (state.kind, binding.slot),
+                        (StateKind::Stack { .. }, 0) | (StateKind::Ability { .. }, 1)
+                    )
+            }) {
+                return Err(invalid());
+            }
+            let graph = self.graph(binding.instance, source.graph)?;
+            let node = graph
+                .state(usize::from(binding.raw_state))
+                .ok_or_else(invalid)?;
+            if node.is_networked() {
+                links.push(Binding {
+                    instance: binding.instance,
+                    state: binding.raw_state,
+                    state_bits: graph.header.states_bits,
+                    slot: binding.slot,
+                    priority: binding.priority.level,
+                    above: binding.priority.above_equals,
+                });
+            }
+        }
+        Ok(links)
+    }
+
+    /// Encode the minimal live presentation captured before a volley exits its
+    /// subgraph. Current pose-time snapshots may have already removed providers.
+    pub(crate) fn capture_owner_volley_at_shot(
+        &self,
+        snapshot: &Snapshot,
+        captured: &crate::script_init::ShotOwnerPresentation,
+        volley: &mut super::FrozenVolley,
+    ) -> Result<bool, SnapshotError> {
+        let event = volley.event;
+        if snapshot.entity != event.entity {
+            return Ok(false);
+        }
+        let Some(_source) = snapshot
+            .instances
+            .get(&event.instance)
+            .filter(|instance| instance.graph == event.graph && instance.parent == volley.parent)
+        else {
+            return Ok(false);
+        };
+        let mut main = None;
+        let mut extras = Vec::new();
+        for (id, raw, state) in &captured.states {
+            let Some(instance) = snapshot
+                .instances
+                .get(id)
+                .filter(|instance| !instance.is_server_only())
+            else {
+                return Ok(false);
+            };
+            let graph = self.graph(*id, instance.graph)?;
+            let site = StateSite {
+                instance: *id,
+                graph: graph.index,
+                state: *raw,
+            };
+            let node = graph
+                .state(usize::from(*raw))
+                .ok_or(SnapshotError::MissingState(site))?;
+            if !node.is_networked() {
+                continue;
+            }
+            let Some(codec) = self
+                .codecs
+                .codec(&node.class)
+                .filter(|codec| codec.projected())
+            else {
+                return Err(SnapshotError::UnsupportedState {
+                    site,
+                    class: node.class.clone(),
+                    kind: Box::new(state.kind),
+                });
+            };
+            let payload = state_payload(state, codec, captured.now_ms).ok_or_else(|| {
+                SnapshotError::UnsupportedState {
+                    site,
+                    class: node.class.clone(),
+                    kind: Box::new(state.kind),
+                }
+            })?;
+            let projected = ProjectedState {
+                active: state.active,
+                payload,
+                link: None,
+                volley: match state.kind {
+                    StateKind::WeaponVolley {
+                        ammo_var, ammo0, ..
+                    } => Some(VolleyActivation {
+                        identity: (state.activation, state.start_ms),
+                        ammo: ammo_var.map(|variable| (variable, ammo0)),
+                    }),
+                    _ => None,
+                },
+            };
+            if *id == event.instance && *raw == event.raw_state {
+                main = Some(projected);
+            } else {
+                extras.push(super::OwnerVolleyState {
+                    instance: *id,
+                    raw: *raw,
+                    graph: graph.index,
+                    parent: instance.parent,
+                    state: projected,
+                });
+            }
+        }
+        let Some(main) = main.filter(|state| {
+            state.volley.map(|v| v.identity) == Some((event.activation, event.activation_ms))
+        }) else {
+            return Ok(false);
+        };
+        let mut presentation = Vec::new();
+        for (variable, value, bindings) in &captured.variables {
+            let owner = match variable.scope {
+                Scope::Entity => 0,
+                Scope::Instance => event.instance,
+            };
+            let links = self.project_bindings_at_shot(
+                snapshot,
+                owner,
+                variable.id,
+                bindings,
+                &captured.states,
+            )?;
+            if matches!(value, Value::Map(_) | Value::IdentifierMap(_)) {
+                if !links.is_empty() {
+                    return Err(SnapshotError::UnsupportedMap {
+                        owner,
+                        variable: variable.id,
+                    });
+                }
+                continue;
+            }
+            let value = (!matches!(value, Value::Null) || !links.is_empty()).then(|| value.clone());
+            let links = (!links.is_empty()).then_some(links);
+            presentation.push((*variable, value, links));
+        }
+        volley.owner = Some(super::OwnerVolley::new(main, extras, presentation));
+        Ok(true)
+    }
+
     pub(crate) fn is_mission_notification_graph(graph: &Graph) -> bool {
         graph
             .nodes
@@ -459,8 +783,7 @@ impl<'a> SnapshotEncoder<'a> {
         }) else {
             return Ok(None);
         };
-        self.project_with_exclusions(snapshot, View::Observer, None, Some(id), None)
-            .map(Some)
+        self.project_observer_instance(snapshot, id).map(Some)
     }
 
     pub(crate) fn post_match_screens(
@@ -600,6 +923,7 @@ impl<'a> SnapshotEncoder<'a> {
             entity: snapshot.entity,
             view: View::Observer,
             entity_exclusions: BTreeSet::new(),
+            default_health_exclusion: false,
             variables,
             instances,
             callout: 0,
@@ -694,6 +1018,7 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
             | StateKind::EntityAttach { .. }
             | StateKind::ModifierControl { .. }
             | StateKind::KinematicsControl { .. }
+            | StateKind::CameraOrbit(_)
             | StateKind::PlacementCast { .. }
             | StateKind::TeleportEffect
             | StateKind::ProximityTrigger { .. }
@@ -743,8 +1068,15 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
             | StateKind::GamePadVibration,
             Some("none"),
         ) if codec.empty() => StatePayload::new(),
-        (StateKind::Shockwave { .. }, Some("shockwave")) => {
-            StatePayload::from([("has_list".into(), Value::Bool(false))])
+        (StateKind::Shockwave { managed, traveled }, Some("shockwave")) => {
+            if managed {
+                StatePayload::from([
+                    ("has_list".into(), Value::Bool(true)),
+                    ("f".into(), Value::Float(f64::from(traveled))),
+                ])
+            } else {
+                StatePayload::from([("has_list".into(), Value::Bool(false))])
+            }
         }
         (StateKind::BooleanSwitch(current), Some("switch")) => {
             StatePayload::from([("current".into(), Value::Bool(current))])
@@ -782,6 +1114,9 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
         (StateKind::MessageIdle | StateKind::BossPauseReceiver { .. }, Some("message")) => {
             StatePayload::new()
         }
+        (StateKind::PersistentReceive { sender }, Some("message")) => {
+            StatePayload::from([("sender_entity".into(), Value::Entity(sender))])
+        }
         (StateKind::WaitFrames { target }, Some("frames")) => {
             StatePayload::from([("target".into(), Value::Integer(i64::from(target)))])
         }
@@ -799,6 +1134,14 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
             ("top".into(), Value::Bool(top)),
             ("under".into(), Value::Bool(under)),
         ]),
+        (StateKind::Stack { top, under }, Some("stack_counter")) => StatePayload::from([
+            ("top".into(), Value::Bool(top)),
+            ("under".into(), Value::Bool(under)),
+            (
+                "counter".into(),
+                Value::Integer(i64::from(state.activation)),
+            ),
+        ]),
         (StateKind::Ability { flags }, Some("ability")) => {
             let mut payload =
                 StatePayload::from([("flags".into(), Value::Integer(i64::from(flags)))]);
@@ -814,10 +1157,22 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
             }
             payload
         }
-        (StateKind::Anim, Some("anim")) => StatePayload::from([(
-            "counter".into(),
-            Value::Integer(i64::from(state.activation & 7)),
-        )]),
+        (StateKind::Anim, Some("anim")) => {
+            let mut payload = StatePayload::from([(
+                "counter".into(),
+                Value::Integer(i64::from(state.activation & 7)),
+            )]);
+            if state.active {
+                // Retail CBD370 leaves the previous seek offset untouched when
+                // time is absent. CBEDA0 supplies elapsed milliseconds, including
+                // an explicit zero for a new activation; CC5810 applies that
+                // offset to playback and to the animation's start clock.
+                let elapsed =
+                    u32::try_from(now_ms.saturating_sub(state.start_ms)).unwrap_or(u32::MAX);
+                payload.insert("time".into(), Value::Integer(i64::from(elapsed)));
+            }
+            payload
+        }
         (StateKind::Effect, Some("counter2")) => StatePayload::from([(
             "counter".into(),
             Value::Integer(i64::from(state.activation & 3)),
@@ -826,24 +1181,25 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
             StateKind::SendMessage | StateKind::ProjectedSelfSend | StateKind::PersistentSend(_),
             Some("send"),
         ) => StatePayload::new(),
-        (StateKind::ClientPulse { count, fresh_at }, Some("pulser")) => StatePayload::from([
-            ("count".into(), Value::Integer(i64::from(count))),
-            (
-                "fresh".into(),
-                Value::Bool(fresh_at.is_some_and(|at| now_ms.saturating_sub(at) <= 500)),
-            ),
-        ]),
+        (StateKind::ClientPulse { count, fresh_at }, Some("pulser")) => {
+            super::client_pulse_payload(count, fresh_at, now_ms)
+        }
         (
             StateKind::Plain | StateKind::PhaseScriptList | StateKind::HitTracker { .. },
             Some("hits"),
-        )
-        | (StateKind::PhaseTransition, Some("bit"))
-        | (
+        ) => StatePayload::new(),
+        (StateKind::PhaseTransition, Some("bit")) => {
+            StatePayload::from([("value".into(), Value::Bool(state.active))])
+        }
+        (
             StateKind::Plain | StateKind::TeleportEffect,
             Some("blink" | "time16+s64" | "two_vectors+s64"),
         )
-        | (StateKind::RecallRewind, Some("time16+s64"))
-        | (
+        | (StateKind::RecallRewind, Some("time16+s64")) => StatePayload::from([(
+            "time".into(),
+            Value::Integer(i64::try_from(state.start_ms).unwrap_or(0)),
+        )]),
+        (
             StateKind::Plain
             | StateKind::PlacementSelector { .. }
             | StateKind::PlacementCast { .. },

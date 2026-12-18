@@ -345,6 +345,32 @@ impl LootBoxEngine {
         Ok(messages)
     }
 
+    /// Grant any missing OWL home/away skin pairs for unlocked items in `profile`.
+    pub fn add_missing_pairs(&self, profile: &mut Profile, collection: &Collection) -> Vec<u64> {
+        if profile.unlock_all {
+            return Vec::new();
+        }
+        let mut owned: Vec<u64> = profile
+            .unlocked_items
+            .iter()
+            .filter_map(|v| v.as_str().and_then(orpheus_core::parse_guid))
+            .collect();
+        owned.sort_unstable();
+        owned.dedup();
+        let mut added = Vec::new();
+        for guid in owned {
+            if let Some(other) = collection.items().team_skin_pair(guid) {
+                if !collection.owns(profile, other) && !added.contains(&other) {
+                    profile
+                        .unlocked_items
+                        .push(Json::String(format!("0x{other:016X}")));
+                    added.push(other);
+                }
+            }
+        }
+        added
+    }
+
     fn pick(
         &self,
         event: i64,

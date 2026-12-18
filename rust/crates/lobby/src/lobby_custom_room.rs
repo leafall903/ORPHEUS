@@ -344,7 +344,7 @@ pub struct Member {
 pub struct CustomMapCandidate {
     pub map_guid: u64,
     pub mode_guid: u64,
-    pub mode_name: &'static str,
+    pub mode_name: String,
     pub preset_guid: u64,
     pub capacity: Capacity,
     pub ffa: bool,
@@ -380,13 +380,17 @@ impl CustomRoom {
         }
     }
 
-    pub fn enabled_map_candidates(&self) -> Option<Vec<CustomMapCandidate>> {
+    pub fn enabled_map_candidates(
+        &self,
+        supports_additional_mode: impl Fn(u64) -> bool,
+    ) -> Option<Vec<CustomMapCandidate>> {
         if self.pending.is_some() {
             return None;
         }
         let mut candidates = Vec::new();
         for (map_guid, rules) in self.settings.enabled_maps() {
             let mode = number(rules.get(&0xb0));
+            let preset_guid = number(rules.get(&0xa8));
             let mode_name = match mode {
                 0x0230_0000_0000_0007 => "Capture the Flag",
                 0x0230_0000_0000_0009 => "Elimination",
@@ -399,6 +403,11 @@ impl CustomRoom {
                 0x0230_0000_0000_001d => "Team Deathmatch",
                 0x0230_0000_0000_001e => "Deathmatch",
                 0x0230_0000_0000_0070 => "Bounty Hunter",
+                _ if supports_additional_mode(mode) => self
+                    .settings
+                    .presets()
+                    .find(|&(key, id, label)| key == mode && id == preset_guid && !label.is_empty())
+                    .map_or("Custom", |(_, _, label)| label),
                 _ => continue,
             };
             let capacity = self.capacity(Some(rules));
@@ -419,8 +428,8 @@ impl CustomRoom {
             candidates.push(CustomMapCandidate {
                 map_guid,
                 mode_guid: mode,
-                mode_name,
-                preset_guid: number(rules.get(&0xa8)),
+                mode_name: mode_name.to_owned(),
+                preset_guid,
                 capacity,
                 ffa,
                 team_sizes,

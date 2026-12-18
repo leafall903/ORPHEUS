@@ -62,6 +62,8 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
     let target = BOT_ENTITY + if hit_effect { 5 } else { 1 };
     let mut nameplate_target_health = None;
     let mut allied_nameplates = HashSet::new();
+    let mut expected_creates = 36;
+    let mut pack_entities = HashSet::new();
     let collection = Collection::new(
         &RetailTemplates::load(data.join("retail_templates.json")).unwrap(),
         Arc::new(ItemDb::load(&data).unwrap()),
@@ -108,7 +110,15 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
         },
         (&assets, &collection),
         |map| {
+            let original_placement_count = map.placeables.len();
             let mut scene = assets.prepare(map)?;
+            expected_creates += scene.map().placeables.len() - original_placement_count;
+            pack_entities.extend(
+                scene
+                    .practice_health_packs()
+                    .iter()
+                    .map(|&placeable| crate::room_primitives::MAP_ENTITY_BIT | placeable),
+            );
             expected_mode = scene.mode_ui().clone();
             if matches!(
                 fixture,
@@ -325,6 +335,7 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
     let mut controller = false;
     let mut moving_bot = false;
     let mut npc_full_parents = HashMap::new();
+    let mut pack_baselines = HashSet::new();
     let mut acknowledged_npc_baselines = HashSet::new();
     let mut target_nameplate = !matches!(fixture, PreparedFixture::StockNameplate { .. });
     loop {
@@ -368,6 +379,14 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
                     assert_eq!(bits.bits(3).unwrap(), 2);
                     assert!(bits.w_var().unwrap() >= crate::game_clock::FIRST_TICK);
                     controller = true;
+                } else if pack_entities.contains(&record.entity) {
+                    assert_eq!((script.first, script.span), (0, 1));
+                    assert!(
+                        observer_descriptors(&script)
+                            .iter()
+                            .any(|entry| entry.graph == 0x0046)
+                    );
+                    pack_baselines.insert(record.entity);
                 } else {
                     assert!(
                         scripted_bots && (BOT_ENTITY..BOT_ENTITY + 15).contains(&record.entity)
@@ -402,7 +421,9 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
                 }
             }
         }
-        if !retried_all_creates && creates.len() == 36 && lost.iter().all(|id| creates.contains(id))
+        if !retried_all_creates
+            && creates.len() == expected_creates
+            && lost.iter().all(|id| creates.contains(id))
         {
             retried_all_creates = true;
             // Receive one more datagram before acknowledging these creates.
@@ -417,6 +438,7 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
             && mode
             && controller
             && moving_bot
+            && pack_baselines == pack_entities
             && target_nameplate
             && allied_nameplates.is_empty()
         {
@@ -1259,6 +1281,22 @@ pub fn exercise_hero_selection(
     };
     let controller =
         crate::game_controller::Controller::load(assets.graphs(), PRACTICE_RANGE_MODE).unwrap();
+    let selection_delta = |cmfd, hero, open| {
+        controller
+            .selection_delta(
+                cmfd,
+                ControllerFrame {
+                    select_open: open,
+                    skins: open,
+                    hide_assemble: true,
+                    hero: Some(hero),
+                    send_selection: true,
+                    ..ControllerFrame::default()
+                },
+                true,
+            )
+            .unwrap()
+    };
     let verify_controller = |records: &[WorldRecord], hero, open| {
         let script = records
             .iter()
@@ -1272,20 +1310,7 @@ pub fn exercise_hero_selection(
         let mut reader = script.bits();
         assert_eq!(reader.bits(3).unwrap(), 2);
         let cmfd = reader.w_var().unwrap();
-        let expected = controller
-            .selection_delta(
-                cmfd,
-                ControllerFrame {
-                    select_open: open,
-                    skins: open,
-                    hide_assemble: true,
-                    hero: Some(hero),
-                    send_selection: true,
-                    ..ControllerFrame::default()
-                },
-                true,
-            )
-            .unwrap();
+        let expected = selection_delta(cmfd, hero, open);
         assert_eq!(script.width, expected.bit_len());
         assert_eq!(script.data, expected.as_bytes());
         cmfd
@@ -1330,14 +1355,14 @@ pub fn exercise_hero_selection(
             let mut bits = script.bits();
             assert_eq!(bits.bits(3).unwrap(), 2);
             let cmfd = bits.w_var().unwrap();
+            assert!(script.first <= *end + 1);
+            *end = (*end).max(script.first + script.span);
             if bits.w_var().unwrap() != 7 {
                 continue;
             }
             let expected = crate::script_wire::owner_ack(cmfd).unwrap();
             assert_eq!(script.width, expected.bit_len());
             assert_eq!(script.data, expected.as_bytes());
-            assert!(script.first <= *end + 1);
-            *end = (*end).max(script.first + script.span);
         }
     };
     // The acknowledged stock body has an owner VM, so its own movement
@@ -1395,6 +1420,7 @@ pub fn exercise_hero_selection(
         let packet = client.receive();
         assert!(client.window.accept(packet.seq));
         let records = world_records(schemas, &packet);
+        let previous_end = controller_end;
         observe_controller_ack(&records, &mut controller_end);
         let changes: Vec<_> = describe(&records)
             .into_iter()
@@ -1412,11 +1438,13 @@ pub fn exercise_hero_selection(
                 .expect("controller chunk while reopening hero selection");
             let mut bits = script.bits();
             assert_eq!(bits.bits(3).unwrap(), 2);
-            bits.w_var().unwrap();
-            if bits.w_var().unwrap() != 7 {
-                assert!(script.first > 0 && script.first <= controller_end + 1);
-                assert!(script.first + script.span > controller_end);
-                controller_end = script.first + script.span;
+            let cmfd = bits.w_var().unwrap();
+            // The reliable stream also carries membership deltas. Only the
+            // authored open-selection payload completes this request.
+            let expected = selection_delta(cmfd, SOLDIER, true);
+            if script.width == expected.bit_len() && script.data == expected.as_bytes() {
+                assert!(script.first > 0 && script.first <= previous_end + 1);
+                assert!(script.first + script.span > previous_end);
                 break verify_controller(&records, SOLDIER, true);
             }
         }

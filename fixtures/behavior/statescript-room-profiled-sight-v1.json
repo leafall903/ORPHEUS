@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-room-profiled-sight",
+  "target_build": 104319,
+  "source": "Synthetic room bodies, a breakable panel and two receiver bindings",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "radius": 4,
+    "positions": [[0, 0, 3], [0, 0, 4.25]],
+    "wall_vertices": [[-3, -1, 1.5], [3, -1, 1.5], [0, 4, 1.5]],
+    "breakable_placement": 7,
+    "receiver_position": [0, 0.5, 1.5]
+  },
+  "expected": {
+    "intact_at_capture": [],
+    "broken": [0],
+    "missing_sample": [0],
+    "receiver_alive_at_capture": [],
+    "explicit_empty_override": [0]
+  }
+}

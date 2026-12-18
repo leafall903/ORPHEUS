@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-entity-presence-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "cases": [
+    {"subject": 42, "exists": true, "expected": true},
+    {"subject": 42, "exists": false, "expected": false},
+    {"subject": 42, "exists": null, "expected": null},
+    {"subject": 0, "exists": true, "expected": false},
+    {"subject": null, "exists": true, "expected": false}
+  ]
+}

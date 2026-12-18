@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "settled-contact-relative-to-recipient",
+  "evidence": "104319 touch receiver reads the other entity. Point and normal follow the previous Rust host convention.",
+  "input": {"entities": [23, 31], "position": [1, 2, 3], "direction": [0.6, 0, -0.8]},
+  "expected": [
+    {"recipient": 23, "other": 31, "direction": [0.6, 0, -0.8]},
+    {"recipient": 31, "other": 23, "direction": [-0.6, 0, 0.8]}
+  ]
+}

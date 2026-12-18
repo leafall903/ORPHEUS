@@ -371,6 +371,7 @@ impl State {
                         world.scene.step_bots(room_tick, &world.patrol)?;
                     }
                     room.advance_mines(room_tick, room_now)?;
+                    room.advance_encounter(room_tick)?;
                     Ok(())
                 })?;
             }
@@ -395,12 +396,6 @@ impl State {
                         };
                         let player = &room.players[slot];
                         if !player.gone && peer.world.world_started() {
-                            let encounter_hero = world
-                                .scene
-                                .simulation()
-                                .player_body_by_owner(peer.world.owner())
-                                .map(|state| state.hero);
-                            world.scene.try_step_encounter(room_tick, encounter_hero)?;
                             peer.world.queue_encounter_presentation(&world.scene)?;
                             peer.advance_payload_voice(&schemas, player.info.team, room_now)?;
                             peer.world.queue_custom_mode_presentation(
@@ -655,7 +650,13 @@ impl State {
                         Vec::new()
                     } else {
                         match &room.world {
-                            Some(world) => peer.world.movement(&world.scene, frame_tick)?,
+                            Some(world) => {
+                                if peer.world.world_started() {
+                                    peer.egress
+                                        .set_map_fracture_mask(world.scene.map_fracture_mask());
+                                }
+                                peer.world.movement(&world.scene, frame_tick)?
+                            }
                             None => Vec::new(),
                         }
                     };

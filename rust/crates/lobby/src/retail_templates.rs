@@ -37,7 +37,7 @@ const CUSTOM_GAMES: u32 = 0x2128_6b49;
 const FRIENDS: u32 = 0xf470_e2ab;
 const OWL_LIVE: u32 = 0x713d_7589;
 const REPLAYS: u32 = 0x5894_d085;
-const STORE: u32 = 0x4bad_7a7e;
+pub const STORE: u32 = 0x4bad_7a7e;
 
 // Retain capture order, including groups whose protocol has no descriptive name.
 pub const AT_LOGIN: [(u32, u32); 34] = [
@@ -202,6 +202,14 @@ impl RetailTemplates {
             }
         }
         Ok(fields)
+    }
+
+    /// Build localized STORE (`0x4BAD7A7E`) messages for live refresh pushes.
+    pub fn store_messages(&self, region: &str) -> Vec<LobbyMessage> {
+        self.all(STORE, None)
+            .into_iter()
+            .map(|(id, fields)| (STORE, id, localize_fields(&fields, region)))
+            .collect()
     }
 }
 
@@ -581,6 +589,9 @@ mod tests {
         } else {
             assert!(!login.is_empty());
             assert_eq!(digest(&login).len(), 64);
+        }
+        for (crc, _, _) in templates.store_messages("EU") {
+            assert_eq!(crc, STORE);
         }
     }
 }

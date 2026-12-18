@@ -1,7 +1,13 @@
 use super::encode::write_mask;
+mod actor_rekey;
+mod animation_elapsed;
 mod arming;
+mod barrier_health;
 mod callouts;
+pub(super) mod entity_test_reader;
 mod owner_instance_visibility;
+mod owner_volley;
+mod scene_isolation;
 use super::*;
 use crate::script_expr::Scope;
 use crate::script_init::{
@@ -13,6 +19,63 @@ use serde_json::{Value as Json, json};
 mod voice;
 
 const ENTITY: u32 = 0xa000_0101;
+
+#[test]
+fn persistent_receive_projects_sender_for_owner_and_observer() {
+    use crate::bits::BitReader;
+
+    let (graphs, mut snapshot) = fixture();
+    let codecs = CodecTable::from_json(CODECS).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let codec = codecs.codec("STUStatescriptStateGameMessageEntry").unwrap();
+    for sender in [
+        0,
+        0x1000_0101,
+        0x8000_0101,
+        0xa000_0101,
+        0xa000_0303,
+        0xffff_ffff,
+    ] {
+        snapshot
+            .instances
+            .get_mut(&1)
+            .unwrap()
+            .states
+            .get_mut(&3)
+            .unwrap()
+            .kind = StateKind::PersistentReceive { sender };
+        for view in [View::Owner, View::Observer] {
+            let mut projected = encoder.project(&snapshot, view).unwrap();
+            projected.map_entity_references(|id| (id == 0xa000_0101).then_some(0x8000_0202));
+            let state = &projected.instances[&1].states[&3];
+            let mode = match view {
+                View::Owner => PayloadMode::Owner {
+                    full: true,
+                    frame_time: 0,
+                    frame_ms: 16,
+                },
+                View::Observer => PayloadMode::Remote { full: true },
+            };
+            let bytes = state.encode_payload(codec, mode).unwrap();
+            let mut bits = BitReader::new(bytes.as_bytes());
+            if view == View::Owner {
+                let mapped = if sender == 0xa000_0101 {
+                    0x8000_0202
+                } else {
+                    sender
+                };
+                let valid = crate::script_expr::valid_entity(mapped) && mapped & 0x8000_0000 != 0;
+                assert_eq!(bits.bit().unwrap(), valid);
+                if valid {
+                    assert_eq!(bits.bit().unwrap(), mapped & 0x2000_0000 != 0);
+                    assert_eq!(bits.var_b().unwrap(), mapped & 0x1fff_ffff);
+                }
+            }
+            assert!(!bits.bit().unwrap());
+        }
+    }
+}
+
 pub(crate) const CODECS: &str = r#"{"classes":{
     "12340001":{"name":"STUStatescriptState","codec":"none","stec":false,"status":"VERIFIED","layout":[]},
     "12340002":{"name":"STUStatescriptStateBooleanSwitch","codec":"switch","stec":false,"status":"VERIFIED",
@@ -23,7 +86,8 @@ pub(crate) const CODECS: &str = r#"{"classes":{
     "12340003":{"name":"STU_37D754C8","codec":"subscript","stec":false,"status":"VERIFIED",
         "layout":[{"op":"if","c":"H","then":[{"op":"w_u16","f":"child"},{"op":"bits","f":"flag","n":1}],"else":[]}]},
     "12340004":{"name":"STUStatescriptStateGameMessageEntry","codec":"message","stec":false,"status":"VERIFIED",
-        "layout":[{"op":"if","c":"H","then":[{"op":"bits","f":"has_sender","n":1}],"else":[]},
+        "layout":[{"op":"if","c":"H","then":[{"op":"bits","f":"has_sender","n":1},
+                  {"op":"if","c":"has_sender","then":[{"op":"bits","f":"sender_kind","n":1},{"op":"var_b","f":"sender"}],"else":[]}],"else":[]},
                   {"op":"bits","f":"stacked","n":1}]},
     "12340005":{"name":"STUStatescriptStateWait","codec":"none","stec":false,"status":"VERIFIED","layout":[]},
     "594C2D80":{"name":"STUStatescriptStateStack","codec":"stack","stec":false,"status":"VERIFIED",
@@ -1519,10 +1583,15 @@ fn ability_cooldown_and_push_binding_match_python_bytes() {
         .unwrap();
     // Python owner_delta and remote_full_frame; the observer has neither
     // a pushed binding nor the owner's cooldown timestamp.
+    let marker_contract: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/native-owner-marker-inputs-v1.json"
+    ))
+    .unwrap();
+    let golden = &marker_contract["golden"];
     check(
         initial.update.chunk.as_ref().unwrap(),
-        245,
-        "04000010add207c00a4007300928602800e0010100407f020000fc50490c00",
+        golden["bits"].as_u64().unwrap() as usize,
+        golden["hex"].as_str().unwrap(),
     );
     check(
         &encoder.full(&observer).unwrap(),
@@ -3431,5 +3500,40 @@ fn project_next_reuses_arc_for_unchanged_instances_and_reprojects_on_mutation() 
     assert!(
         !std::sync::Arc::ptr_eq(&p2.instances[&1], &p3.instances[&1]),
         "mutated instance revision must allocate a fresh ProjectedInstance"
+    );
+}
+
+#[test]
+fn mapped_projection_reprojects_when_viewer_identity_changes() {
+    let graphs = GraphStore::from_json(
+        &serde_json::to_vec(&json!({
+            "version": 1, "graphs": [graph(1, vec![], json!([]), json!([]), json!([]), json!([]))],
+            "bodies": {}, "missing": []
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    let codecs = CodecTable::from_json(CODECS).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let actor = 0xc018_0001;
+    let viewer = 0xa000_0303;
+    let mut root = Root::new(1, 1);
+    root.variables.insert(41, Value::Entity(actor));
+    let snapshot = initialize(
+        &graphs,
+        ENTITY,
+        Variables::new(),
+        vec![root],
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    let mut before = encoder.project(&snapshot, View::Observer).unwrap();
+    before.resolve_entity_values(&|wire| if wire == actor { 0 } else { wire });
+    let mut after = encoder.project_next(&snapshot, &before).unwrap();
+    after.resolve_entity_values(&|wire| if wire == actor { viewer } else { wire });
+    assert_eq!(
+        after.instance_variables(1).unwrap().get(&41),
+        Some(&Value::Entity(viewer))
     );
 }

@@ -4,7 +4,182 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+- **Owner drive completion:** an accepted same-frame move result now retains ordinary drive retirement even when a fresh jump is pressed; a cancelled scope still discards its stale result. Synthetic tests cover the ordering; exact-frame original-client acceptance is pending.
+
+- **Owner movement reconciliation:** mounted mobility blocker classes contribute their state sites once at
+  graph mount (no kit-wide static veto) and eligibility is recomputed from the VM's active state indices on every
+  completed posed step, so an aim-down-sights or other camera-only state no longer blanks the owner correction
+  channel while an actually active movement drive still does. A pinned synthetic fixture covers the eligibility
+  phases and the prepared Practice Range movement probe covers the live ADS channel. Original-client walking,
+  scoped motion and hit alignment on Widowmaker and Ana were accepted on the candidate.
+
+- **Airborne jump cancellation:** a player jump that cancels an active airborne fixed-target drive on its
+  processed command now keeps the drive's measured velocity exactly once (no withdrawal subtraction, no added
+  impulse) instead of dropping the body dead, while natural drive completion still retires normally; a held
+  jump, a command gap, or an earlier retirement never consume the release. Synthetic unit fixture and prepared
+  hook lanes cover both paths; original-client hook cancellation without rollback was accepted on the candidate.
+
+- **Localized roster budget:** the shared match-roster builder now checks the real framed datagram size and,
+  only on overflow, projects every bot display name to the largest common UTF-8-boundary byte ceiling that fits,
+  so a localized full roster is delivered bounded (identical for validation, the initial send and every retry)
+  instead of rejecting the owner body creation at the lobby screen. A synthetic fixture pins the fitting
+  pass-through and the projected sizes; original-client entry and spawn in a Russian Practice Range were accepted.
+
+- **Authored summoned-entity owners:** preserve the authored owner independently of the creating body through pet creation, component 72 and late-join snapshots, including explicit zero and creator transfers. Synthetic tests cover creation and relation cases; a prepared Reinhardt barrier diagnostic exercised its owner selector and receiver. The mapping to component 72 follows donor inference. A local 104319 client playtest on the uncommitted candidate still found the barrier invisible; barrier interception was not verified in the client.
+
+- **Generic player state completion:** restore the earlier structural compatibility for untimed parent-owned states with an authored finish/end continuation; states without a continuation remain parent-controlled. Synthetic cases and a prepared 104319 ability-sequence diagnostic cover the fallback. In a local 104319 client playtest on the uncommitted candidate, Reinhardt's Fire Strike was visible but distorted, Charge moved and stunned but did not pin and no impact damage was observed, and subsequent abilities were reported blocked after contact. Earthshatter damaged and stunned without its wave or target animations. Native semantics and complete original-client acceptance remain open.
+
+- **Scripted entity combat modifiers:** provision a modifier registry for scripted pets and deployables without replacing an existing registry. In a prepared 104319 Practice Range test, an owner burst dealt 72 damage without a placement and 144 through it; the same test without the registry yielded 72 in both cases. A local 104319 client playtest reported increased damage through the Matrix; healing and attribution remain unverified.
+
+- **Revealed pet poses:** publish an unattached summoned entity's movement pose after its authored hide state releases, and withhold movement while hidden. A local 104319 client showed the Baptiste Matrix using a diagnostic implementation of this transition; damage amplification remains unverified. A prepared headless cast and a synthetic transition fixture cover the production implementation.
+
+- **Summoned-character script delivery:** queue script plays targeting a pet created by the immediately preceding room request, initialize its script component when needed, and project its eligible script instances to peers. Synthetic tests cover queue ordering, capacity and pet projection; a headless Baptiste Matrix probe on a prepared 104319 Practice Range delivered the panel create and script records. Original-client appearance and amplification remain unverified.
+
+- **Placement confirm routing:** ported the donor's general placement-confirm bridge: the `m_6647ED22` input now re-samples an active `STU_4C96470A` placement selector, marks it confirmed, routes the authored valid/invalid branch, and delivers the shared placement-probe game message to listening entries. The Baptiste Matrix panel create was observed headlessly on a prepared 104319 Practice Range; original-client acceptance remains open.
+
+- **Persistent message receiver replication:** project active receivers through the shared message codec, preserving peer-mapped sender identity for owner payloads. Covered by synthetic owner and observer projection tests; a local 104319 client entered and moved in Practice Range after the fix, while nonzero sender behavior remains unverified in the client.
+
+- **Authored projectile field derivation (reveal):** `orpheus-assets` now derives `projectile_fields` reveal profiles structurally from `persistent_projectiles` source graphs (donor `runtime_projectile_fields.py` parity without its hardcoded definition allowlist): a profile is emitted only on a complete, unambiguous node match whose values pass the consumer catalog validation, and the key is attached only when non-empty. On the current retail 104319 closure the arrow definitions sit outside the persistence-gated `persistent_projectiles` selection, so the derivation emits nothing yet; travel profiles remain out of scope pending proven damage-graph and variable anchors. Covered by synthetic derivation tests including a `GraphStore` round-trip; original-client acceptance remains open.
+
+- **Scripted projectile pull:** route owner activation, advance pull targets with delay and crowd-control immunity, and separate pull retention from queued termination. Reclaiming a connection's flights or clearing the room now retires the associated scripted controller actor instead of orphaning it. Covered by synthetic lifecycle, impact and cleanup tests; authored 104319 and original-client acceptance remain open.
+
+- Record receiver extraction skips for every definition sharing a model, and preserve practice-barrier ownership when filtering overlapping spawn-room visuals. Covered by synthetic tests; original-client acceptance remains open.
+
+- **Raycast receiver extraction hardening:** receiver-model parsing matches the proven legacy `.00C` container semantics (clamped totals, walk stops on malformed chunks instead of failing the derivation), honors signed STU bone identifiers (including the high bit), and matches donor prism-cap winding for capsule/sphere shapes. All receiver STU input (`.003` definitions, `.098` policies and the `.00C` `MSTU` chunk) decodes through the new `orpheus_stu::read_bounded` API with cumulative budgets; per-model failures degrade to recorded `skipped` metadata entries rather than aborting the derivation. Verified on a live retail 104319 install: the Baptiste Amplification Matrix definition extracts with the donor control values (resource `000000000051.098`, default flags 0, the `010B` query override, four model triangles), 25 receiver definitions imported and 3 skipped as receiver-less models; original-client acceptance remains open.
+
+- **Spawn-room visual delivery:** static `SpawnRoomVisual` rows now reach the observer: scene preparation drops rows that belong to another mode or are claimed by an objective barrier (the barrier keeps owning that placement), a kept visual replaces its base map placement, and the custom-mode presenter queues a placement per viewer team (retracting it on team switches), then the visibility snapshot once the placement is acknowledged and no objective view exists. Verified with synthetic scene-preparation and delivery tests; original-client acceptance remains open.
+
+- **Temporary control cycle (RIP-Tire parity):** the first headless coverage of the temporary-control path: a controlled pet advances under owner command frames while the parked owner body stays in place without movement buttons, control exposes a script projection for delivery, clearing the lease returns possession to the original body, and pet-inflicted lethal damage attributes the elimination to the owner's original body wire with its loadout (never the pet wire). Covers the settlement-level attribution only; the authored detonation VM semantics, the target's death-feed handler, and control-camera receipts have no equivalents yet. Verified with synthetic tests; original-client acceptance remains open.
+
+- **Collision fall-height fallback:** When a map has no configured fall height, derive a fallback from nonempty movement collision geometry without overriding authored heights. Verified with synthetic room preparation; original-client acceptance remains open.
+
+- **Stage 1 `memcpy-fixes` integration (`orpheus-assets`, `orpheus-collision`, `orpheus-statescript`):** Ported verified donor data, expression, VM, and spatial primitives onto the refactored multi-crate `rust` tree, including model hardpoint `reference_frames`/`local_rotation` export, `RaycastReceiver` metadata, radian trig opcodes, zero-default direction limits, priority-only stack watches, entity relation/friendship/anchor selectors, scalar `PlayScript` parameter preservation, hero gameplay resource selectors, `TrackRay` reference origins, foreign target body generation tracking, dynamic view target profiles with native filter masks, target subscript recipient aura/attachment, timed `ModifyHealth` period spread, authored entity & persistent message lifecycles, timed `MoveTo` latching, wall-climb airborne budget/contact feedback/wall-pose states, zero motion curve guards, `CharacterBody` probe helpers, cooldown reset link retention, root teleport expiry, animation hold lifecycle, button condition recheck, and `CreateEntity` selector resolution.
+
 - **fix(movement): stop pinning the input ACK at a stale sent correction inside an open impulse window (issue #217):** After consecutive server-driven movement abilities (Doomfist Uppercut edge bounce into Rocket Punch), a command gap inside a still-open impulse correction window left `CorrectionHistory::command_ack` capped at the last *sent* correction frame. The original client had already applied that correction, so every later packet rewound it to the stale bounce pose — the reported coordinate rollback with total hit-registration loss until the snap resynchronised both sides. The replay point now only holds at the last sent correction while a newer usable pose is still waiting to go out; in-flight protection remains the delivery layer's arrival-tracked pending correction. Pinned by the Rust-only fixture `fixtures/behavior/owner-impulse-window-gap-ack-v1.json`.
+
+### Venom Mine deployed-actor presentation on the authored ECS route
+
+- **Authored idle and startup message, no hand-built frames:** The deployed mine's actor presentation now composes from the regular data route: the definition's entity record names the idle graph, the volley on-spawn script carries the producer `STUStatescriptActionSendGameMessage` for the ability readiness message addressed through a renumbered dynamic variable, and the room seeds only the creator body wire into that variable at create. The message travels the authorable room message outbox and the per-viewer scene stream like every other reliable payload. Placement, orientation, flight, poison, cooldown, replacement and cleanup remain the single gameplay authority; the route never re-applies gameplay.
+- **Frozen shared baseline and per-viewer identity:** The room projects the actor's idle snapshot once at deploy and never advances the host afterwards; every viewer receives the same baseline. Owner and observer projections re-key entity references to the mine identity the viewer actually acknowledged (own predicted projectile wire or the observed-batch wire); an actor the viewer cannot see yet collapses to zero like any other unvisible reference. Retirement removes the viewer's stream and acknowledgement so a later identity on the same wire restarts cleanly.
+- **Synthetic contract:** New Rust-only behavior fixture `venom-mine-ecs-presentation-v1` pins one-producer-per-deploy, the frozen baseline, pre-acknowledgement collapse, per-viewer re-key, replacement, retirement and graceful degradation to plain gameplay for a definition without an entity record. A definition's records remain the only mine-specific data; no hero, graph, node or topic constants in production code.
+- **Review follow-ups:** The entity-definition literal separates an authored null (zero asset) from malformed authoring (explicit evaluator error); the hero-definition lookup refuses to pick one answer when several body records declare the same hero; a refused startup relay is reported once through the structured logger instead of vanishing; and the observer clean-frame fast path returns with an explicit actor-identity invalidation, so a change in the viewer's acknowledged actor table forces a reprojection even when the snapshot revision has not moved. Focused evaluator, hero-lookup and observer-lifecycle tests cover each.
+
+- First assembly now resets scripted spawn doors to their placed pose and collision state in Assault, Escort and Hybrid rooms.
+
+- Control movement and slow-motion presentation now share the mounted mode state and its authored scale. The mode’s scripted waits now schedule slow-motion release, round number changes and the next setup.
+
+- The overtime HUD now shows the current fuse value for active players and late joiners without rounding up to the next quarter second.
+
+- Directed room messages now reach the bound scripts of live rigid entities. Retiring a target invalidates pending deliveries.
+
+- Room scripts can now find preplaced and newly created rigid entities by their current tags and retire them without leaving stale targets.
+
+- Preserve mode scope and orientation for tagged map placements. Room scripts can query static anchors by a single target tag.
+
+- Add room support for creating and retiring scripted rigid spheres and querying their pose. Keep corpse retirement on its existing path.
+
+- Mount passive map effect receivers for the selected mode and deliver its broadcasts on the next room frame.
+
+- Resolve recipient groups for placed effects using the sampled player bodies and authored target predicates.
+
+- Derive model sphere metadata, placed area trackers and reachable broadcast effects from the installed game data.
+
+- Keep the running Control overtime fuse when the authored ownership and score checks remain active across a recapture.
+
+- Pass custom Control stage settings to the authored selector at room startup. Read the selected point from the same mode instance.
+
+- Honor explicit case values in indexed StateScript switches. Preserve named attachment positions for area checks, both scripted physics effect scalars, and the evaluated heading on definition creation requests.
+
+- Keep the custom objective assembly indicator in sync with the mode message when players close the picker or change teams.
+
+- Clear a prior controller selection on the first assembly broadcast in custom objective rooms.
+
+- Use the active submap’s scripted team placement when a player respawns during a Control battle.
+
+- Prevent a second respawn voice line when the body script receives the reset event.
+
+- Derive movement profiles for additional character bodies from their authored components. Their model hit volumes enter the same combat catalog as other bodies.
+
+- Publish Archives to all accounts from the opt-in local GM page. The Arcade rotation updates on the next login.
+
+- Restore seasonal custom-game presets by advertising their 104319 celebration requirement on login.
+- Prepare Junkenstein's Revenge and Endless from their authored custom presets and saved difficulty. Each room advances one encounter for all connected defenders.
+
+- Include the subtitle visibility switch in newly derived 104319 lobby templates.
+
+- Initialize timed objective lists from the mode's authored placement registration in Escort, Hybrid, and Assault.
+- Deliver the authored timed-mode body phase registration to both teams and synchronize the active provider in the mode stream.
+- Play the Escort, Hybrid, and Assault battle-opening announcement through the original mode announcer.
+- Deliver the battle-opening message to current player bodies so their authored voice lines can play after the original delay.
+- Deliver the authored timed-mode final result registration from the same mode VM to both teams and late arrivals.
+- Initialize Assault and Hybrid capture points through the mode's authored preparation reset before evaluating the first objective HUD.
+- Read the Assault and Hybrid preparation outline lock from the authored mode, point, and outline scripts.
+- Publish standard Escort, Hybrid, and Assault live scores through the authored mode stack.
+- Publish the current Escort, Hybrid, and Assault objective from the mode's authored selection stack.
+- Publish each timed objective's two-team respawn candidates from the authored selector after the viewer acknowledges the referenced placements.
+- Use the authored timed objective selector's spawn position and facing for ordinary deaths during active play. Prepared Playtest is pending.
+- Publish timed objective HUD state and the active cart from the mode graph. In Hybrid, the cart becomes current when the round leaves the capture point.
+- Publish the standard timed objective HUD goal from the authored battle case. The goal follows the selected point or cart and stays independent of live progress.
+- Deliver the authored cart HUD refresh when Hybrid switches to the payload, with reliable retry for existing viewers and current state for late joins.
+- Play Hybrid's point A capture effect and announcer from the authored mode wait while battle is active.
+- Route Assault and Hybrid point completion credit to the bodies selected by the authored mode action.
+- Run opening point guidance through the authored mode announcer in Hybrid and Assault. Prepared Playtest and original-client playback are pending.
+- Run Hybrid spawn-room restriction signs from their placed graphs and synchronize them after placement acknowledgement.
+- Drive the payload settlement animation with the authored cart exit message. A standard defending timeout leaves the settlement clip inactive.
+- Start attached payload unlock effects from the cart's authored wait and sync the current effect to late viewers.
+- Send route gate effects from their authored map placements, with reliable retry and current effects for late viewers.
+- Run ordinary payload route doors from their authored placement scripts, using the resulting pose for room collision and the door VM for reliable presentation. Playtest is pending.
+- Start the cart's attached progress mappings on activation and drive them with full-route progress.
+- Run the cart's unattended wait and retreat speed in the authored graph, including placement overrides and attacker return.
+- Deliver payload completion credit to tracked attackers through the authored cart and player-body scripts.
+- Deliver the authored cart activation callout in Escort and Hybrid so the client selects its team's line.
+- Deliver payload checkpoint effects and callouts from the cart's authored waypoint response in Escort and Hybrid.
+- Run the cart's authored near-goal music and delayed callout in Escort and Hybrid. Leaving range before four seconds cancels the wait.
+- Publish the final 30-second music signal from the authored battle clock in Escort, Hybrid, and Assault.
+- Run the authored Control HUD bindings for the owning team's whole-percent progress and a fixed goal of one.
+- Publish Control wins and capture percentages in fixed team order from the original mode stacks.
+- Publish viewer-relative Control wins for both teams and spectators through the authored mode expressions.
+- Have Control point placements register with the authored mode runner before the current point is published.
+- Publish the current Control point from the mode's authored selection stack.
+- Publish Control submap names, labels, and lock context from their authored mode expressions.
+- Publish Control respawn markers from the mode's authored submap selector once each connection confirms the referenced placements.
+- Advance the Control HUD round number through the authored intermission wait.
+- Carry the authored Control scoreboard permission through the current phase's mode state.
+- Publish Control point ownership and its capture effect from the original point and mode scripts.
+- Publish Control phase HUD flags from the original mode subscriptions, including the ordinary round result and the final winning team.
+- Deliver the authored Control body phase registration to players during waiting, point lock and battle.
+- Publish the authored Control round-ended registration at ordinary and final results and withdraw it during the next submap's setup.
+- Initialize Escort and Hybrid checkpoint baselines from authored placement scripts so the first frame uses the objective's configured time.
+- Drive player-pushed payloads at the speed produced by their authored StateScript and the room ruleset.
+- Publish forward payload animation and direction from the authored player and automatic rail branches.
+- Keep overtime active during the first automatic payload segment using the cart's authored hold. The fuse begins burning when the hold ends and no attackers are present. Prepared Playtest is pending.
+- Carry the authored Hybrid overtime hold across the cart's unlock delay and animation wait. Prepared Playtest is pending.
+- Drive the cart's locked and unlocking animations from its placed StateScript and synchronize the authored start time for late viewers.
+- Publish whole-route rail progress from the authored cart stack in Escort and Hybrid.
+- Publish Assault and Hybrid point progress through the authored mode HUD stack. The mode uses the cart's rail sample after a Hybrid handoff.
+- Use authored cart visibility and player eligibility for Escort and Hybrid payload occupancy and player-driven movement.
+- Heal nearby attackers through the cart's authored target lists and continuous healing state.
+- Activate the Escort and Hybrid cart through its authored mode subscription, including placement section limits and tracking teardown when the mode withdraws the publication. Prepared Playtest is pending.
+- Use the authored cart wait before resuming player-driven movement after defenders leave.
+- Hold the cart at player-driven waypoints for the duration produced by the authored cart VM and publish the active hold to viewers.
+- Use the cart graph's speed command for automatic payload travel in prepared rooms.
+- Deliver automatic cart arrivals through the placed waypoint graph and apply its authored wait before travel resumes.
+
+- Share map prop breakage between weapons and movement, including ground support. Send authored fracture masks to players already in the match and to late joiners.
+- Use the selected mesh face for ground height and let a supported capsule settle gradually after a drop.
+- Keep grounded payload riders on the cart through deck pitch changes, including at the deck edge.
+- Include static props with ray-query geometry in derived expanded caches, including the breakable placement in Kanezaka Deathmatch.
+
+- Include server-visible map voice placements in the initial world when the selected mode supplies their authored script bindings. Run the placed voice script in Paris Assault using the authored assembly publication and the existing reliable voice queue. Candidate playback checks are pending.
+
+- Bind ordinary health-pack contact and Practice Range script baselines to the authored map placement, including when entering Practice Range directly from the lobby.
+- Run the authored ordinary health-pack receiver for healing, cooldown and reactivation in prepared rooms. Playtest and original-client acceptance are pending.
+
+- Restore spawn-room healing and hero-change eligibility from authored room membership in Practice Range, Control, Assault, Hybrid and Escort.
+
+- Restore movement and weapon collision for fixed scenery spawned by the room, including parked vehicles.
+
+- Restore authored initial positions and facing for ordinary moving map props, including for players joining an in-progress match.
 
 ## v0.1.1 - 2026-12-07
 

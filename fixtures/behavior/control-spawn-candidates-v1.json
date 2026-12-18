@@ -1,0 +1,44 @@
+{
+  "schema_version": 1,
+  "case_id": "control-spawn-candidates.rotation.v1",
+  "target_build": 104319,
+  "source": {
+    "basis": "Synthetic observation contract for the authored Control mode's submap selector and shared respawn candidate publication",
+    "paths": [
+      "rust/crates/sim/src/pvp_mode/control_hud.rs",
+      "rust/crates/sim/src/game_replication/delivery/control.rs"
+    ]
+  },
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "active_submap_changes": true,
+    "unacknowledged_spawn_markers_on_entry": 1,
+    "lost_mode_deltas_on_rotation": 1,
+    "spectator_joins_after_rotation": true,
+    "ordinary_death": {
+      "map": "0x08000000000004B7",
+      "mode": "0x0230000000000017",
+      "players_per_team": 2
+    }
+  },
+  "expected": {
+    "shared_variable": 32774,
+    "team_count": 2,
+    "first_mode_frame_before_marker_ack": false,
+    "initial_frame_base": 0,
+    "rotation_changes_both_teams": true,
+    "retry_reuses_mode_delta": true,
+    "late_join_uses_rotated_candidates": true,
+    "ordinary_death": {
+      "selector": "0x0580000000000C8F",
+      "controller_local": 4515,
+      "placement_locals": [
+        8367,
+        8368
+      ],
+      "current_team_pose": true,
+      "avoid_recent_marker": true
+    }
+  }
+}

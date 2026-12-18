@@ -1,5 +1,153 @@
 use super::*;
 
+#[cfg(test)]
+mod tests;
+
+pub(super) fn fixed_scene_candidates(
+    entry: &Map<String, Json>,
+    parsed: &ParsedMap,
+    def_cache: &DefCache,
+    modes: &[u32],
+) -> BTreeMap<u32, u32> {
+    let rows = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+    };
+    let prefixes: Vec<_> = modes
+        .iter()
+        .filter_map(|&mode| pvp_mode_prefix(mode))
+        .collect();
+    let mut managed: HashSet<u64> = rows("objectives")
+        .filter_map(|row| row["placeable"].as_u64())
+        .collect();
+    let mut candidates = BTreeSet::new();
+    for prefix in prefixes {
+        managed.extend(
+            rows(&format!("{prefix}_room_placeables")).filter_map(|row| row["placeable"].as_u64()),
+        );
+        candidates.extend(rows(&format!("{prefix}_scene_placeables")).filter_map(Json::as_u64));
+    }
+    candidates
+        .into_iter()
+        .filter(|placeable| !managed.contains(placeable))
+        .filter_map(|placeable| {
+            let placeable = u32::try_from(placeable).ok()?;
+            let entity = &parsed.entities[(placeable - parsed.first_entity) as usize];
+            let definition = entity.definition as u32;
+            let instance_script = entity.components.iter().any(|asset| {
+                asset.root().is_some_and(|root| {
+                    root.class == STU_STATESCRIPT_INSTANCE_DATA
+                        && matches!(root.get("m_6D10093E"), Some(Value::Array(graphs))
+                            if graphs.iter().any(|graph| extract_room_binding(asset, graph).is_some()))
+                })
+            });
+            if entity.client_id != 0
+                || def_cache.movers.contains(&definition)
+                || def_cache.script_bindings.contains_key(&definition)
+                || instance_script
+            {
+                return None;
+            }
+            Some((placeable, *def_cache.models.get(&definition)?))
+        })
+        .collect()
+}
+
+pub(super) fn fixed_scene_placements(
+    entry: &Map<String, Json>,
+    prefix: &str,
+    parsed: &ParsedMap,
+    candidates: &BTreeMap<u32, u32>,
+    model_shapes: &HashMap<u32, Vec<Json>>,
+    scene_models: &mut Map<String, Json>,
+) -> Vec<Json> {
+    entry
+        .get(&format!("{prefix}_scene_placeables"))
+        .and_then(Json::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|row| {
+            let placeable = u32::try_from(row.as_u64()?).ok()?;
+            let &model = candidates.get(&placeable)?;
+            let shapes = model_shapes.get(&model)?;
+            scene_models
+                .entry(model.to_string())
+                .or_insert_with(|| Json::Array(shapes.clone()));
+            let entity = &parsed.entities[(placeable - parsed.first_entity) as usize];
+            Some(json!({
+                "placeable": placeable,
+                "model": model,
+                "translation": entity.position.map(f64::from),
+                "rotation": entity.rotation.map(f64::from),
+                "scale": entity.scale.map(f64::from),
+            }))
+        })
+        .collect()
+}
+
+pub(super) fn scene_placement_poses(
+    entry: &Map<String, Json>,
+    prefix: &str,
+    parsed: &ParsedMap,
+    def_cache: &DefCache,
+) -> Vec<Json> {
+    let rows = |key: &str| {
+        entry
+            .get(key)
+            .and_then(Json::as_array)
+            .into_iter()
+            .flatten()
+    };
+    // Carts and scripted doors already publish their own movement.
+    let controlled: HashSet<u64> = rows("objectives")
+        .filter(|row| row["kind"] == "payload")
+        .chain(rows(&format!("{prefix}_room_placeables")).filter(|row| {
+            matches!(
+                row["kind"].as_str(),
+                Some("door" | "checkpoint_gate" | "gate_debris")
+            ) && row["rotation"].is_array()
+        }))
+        .filter_map(|row| row["placeable"].as_u64())
+        .collect();
+    rows(&format!("{prefix}_scene_placeables"))
+        .filter_map(Json::as_u64)
+        .filter(|placeable| !controlled.contains(placeable))
+        .filter_map(|placeable| {
+            let offset = placeable.checked_sub(u64::from(parsed.first_entity))?;
+            let entity = parsed.entities.get(offset as usize)?;
+            def_cache
+                .movers
+                .contains(&(entity.definition as u32))
+                .then(|| {
+                    json!({
+                        "placeable": placeable,
+                        "position": entity.position.map(f64::from),
+                        "rotation": entity.rotation.map(f64::from),
+                    })
+                })
+        })
+        .collect()
+}
+
+/// Ordinary room doors also receive mode broadcasts without a payload route.
+pub(super) fn attach_missing_door_scripts(
+    rooms: &mut [Json],
+    parsed: &ParsedMap,
+    def_cache: &DefCache,
+) -> Result<()> {
+    for room in rooms {
+        if room.get("kind").and_then(Json::as_str) == Some("door")
+            && room.get("script_bindings").is_none()
+        {
+            attach_room_scripts(std::slice::from_mut(room), parsed, def_cache)?;
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn attach_room_scripts(
     rooms: &mut [Json],
     parsed: &ParsedMap,
@@ -17,37 +165,7 @@ pub(super) fn attach_room_scripts(
             .filter(|&o| o < parsed.entities.len())
             .ok_or_else(|| asset_error(format!("room placement {placeable} has no map entity")))?;
         let entity = &parsed.entities[offset];
-        let def_idx = (entity.definition & 0xFFFF_FFFF) as u32;
-        let mut bindings: BTreeMap<u32, BTreeMap<u32, Json>> = def_cache
-            .script_bindings
-            .get(&def_idx)
-            .cloned()
-            .unwrap_or_default();
-        for comp in &entity.components {
-            let Some(root) = comp.root() else {
-                continue;
-            };
-            if root.class != STU_STATESCRIPT_INSTANCE_DATA {
-                continue;
-            }
-            if let Some(Value::Array(graphs)) = root.get("m_6D10093E") {
-                for graph_val in graphs {
-                    if let Some((g_idx, vars)) = extract_room_binding(comp, graph_val) {
-                        bindings.entry(g_idx).or_default().extend(vars);
-                    }
-                }
-            }
-        }
-        let script_rows: Vec<Json> = bindings
-            .into_iter()
-            .map(|(graph, vars)| {
-                let mut map = Map::new();
-                for (k, v) in vars {
-                    map.insert(k.to_string(), v);
-                }
-                json!({ "graph": graph, "variables": Json::Object(map) })
-            })
-            .collect();
+        let bindings = placement_script_bindings(entity, def_cache);
         let tags: BTreeSet<u64> = target_tags(&entity.components)
             .into_iter()
             .map(|t| TAG_TYPE_PREFIX | u64::from(t))
@@ -55,13 +173,48 @@ pub(super) fn attach_room_scripts(
         let obj = room
             .as_object_mut()
             .ok_or_else(|| asset_error("room placement must be a JSON object"))?;
-        obj.insert("script_bindings".into(), Json::Array(script_rows));
+        obj.insert("script_bindings".into(), script_binding_rows(bindings));
         obj.insert(
             "target_tags".into(),
             json!(tags.into_iter().collect::<Vec<_>>()),
         );
     }
     Ok(())
+}
+
+pub(super) fn placement_script_bindings(
+    entity: &EntityPlaceable,
+    def_cache: &DefCache,
+) -> BTreeMap<u32, BTreeMap<u32, Json>> {
+    let mut bindings = def_cache
+        .script_bindings
+        .get(&(entity.definition as u32))
+        .cloned()
+        .unwrap_or_default();
+    for component in &entity.components {
+        let Some(root) = component.root() else {
+            continue;
+        };
+        if root.class == STU_STATESCRIPT_INSTANCE_DATA {
+            if let Some(Value::Array(graphs)) = root.get("m_6D10093E") {
+                for graph in graphs {
+                    if let Some((index, variables)) = extract_room_binding(component, graph) {
+                        bindings.entry(index).or_default().extend(variables);
+                    }
+                }
+            }
+        }
+    }
+    bindings
+}
+
+pub(super) fn script_binding_rows(bindings: BTreeMap<u32, BTreeMap<u32, Json>>) -> Json {
+    Json::Array(
+        bindings
+            .into_iter()
+            .map(|(graph, variables)| json!({ "graph": graph, "variables": variables }))
+            .collect(),
+    )
 }
 
 pub(super) fn collect_objective_placement_graphs(
@@ -78,6 +231,12 @@ pub(super) fn collect_objective_placement_graphs(
                 for row in rows {
                     if let Some(p) = row.get("placeable").and_then(Json::as_u64) {
                         placements.insert(p as u32);
+                    }
+                    if let Some(p) = row.pointer("/waypoint/placeable").and_then(Json::as_u64) {
+                        placements.insert(p as u32);
+                    }
+                    if let Some(outline) = row.get("outline").and_then(Json::as_u64) {
+                        placements.insert(outline as u32);
                     }
                 }
             }
@@ -181,6 +340,7 @@ pub(super) fn build_map_entry(
     let mut placeables: Vec<u32> = Vec::new();
     let mut identifiers: Map<String, Json> = Map::new();
     let mut mirrored: Vec<u32> = Vec::new();
+    let mut tagged_placement_positions = Vec::new();
     let mut spawns: Vec<Map<String, Json>> = Vec::new();
     let mut objectives: Vec<Map<String, Json>> = Vec::new();
     let mut health_packs: Vec<Json> = Vec::new();
@@ -199,6 +359,56 @@ pub(super) fn build_map_entry(
         let found = def_cache.components.get(&def_idx);
         let graphs = graph_vars(&entity.components);
         let tags = target_tags(&entity.components);
+        if entity.client_id == 0
+            && entity
+                .position
+                .iter()
+                .all(|coordinate| coordinate.is_finite())
+        {
+            let placement_tags: BTreeSet<_> = tags
+                .iter()
+                .map(|&tag| TAG_TYPE_PREFIX | u64::from(tag))
+                .chain(
+                    def_cache
+                        .target_tags
+                        .get(&def_idx)
+                        .into_iter()
+                        .flatten()
+                        .copied(),
+                )
+                .collect();
+            if !placement_tags.is_empty() {
+                let mut row = json!({
+                    "placeable": flat,
+                    "position": entity.position.map(f64::from),
+                    "target_tags": placement_tags,
+                });
+                if entity.definition != 0 {
+                    row["definition"] = json!(entity.definition);
+                }
+                if entity.rotation.iter().all(|v| v.is_finite())
+                    && entity.rotation.iter().any(|&v| v != 0.0)
+                {
+                    row["rotation"] = json!(entity.rotation.map(f64::from));
+                }
+                // Mirrored anchors may have no network placeable. Apply the ENTITY
+                // identifier independently of spawn/required component membership.
+                if entity.identifier != 0 {
+                    let modes: BTreeSet<_> = header
+                        .modes
+                        .iter()
+                        .filter(|&mode| {
+                            mode_ids
+                                .get(mode)
+                                .is_some_and(|ids| ids.contains(&entity.identifier))
+                        })
+                        .map(|&mode| guid_from_parts(GAMEMODE_TYPE, u64::from(mode)))
+                        .collect();
+                    row["mode_guids"] = json!(modes);
+                }
+                tagged_placement_positions.push(row);
+            }
+        }
 
         if hybrid && entity.definition == 0x0400_0000_0000_0176 && tags.contains(&0x0389) {
             debris_targets.push(entity.position);
@@ -247,12 +457,22 @@ pub(super) fn build_map_entry(
                     .map(|a| Json::String(guid_hex(guid_from_parts(0x6C, u64::from(a)))))
                     .unwrap_or(Json::Null),
             );
+            let mut bindings = placement_script_bindings(entity, def_cache);
+            if let Some(variables) = bindings.remove(&OBJECTIVE_GRAPH) {
+                obj.insert(
+                    "initialization_script".into(),
+                    json!({ "graph": OBJECTIVE_GRAPH, "variables": variables }),
+                );
+            }
             if is_checkpoint {
                 if let Some(secs) = get_f64(values, 0x2938) {
                     obj.insert("escort_seconds".into(), json!(secs));
                 }
             } else if capture && graphs.contains_key(&POINT_GRAPH) {
                 assault_point(entity, &parsed.capture_areas, &mut obj, &graphs);
+                if !bindings.is_empty() {
+                    obj.insert("script_bindings".into(), script_binding_rows(bindings));
+                }
             }
             if hybrid {
                 if let Some(casual) = get_f64(values, 0x2A33) {
@@ -280,6 +500,19 @@ pub(super) fn build_map_entry(
                 goal.insert("placeable".into(), json!(flat));
                 goal.insert("position".into(), json!(f32_vec3(entity.position)));
                 if control {
+                    if let Some(variables) =
+                        placement_script_bindings(entity, def_cache).remove(&POINT_GRAPH)
+                    {
+                        goal.insert(
+                            "initialization_script".into(),
+                            json!({ "graph": POINT_GRAPH, "variables": variables }),
+                        );
+                    }
+                    let tags: BTreeSet<_> = tags
+                        .iter()
+                        .map(|&tag| TAG_TYPE_PREFIX | u64::from(tag))
+                        .collect();
+                    goal.insert("target_tags".into(), json!(tags));
                     if let Some(area_id) = entity.capture_area {
                         if let Some(boxes) = parsed.capture_areas.get(&area_id) {
                             goal.insert("capture_boxes".into(), json!(boxes));
@@ -300,6 +533,10 @@ pub(super) fn build_map_entry(
             obj.insert("placeable".into(), json!(flat));
             obj.insert("position".into(), json!(f32_vec3(entity.position)));
             obj.insert("rotation".into(), json!(f32_vec4(entity.rotation)));
+            obj.insert(
+                "script_bindings".into(),
+                script_binding_rows(placement_script_bindings(entity, def_cache)),
+            );
             if let Some(imp) = graphs.get(&PAYLOAD_GATE_IMPACT_GRAPH) {
                 let stage = get_str(imp, 0x02B9)
                     .and_then(|s| s.parse::<i64>().ok())
@@ -347,7 +584,14 @@ pub(super) fn build_map_entry(
                 }
                 if entity.identifier == 0 {
                     if let Some(size) = health_pack_kind(entity.definition) {
-                        health_packs.push(json!({ "kind": size, "placeable": flat }));
+                        health_packs.push(json!({
+                            "kind": size,
+                            "placeable": flat,
+                            "position": entity.position.map(f64::from),
+                            "script_bindings": script_binding_rows(placement_script_bindings(
+                                entity, def_cache,
+                            )),
+                        }));
                     }
                 }
             }
@@ -496,6 +740,12 @@ pub(super) fn build_map_entry(
     );
     entry.insert("objectives".into(), Json::Array(Vec::new())); // filled after mode loop
     entry.insert("mirrored".into(), json!(mirrored));
+    if !tagged_placement_positions.is_empty() {
+        entry.insert(
+            "tagged_placement_positions".into(),
+            json!(tagged_placement_positions),
+        );
+    }
     entry.insert("health_packs".into(), Json::Array(health_packs));
 
     for (mode, prefix) in [
@@ -604,6 +854,7 @@ pub(super) fn build_map_entry(
                 &route_goal_indices,
                 &waypoint_vars,
                 impact_stage,
+                def_cache,
             )
         } else {
             None
@@ -776,8 +1027,14 @@ pub(super) fn build_map_entry(
                         ) <= 5.0
                     })
                     .collect();
-                if nearby.len() == 1 {
-                    objectives[gi].insert("outline".into(), json!(nearby[0]));
+                if let [outline] = nearby.as_slice() {
+                    let entity = &entities[(*outline - base) as usize];
+                    let bindings = placement_script_bindings(entity, def_cache);
+                    objectives[gi].insert("outline".into(), json!(outline));
+                    objectives[gi].insert(
+                        "outline_script_bindings".into(),
+                        script_binding_rows(bindings),
+                    );
                 }
             }
         }

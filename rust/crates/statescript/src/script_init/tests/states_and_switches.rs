@@ -1,6 +1,185 @@
 use super::*;
 
 #[test]
+fn state_switch_uses_explicit_operands_when_the_indexed_flag_is_set() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-switch-operands-v1.json"
+    ))
+    .unwrap();
+    let value = |input: &Json| match input.as_str() {
+        Some(asset) => Value::Asset(u64::from_str_radix(&asset[2..], 16).unwrap()),
+        None => input.as_i64().map_or(Value::Null, Value::Integer),
+    };
+    let output = |pos, branch| {
+        node(
+            pos,
+            "STUStatescriptActionSetVar",
+            None,
+            json!({"m_out_Var":var(101,true), "m_value":branch}),
+        )
+    };
+    for table in contract["tables"].as_array().unwrap() {
+        let steps = table["steps"].as_array().unwrap();
+        let mut nodes = vec![
+            node(
+                0,
+                "STUStatescriptEntry",
+                None,
+                json!({"m_outPlug":plug(&[(1,"m_beginPlug")], &[])}),
+            ),
+            Json::Null,
+            output(2, -1),
+        ];
+        let mut cases = Vec::new();
+        for row in table["cases"].as_array().unwrap() {
+            let mut case = plug(&[], &[]);
+            if row["linked"].as_bool().unwrap() {
+                let position = u16::try_from(nodes.len()).unwrap();
+                case = plug(&[(position, "m_inPlug")], &[]);
+                nodes.push(output(position, i64::try_from(cases.len()).unwrap()));
+            }
+            if let Some(asset) = row["operand"].as_str() {
+                case["m_value"] = json!({"$":"STUConfigVarIdentifier", "m_identifier":asset});
+            }
+            cases.push(case);
+        }
+        nodes[1] = node(
+            1,
+            "STU_DEBD057B",
+            Some(0),
+            json!({
+                "m_262AE982":var(100,true),
+                "m_F0F0720B":1,
+                "m_05706D1C":cases,
+                "m_A5EF385D":plug(&[(2,"m_inPlug")], &[]),
+            }),
+        );
+
+        let mut world = EmptyWorld;
+        let mut component = Component::start(
+            Arc::new(store(vec![graph(42, nodes, json!([1]), json!([0]))])),
+            42,
+            Variables::from([(100, value(&steps[0]["input"]))]),
+            vec![Root::new(1, 42)],
+            0,
+            &mut world,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        let assert_step = |component: &Component, step: &Json| {
+            let branch = step["case"].as_u64().map(|index| index as usize);
+            let snapshot = component.snapshot().unwrap();
+            assert_eq!(
+                snapshot.instances[&1].states[&0].kind,
+                StateKind::Switch { case: branch },
+                "{} with input {}",
+                table["name"],
+                step["input"]
+            );
+            assert_eq!(
+                snapshot.variables[&101],
+                Value::Integer(branch.map_or(-1, |index| index as i64))
+            );
+            assert!(snapshot.initialization_complete());
+        };
+        assert_step(&component, &steps[0]);
+        for step in &steps[1..] {
+            component
+                .set_entity_variable(100, value(&step["input"]), &mut world)
+                .unwrap();
+            component.run_now(&mut world).unwrap();
+            assert_step(&component, step);
+        }
+    }
+}
+
+#[test]
+#[ignore = "requires the prepared 104319 Control mode graph"]
+fn authored_control_fixed_stage_selects_identifier_and_publishes_stack() {
+    const STAGE_RULE: u32 = 9545;
+    const SELECTED_STAGE: u32 = 10146;
+    const SELECTOR: u16 = 42;
+    const ROTATION_WATCH: u16 = 43;
+    const STAGE_STACK: u16 = 143;
+
+    let dir = PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let graphs = Arc::new(GraphStore::load(dir.join("data/game_graphs_174.json.gz")).unwrap());
+    let control = 0x0230_0000_0000_0017;
+    let mode_graph = graphs.mode_scripts(control).unwrap().graph.unwrap();
+    assert_eq!(mode_graph, 0x0ec2);
+    // Keep the native startup entry, switch, three assignments and stage
+    // stack. The default watch is in scope, but its rotation queries are not.
+    let scope = Arc::new(BTreeSet::from([98, 99, 100, 101, 102, 103, 377]));
+    let selection = [
+        Some((0x0d80_0000_0000_2577, 0)),
+        Some((0x0d80_0000_0000_2578, 1)),
+        Some((0x0d80_0000_0000_2579, 2)),
+        None,
+    ];
+    for case in selection {
+        let variables = case
+            .map(|(rule, _)| (STAGE_RULE, Value::Asset(rule)))
+            .into_iter()
+            .collect();
+        let component = Component::start(
+            Arc::clone(&graphs),
+            42,
+            variables,
+            vec![Root::scoped(1, mode_graph, Arc::clone(&scope))],
+            0,
+            &mut EmptyWorld,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        let snapshot = component.snapshot().unwrap();
+        let instance = &snapshot.instances[&1];
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert!(instance.states[&SELECTOR].active);
+        assert!(instance.states[&STAGE_STACK].active);
+        assert_eq!(
+            instance.states[&SELECTOR].kind,
+            StateKind::Switch {
+                case: case.map(|(_, index)| index)
+            }
+        );
+        assert_eq!(
+            instance
+                .states
+                .get(&ROTATION_WATCH)
+                .is_some_and(|watch| watch.active),
+            case.is_none()
+        );
+        let entity_stage = Variable {
+            scope: script_expr::Scope::Entity,
+            id: SELECTED_STAGE,
+        };
+        if let Some((_, index)) = case {
+            let expected = Value::Integer(index as i64);
+            assert_eq!(instance.variables[&SELECTED_STAGE], expected);
+            assert_eq!(snapshot.variables[&SELECTED_STAGE], Value::Null);
+            let key = (0, SELECTED_STAGE);
+            assert_eq!(snapshot.resolved_bindings[&key], expected);
+            assert_eq!(component.resolved_variable(1, entity_stage), Some(expected));
+            let bindings = &snapshot.bindings[&key];
+            assert_eq!(bindings.len(), 1);
+            assert_eq!(
+                (bindings[0].instance, bindings[0].raw_state),
+                (1, STAGE_STACK)
+            );
+        } else {
+            assert_eq!(
+                component.resolved_variable(1, entity_stage),
+                Some(Value::Null)
+            );
+        }
+    }
+}
+
+#[test]
 fn timed_position_finishes_once_and_rearm_cannot_inherit_old_deadline() {
     let spec: Json = serde_json::from_str(include_str!(
         "../../../../../../fixtures/behavior/timed-position-state-v1.json"
@@ -159,11 +338,13 @@ fn recent_input_message(component: &mut Component, message: u64) {
 #[test]
 fn recent_input_avoids_history_expires_and_resets_on_reentry() {
     let mut component = recent_input_fixture();
-    let positions = (0..3)
-        .map(|i| Value::Vector([f64::from(i), 0.0, 0.0]))
-        .collect::<Vec<_>>();
+    let candidates = vec![
+        Value::Vector([0.0, 0.0, 0.0]),
+        Value::Entity(0xc000_0001),
+        Value::Vector([2.0, 0.0, 0.0]),
+    ];
     component
-        .set_entity_variable(100, Value::Array(positions.clone()), &mut EmptyWorld)
+        .set_entity_variable(100, Value::Array(candidates.clone()), &mut EmptyWorld)
         .unwrap();
     recent_input_message(&mut component, 2);
     assert!(!component.snapshot().unwrap().variables.contains_key(&101));
@@ -172,10 +353,10 @@ fn recent_input_avoids_history_expires_and_resets_on_reentry() {
     for _ in 0..3 {
         recent_input_message(&mut component, 2);
         let snapshot = component.snapshot().unwrap();
-        let position = snapshot.variables[&101].clone();
-        assert!(positions.contains(&position));
-        assert!(!selected.contains(&position));
-        selected.push(position);
+        let candidate = snapshot.variables[&101].clone();
+        assert!(candidates.contains(&candidate));
+        assert!(!selected.contains(&candidate));
+        selected.push(candidate);
         assert_eq!(snapshot.variables[&102], Value::Bool(true));
     }
     recent_input_message(&mut component, 2);
@@ -243,6 +424,134 @@ fn recent_input_handles_shrinking_empty_and_zero_lifetime_candidates() {
             .recent_inputs
             .is_empty()
     );
+}
+
+#[test]
+#[ignore = "requires an authorized 104319 runtime with the respawn selector graph"]
+fn authored_spawn_selector_replies_to_each_controller_with_a_placement() {
+    #[derive(serde::Deserialize)]
+    struct Team {
+        controller: u32,
+        tag: String,
+        placements: Vec<u32>,
+    }
+
+    struct SelectorWorld {
+        controllers: [u32; 2],
+        placements: BTreeMap<u64, Vec<u32>>,
+        replies: Vec<(u32, RoomMessage)>,
+    }
+
+    impl World for SelectorWorld {
+        fn entity_variable(&mut self, _: u32, _: u32) -> Option<Value> {
+            None
+        }
+
+        fn position(&mut self, _: u32) -> Option<[f64; 3]> {
+            None
+        }
+
+        fn entity_team(&self, _: Site, entity: u32) -> Option<i8> {
+            self.controllers
+                .iter()
+                .position(|&controller| controller == entity)
+                .and_then(|team| i8::try_from(team).ok())
+        }
+
+        fn tagged_collection_placements(&self, _: Site, tag: u64) -> Option<Vec<u32>> {
+            Some(self.placements.get(&tag).cloned().unwrap_or_default())
+        }
+
+        fn send_message(&mut self, _: Site, target: u32, id: u64, parameters: &Variables) -> bool {
+            self.replies.push((
+                target,
+                RoomMessage {
+                    id,
+                    parameters: parameters.clone(),
+                },
+            ));
+            true
+        }
+    }
+
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-directed-spawn-selection-v1.json"
+    ))
+    .unwrap();
+    let input = &fixture["input"];
+    let teams: [Team; 2] = serde_json::from_value(input["teams"].clone()).unwrap();
+    let tags = teams
+        .each_ref()
+        .map(|team| u64::from_str_radix(team.tag.trim_start_matches("0x"), 16).unwrap());
+    let mut world = SelectorWorld {
+        controllers: teams.each_ref().map(|team| team.controller),
+        placements: tags
+            .into_iter()
+            .zip(teams.iter().map(|team| team.placements.clone()))
+            .collect(),
+        replies: Vec::new(),
+    };
+    let runtime = PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let graphs = Arc::new(GraphStore::load(runtime.join("data/game_graphs_174.json.gz")).unwrap());
+    let mut component = Component::start(
+        graphs,
+        0xd000_0010,
+        Variables::from([(8364, Value::Array(tags.map(Value::Asset).into()))]),
+        vec![Root::new(1, 0x0c8f)],
+        0,
+        &mut world,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    component.run_now(&mut world).unwrap();
+    let expected = &fixture["expected"];
+    let mut recent = [BTreeSet::new(), BTreeSet::new()];
+    for request in input["requests"].as_array().unwrap() {
+        let team = usize::try_from(request["team"].as_u64().unwrap()).unwrap();
+        let controller = teams[team].controller;
+        let wait = Value::Float(request["transition_seconds"].as_f64().unwrap());
+        let parameters = Variables::from([
+            (0x0221, Value::Entity(controller)),
+            (0x0601, Value::Bool(false)),
+            (0x03d9, wait.clone()),
+        ]);
+        assert_eq!(
+            component
+                .queue_entity_message_from(controller | 1, 0x0240_0000_0000_0685, parameters)
+                .unwrap(),
+            1
+        );
+        component.run_now(&mut world).unwrap();
+        let snapshot = component.snapshot().unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(world.replies.len() as u64, expected["replies_per_request"]);
+        let (target, reply) = world.replies.pop().unwrap();
+        assert_eq!((target, reply.id), (controller, 0x0240_0000_0000_0687));
+        let Value::Entity(placement) = reply.parameters[&0x03a1] else {
+            panic!("expected an authored spawn placement reference");
+        };
+        assert_eq!(
+            teams[team].placements.contains(&placement),
+            expected["uses_only_recipient_team_placements"]
+                .as_bool()
+                .unwrap()
+        );
+        assert_eq!(
+            recent[team].insert(placement),
+            expected["distinct_placements_per_team_in_same_window"]
+                .as_bool()
+                .unwrap(),
+            "repeated a recent placement"
+        );
+        assert_eq!(
+            reply.parameters[&0x03d9] == wait,
+            expected["preserves_transition_seconds"].as_bool().unwrap()
+        );
+    }
 }
 
 #[test]
@@ -2895,4 +3204,267 @@ fn track_b2_nodes_and_states_execute_generically() {
     );
     assert_eq!(snapshot.variables[&501], Value::Integer(7));
     assert_eq!(snapshot.variables[&502], Value::Bool(true));
+}
+
+#[test]
+fn public_start_anchors_wait_to_event_time_inside_frame() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-event-clock-v1.json"
+    ))
+    .unwrap();
+    let input = &contract["input"];
+    let expected = &contract["expected"];
+    let event = input["event_ms"].as_u64().unwrap();
+    let frame = u32::try_from(input["frame"].as_u64().unwrap()).unwrap();
+    let timed = graph(
+        42,
+        vec![
+            node(
+                0,
+                "STUStatescriptEntry",
+                None,
+                json!({
+                    "m_outPlug":plug(&[(1,"m_beginPlug")],&[])
+                }),
+            ),
+            node(
+                1,
+                "STUStatescriptStateWait",
+                Some(0),
+                json!({
+                    "m_timeout":{"$":"STUConfigVarFloat","m_value":input["seconds"]},
+                    "m_0DBAFD7F":1,
+                    "m_onFinishedPlug":plug(&[(2,"m_inPlug")],&[])
+                }),
+            ),
+            node(
+                2,
+                "STUStatescriptActionSetVar",
+                None,
+                json!({
+                    "m_out_Var":var(10,false),"m_value":true
+                }),
+            ),
+        ],
+        json!([1]),
+        json!([0]),
+    );
+    let graphs = Arc::new(store(vec![timed]));
+    let framed = Component::start_with_public_schema(
+        Arc::clone(&graphs),
+        42,
+        Variables::new(),
+        vec![Root::new(1, 42)],
+        frame,
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    assert_eq!(
+        framed.snapshot().unwrap().pending_timers[&1][0].due_ms,
+        expected["frame_due_ms"].as_u64().unwrap()
+    );
+    let mut vm = Component::start_with_public_schema_at(
+        graphs,
+        42,
+        vec![Root::new(1, 42)],
+        event,
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    assert_eq!(vm.now_ms(), event);
+    assert_eq!(vm.machine.frame, frame);
+    assert_eq!(vm.snapshot().unwrap().now_ms, event);
+    let due = expected["event_due_ms"].as_u64().unwrap();
+    assert_eq!(vm.snapshot().unwrap().pending_timers[&1][0].due_ms, due);
+    vm.advance_clock(due - 1, &mut EmptyWorld).unwrap();
+    assert!(
+        !vm.snapshot().unwrap().instances[&1]
+            .variables
+            .contains_key(&10)
+    );
+    for time in [due, due + 1] {
+        vm.advance_clock(time, &mut EmptyWorld).unwrap();
+        let snapshot = vm.snapshot().unwrap();
+        assert_eq!(snapshot.instances[&1].variables[&10], Value::Bool(true));
+        assert!(snapshot.pending_timers.is_empty());
+        assert!(snapshot.diagnostics.is_empty());
+    }
+}
+
+#[test]
+fn directed_reply_starts_wait_from_the_receiver_clock() {
+    let contract: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/statescript-event-clock-v1.json"
+    ))
+    .unwrap();
+    let input = &contract["input"];
+    let event = input["event_ms"].as_u64().unwrap();
+    let due = contract["expected"]["event_due_ms"].as_u64().unwrap();
+    let timed = graph(
+        42,
+        vec![
+            node(
+                0,
+                "STUStatescriptEntryGameMessage",
+                None,
+                json!({
+                    "m_gameMessage":{"m_gameMessage":"0x0240000000000001"},
+                    "m_B60ABDA4":var(3,false),
+                    "m_params":[{"m_B5051BCE":"0x0A40000000000004","m_out_Var":var(4,false)}],
+                    "m_outPlug":plug(&[(1,"m_beginPlug")],&[])
+                }),
+            ),
+            node(
+                1,
+                "STUStatescriptStateWait",
+                Some(0),
+                json!({
+                    "m_timeout":var(4,false),"m_0DBAFD7F":1,
+                    "m_onFinishedPlug":plug(&[(2,"m_inPlug")],&[])
+                }),
+            ),
+            node(
+                2,
+                "STUStatescriptActionSetVar",
+                None,
+                json!({
+                    "m_out_Var":var(10,false),"m_value":true
+                }),
+            ),
+            node(
+                3,
+                "STUStatescriptEntry",
+                None,
+                json!({
+                    "m_outPlug":plug(&[(4,"m_inPlug")],&[])
+                }),
+            ),
+            node(
+                4,
+                "STUStatescriptActionSetVar",
+                None,
+                json!({
+                    "m_out_Var":var(11,false),"m_value":true
+                }),
+            ),
+            node(
+                5,
+                "STUStatescriptEntry",
+                None,
+                json!({
+                    "m_outPlug":plug(&[(6,"m_inPlug")],&[])
+                }),
+            ),
+            node(
+                6,
+                "STUStatescriptActionSetVar",
+                None,
+                json!({
+                    "m_out_Var":var(12,false),"m_value":true
+                }),
+            ),
+        ],
+        json!([1]),
+        json!([0, 3, 5]),
+    );
+    let mut vm = Component::start_with_public_schema_at(
+        Arc::new(store(vec![timed])),
+        42,
+        vec![Root::scoped(
+            1,
+            42,
+            Arc::new([0, 1, 2, 3, 4].into_iter().collect()),
+        )],
+        event,
+        &mut EmptyWorld,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    assert!(vm.snapshot().unwrap().pending_timers.is_empty());
+    let initial = &vm.snapshot().unwrap().instances[&1].variables;
+    assert_eq!(initial[&11], Value::Bool(true));
+    assert!(!initial.contains_key(&12));
+    let reply = RoomMessage {
+        id: 0x0240_0000_0000_0001,
+        parameters: Variables::from([(4, Value::Float(input["seconds"].as_f64().unwrap()))]),
+    };
+    assert_eq!(vm.queue_graph_message_from(1, 73, reply), Ok(1));
+    vm.run_now(&mut EmptyWorld).unwrap();
+    let snapshot = vm.snapshot().unwrap();
+    assert_eq!(snapshot.instances[&1].variables[&3], Value::Entity(73));
+    assert_eq!(snapshot.pending_timers[&1][0].due_ms, due);
+    vm.advance_clock(due - 1, &mut EmptyWorld).unwrap();
+    assert!(
+        !vm.snapshot().unwrap().instances[&1]
+            .variables
+            .contains_key(&10)
+    );
+    vm.advance_clock(due, &mut EmptyWorld).unwrap();
+    let snapshot = vm.snapshot().unwrap();
+    assert_eq!(snapshot.instances[&1].variables[&10], Value::Bool(true));
+    assert!(snapshot.pending_timers.is_empty());
+    assert!(snapshot.diagnostics.is_empty());
+}
+
+#[test]
+fn create_entity_resolves_the_authored_body_selector_before_copying() {
+    use crate::script_expr::EntityRelation;
+    struct CopyWorld {
+        copied: Vec<u32>,
+    }
+    impl World for CopyWorld {
+        fn position(&mut self, _: u32) -> Option<[f64; 3]> {
+            None
+        }
+        fn entity_variable(&mut self, _: u32, _: u32) -> Option<Value> {
+            None
+        }
+        fn related_entity(
+            &mut self,
+            _: Site,
+            relation: EntityRelation,
+            entity: u32,
+        ) -> Option<u32> {
+            (relation == EntityRelation::PossessedBody && entity == 0xa000_1234)
+                .then_some(0xa000_5678)
+        }
+        fn duplicate_target_entity(&mut self, _: Site, target: u32) -> bool {
+            self.copied.push(target);
+            true
+        }
+    }
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../fixtures/behavior/targeted-ultimate-cycles-v1.json"
+    ))
+    .unwrap();
+    let creation = fixture["duplicate"]["creation"].clone();
+    let mut world = CopyWorld { copied: Vec::new() };
+    let graphs = Arc::new(store(vec![graph(
+        311,
+        vec![
+            node(
+                0,
+                "STUStatescriptEntry",
+                None,
+                json!({"m_outPlug":plug(&[(1,"m_beginPlug")],&[])}),
+            ),
+            node(1, "STUStatescriptStateCreateEntity", Some(0), creation),
+        ],
+        json!([1]),
+        json!([0]),
+    )]));
+    let component = Component::start(
+        graphs,
+        17,
+        Variables::from([(536, Value::Entity(0xa000_1234))]),
+        vec![Root::new(23, 311)],
+        0,
+        &mut world,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    assert!(component.snapshot().unwrap().diagnostics.is_empty());
+    assert_eq!(world.copied, vec![0xa000_5678]);
 }

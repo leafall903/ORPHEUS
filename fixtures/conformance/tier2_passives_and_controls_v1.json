@@ -1,0 +1,447 @@
+{
+  "schema_version": 1,
+  "tier": "tier2_passives_and_controls",
+  "description": "[LEGACY V1 SMOKE-ONLY CORPUS — NON-PASS] 44 2-peer scenarios covering hard CC counter-proof, root vs stun, hack/EMP silence+interrupt, knockback/pull/immunity, deflect/DM/grasp/barriers, and all signature passives.",
+  "scenarios": [
+    {
+      "id": "cc_cassidy_flashbang_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 6.0,
+      "action": {"kind": "use_slot", "slot": "ability2"},
+      "counter_proof": {"kind": "target_input_blocked", "slot": "ability1", "expect_speed_leq": 6.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_ana_sleep_and_wake_on_damage",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E000000000013B", "name": "Ana"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 8.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "wake_on_damage", "followup_slot": "primary"},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_brigitte_shield_bash_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E0000000000195", "name": "Brigitte"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 4.0,
+      "action": {"kind": "hold_secondary_then_primary"},
+      "counter_proof": {"kind": "target_input_blocked", "slot": "ability1", "expect_speed_leq": 6.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_sigma_accretion_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E000000000023B", "name": "Sigma"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 8.0,
+      "action": {"kind": "use_slot", "slot": "ability2"},
+      "counter_proof": {"kind": "target_input_blocked", "slot": "ability1", "expect_speed_leq": 6.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_roadhog_hook_pull_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 12.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "target_pulled_closer", "min_delta_m": 4.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_reinhardt_charge_pin",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 8.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "actor_displaced", "min_delta_m": 4.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_reinhardt_earthshatter_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 7.0,
+      "action": {"kind": "use_slot", "slot": "ultimate"},
+      "counter_proof": {"kind": "target_input_blocked", "slot": "ability1", "expect_speed_leq": 6.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_doomfist_rocket_punch_kb_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E000000000012F", "name": "Doomfist"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 6.0,
+      "action": {"kind": "hold_slot", "slot": "secondary", "hold_ticks": 45},
+      "counter_proof": {"kind": "target_knocked_back", "min_delta_m": 2.0},
+      "expect_damage": true
+    },
+    {
+      "id": "cc_mei_freeze_slow_to_stun",
+      "category": "hard_cc",
+      "actor": {"hero_guid": "0x02E00000000000DD", "name": "Mei"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 5.0,
+      "action": {"kind": "hold_slot", "slot": "primary", "hold_ticks": 110},
+      "counter_proof": {"kind": "target_input_blocked", "slot": "ability1", "expect_speed_leq": 6.0},
+      "expect_damage": true
+    },
+    {
+      "id": "root_junkrat_steel_trap_allows_shooting",
+      "category": "root_vs_stun",
+      "actor": {"hero_guid": "0x02E0000000000065", "name": "Junkrat"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 2.5,
+      "action": {"kind": "use_slot", "slot": "ability2"},
+      "counter_proof": {"kind": "root_allows_primary_fire"},
+      "expect_damage": true
+    },
+    {
+      "id": "root_zarya_graviton_surge_pull",
+      "category": "root_vs_stun",
+      "actor": {"hero_guid": "0x02E0000000000068", "name": "Zarya"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 10.0,
+      "action": {"kind": "use_slot", "slot": "ultimate"},
+      "counter_proof": {"kind": "target_movement_locked"},
+      "expect_damage": true
+    },
+    {
+      "id": "hack_sombra_silences_abilities",
+      "category": "hack_emp",
+      "actor": {"hero_guid": "0x02E000000000012E", "name": "Sombra"},
+      "target": {"hero_guid": "0x02E0000000000003", "name": "Tracer"},
+      "distance_m": 7.0,
+      "action": {"kind": "hold_slot", "slot": "secondary", "hold_ticks": 50},
+      "counter_proof": {"kind": "target_ability_blocked", "slot": "secondary"},
+      "expect_damage": false
+    },
+    {
+      "id": "hack_sombra_emp_strips_zen_shields",
+      "category": "hack_emp",
+      "actor": {"hero_guid": "0x02E000000000012E", "name": "Sombra"},
+      "target": {"hero_guid": "0x02E0000000000020", "name": "Zenyatta"},
+      "distance_m": 6.0,
+      "action": {"kind": "use_slot", "slot": "ultimate"},
+      "counter_proof": {"kind": "shield_stripped", "min_damage": 100.0},
+      "expect_damage": true
+    },
+    {
+      "id": "kb_lucio_boop",
+      "category": "knockback_pull",
+      "actor": {"hero_guid": "0x02E0000000000079", "name": "Lucio"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 4.0,
+      "action": {"kind": "use_slot", "slot": "secondary"},
+      "counter_proof": {"kind": "target_knocked_back", "min_delta_m": 2.0},
+      "expect_damage": true
+    },
+    {
+      "id": "kb_pharah_concussive_blast",
+      "category": "knockback_pull",
+      "actor": {"hero_guid": "0x02E0000000000008", "name": "Pharah"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 6.0,
+      "action": {"kind": "use_slot", "slot": "ability2"},
+      "counter_proof": {"kind": "target_knocked_back", "min_delta_m": 2.0},
+      "expect_damage": false
+    },
+    {
+      "id": "kb_brigitte_whip_shot",
+      "category": "knockback_pull",
+      "actor": {"hero_guid": "0x02E0000000000195", "name": "Brigitte"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 8.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "target_knocked_back", "min_delta_m": 2.0},
+      "expect_damage": true
+    },
+    {
+      "id": "kb_ashe_coach_gun_self_and_target",
+      "category": "knockback_pull",
+      "actor": {"hero_guid": "0x02E0000000000200", "name": "Ashe"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 4.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "both_pushed_apart", "min_delta_m": 2.0},
+      "expect_damage": true
+    },
+    {
+      "id": "kb_orisa_halt_pull",
+      "category": "knockback_pull",
+      "actor": {"hero_guid": "0x02E000000000013E", "name": "Orisa"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 9.0,
+      "action": {"kind": "double_tap_slot", "slot": "secondary", "gap_ticks": 18},
+      "counter_proof": {"kind": "target_displaced", "min_delta_m": 1.0},
+      "expect_damage": false
+    },
+    {
+      "id": "immune_orisa_fortify_blocks_flashbang",
+      "category": "cc_immunity",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E000000000013E", "name": "Orisa"},
+      "distance_m": 5.0,
+      "action": {"kind": "target_buff_then_actor_slot", "target_slot": "ability1", "actor_slot": "ability2"},
+      "counter_proof": {"kind": "reduced_damage_and_no_stun"},
+      "expect_damage": true
+    },
+    {
+      "id": "mitigate_genji_deflect",
+      "category": "mitigation",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000029", "name": "Genji"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_buff_then_actor_slot", "target_slot": "ability2", "actor_slot": "primary"},
+      "counter_proof": {"kind": "target_takes_zero_damage_and_reflects"},
+      "expect_damage": false
+    },
+    {
+      "id": "mitigate_dva_defense_matrix",
+      "category": "mitigation",
+      "actor": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "target": {"hero_guid": "0x02E000000000007A", "name": "D.Va"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_hold_then_actor_slot", "target_slot": "secondary", "actor_slot": "secondary"},
+      "counter_proof": {"kind": "target_takes_zero_damage"},
+      "expect_damage": false
+    },
+    {
+      "id": "mitigate_sigma_kinetic_grasp",
+      "category": "mitigation",
+      "actor": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "target": {"hero_guid": "0x02E000000000023B", "name": "Sigma"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_buff_then_actor_slot", "target_slot": "ability1", "actor_slot": "primary"},
+      "counter_proof": {"kind": "target_takes_zero_damage"},
+      "expect_damage": false
+    },
+    {
+      "id": "mitigate_reinhardt_barrier_blocks_shot",
+      "category": "mitigation",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_hold_then_actor_slot", "target_slot": "secondary", "actor_slot": "primary"},
+      "counter_proof": {"kind": "target_takes_zero_damage"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_reaper_lifesteal_on_damage",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000002", "name": "Reaper"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 4.0,
+      "action": {"kind": "damage_actor_first_then_actor_slot", "actor_slot": "primary"},
+      "counter_proof": {"kind": "actor_heals_self_on_hit"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_brigitte_inspire_heals_on_hit",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000195", "name": "Brigitte"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 4.0,
+      "action": {"kind": "damage_actor_first_then_actor_slot", "actor_slot": "primary"},
+      "counter_proof": {"kind": "actor_heals_self_on_hit"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_doomfist_best_defense_overhealth",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E000000000012F", "name": "Doomfist"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 4.0,
+      "action": {"kind": "use_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "actor_gains_overhealth"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_genji_swift_strike_reset_on_elim",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000029", "name": "Genji"},
+      "target": {"hero_guid": "0x02E0000000000003", "name": "Tracer"},
+      "distance_m": 6.0,
+      "action": {"kind": "whittle_then_finish_with_slot", "slot": "ability1"},
+      "counter_proof": {"kind": "cooldown_reset_allows_second_cast", "slot": "ability1"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_zarya_bubble_energy_gain",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "target": {"hero_guid": "0x02E0000000000068", "name": "Zarya"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_buff_then_actor_slot", "target_slot": "ability1", "actor_slot": "secondary"},
+      "counter_proof": {"kind": "target_takes_zero_damage"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_echo_focusing_beam_execute",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000206", "name": "Echo"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 6.0,
+      "action": {"kind": "compare_beam_above_and_below_50pct", "slot": "ability2"},
+      "counter_proof": {"kind": "damage_amplified_below_half_hp"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_symmetra_beam_ramp",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000016", "name": "Symmetra"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 5.0,
+      "action": {"kind": "hold_slot", "slot": "primary", "hold_ticks": 160},
+      "counter_proof": {"kind": "sustained_beam_dps_increases"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_bastion_ironclad_sentry_dr",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000015", "name": "Bastion"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_buff_then_actor_slot", "target_slot": "ability1", "actor_slot": "primary"},
+      "counter_proof": {"kind": "sentry_reduces_incoming_damage"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_reinhardt_steadfast_kb_resist",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000079", "name": "Lucio"},
+      "target": {"hero_guid": "0x02E0000000000007", "name": "Reinhardt"},
+      "distance_m": 4.0,
+      "action": {"kind": "use_slot", "slot": "secondary"},
+      "counter_proof": {"kind": "reinhardt_pushed_less_than_squishy"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_dva_eject_on_mech_break",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000002", "name": "Reaper"},
+      "target": {"hero_guid": "0x02E000000000007A", "name": "D.Va"},
+      "distance_m": 4.0,
+      "action": {"kind": "burst_mech_to_zero"},
+      "counter_proof": {"kind": "dva_survives_as_baby_dva"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_junkrat_total_mayhem_on_death",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000002", "name": "Reaper"},
+      "target": {"hero_guid": "0x02E0000000000065", "name": "Junkrat"},
+      "distance_m": 2.0,
+      "action": {"kind": "kill_target_close"},
+      "counter_proof": {"kind": "death_bombs_damage_killer"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_mercy_self_regen_after_delay",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000004", "name": "Mercy"},
+      "distance_m": 6.0,
+      "action": {"kind": "poke_once_then_wait_ticks", "actor_slot": "primary", "wait_ticks": 150},
+      "counter_proof": {"kind": "target_hp_regenerates"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_tracer_speed_vs_soldier",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000003", "name": "Tracer"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 6.0,
+      "action": {"kind": "both_sprint_forward_ticks", "ticks": 60},
+      "counter_proof": {"kind": "tracer_faster_than_base_soldier"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_genji_hanzo_wall_climb",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000029", "name": "Genji"},
+      "target": {"hero_guid": "0x02E0000000000005", "name": "Hanzo"},
+      "distance_m": 4.0,
+      "action": {"kind": "wall_climb_vertical_probe"},
+      "counter_proof": {"kind": "vertical_climb_height_gain", "min_delta_y": 1.5},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_genji_double_jump",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000029", "name": "Genji"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 4.0,
+      "action": {"kind": "double_jump_probe"},
+      "counter_proof": {"kind": "peak_jump_height_exceeds_single_jump"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_pharah_hover_jets",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000008", "name": "Pharah"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 6.0,
+      "action": {"kind": "hold_jump_to_hover"},
+      "counter_proof": {"kind": "airborne_sustained_elevation"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_baptiste_exo_boots_superjump",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000221", "name": "Baptiste"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 5.0,
+      "action": {"kind": "crouch_charge_then_jump"},
+      "counter_proof": {"kind": "exo_boots_high_jump_elevation"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_lucio_wall_ride_and_crossfade",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000079", "name": "Lucio"},
+      "target": {"hero_guid": "0x02E000000000006E", "name": "Soldier76"},
+      "distance_m": 5.0,
+      "action": {"kind": "crossfade_speed_aura_check"},
+      "counter_proof": {"kind": "speed_aura_accelerates_lucio"},
+      "expect_damage": false
+    },
+    {
+      "id": "passive_zen_shield_regen_delay",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000020", "name": "Zenyatta"},
+      "distance_m": 6.0,
+      "action": {"kind": "poke_once_then_wait_ticks", "actor_slot": "primary", "wait_ticks": 220},
+      "counter_proof": {"kind": "target_shield_pool_regenerates"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_widow_scope_charge_2_5x_headshot",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E000000000000A", "name": "Widowmaker"},
+      "target": {"hero_guid": "0x02E0000000000040", "name": "Roadhog"},
+      "distance_m": 12.0,
+      "action": {"kind": "hold_secondary_then_primary"},
+      "counter_proof": {"kind": "scoped_headshot_deals_300_crit"},
+      "expect_damage": true
+    },
+    {
+      "id": "passive_tracer_recall_rewind_hp_and_pos",
+      "category": "signature_passive",
+      "actor": {"hero_guid": "0x02E0000000000042", "name": "Cassidy"},
+      "target": {"hero_guid": "0x02E0000000000003", "name": "Tracer"},
+      "distance_m": 6.0,
+      "action": {"kind": "target_move_take_damage_then_recall"},
+      "counter_proof": {"kind": "tracer_restores_prior_hp_and_position"},
+      "expect_damage": true
+    }
+  ]
+}

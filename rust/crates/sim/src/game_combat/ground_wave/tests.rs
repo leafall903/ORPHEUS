@@ -302,7 +302,8 @@ fn prepared_earthshatter_wave_settles_authored_damage_as_it_reaches_each_bot() {
                     let projected = encoder.project(snapshot, view).unwrap();
                     let state = &projected.instances[&1].states[&0];
                     assert!(state.active);
-                    assert_eq!(state.payload.get("has_list"), Some(&Value::Bool(false)));
+                    assert_eq!(state.payload.get("has_list"), Some(&Value::Bool(true)));
+                    assert!(matches!(state.payload.get("f"), Some(Value::Float(_))));
                 }
             }
             let source = room.sample_health_body(ids[0]).unwrap();
@@ -329,4 +330,127 @@ fn prepared_earthshatter_wave_settles_authored_damage_as_it_reaches_each_bot() {
             assert_eq!(snapshot.instances[&1].states[&0].active, elapsed < 500);
         }
     }
+}
+
+#[test]
+fn shockwave_wire_projection_emits_traveled_distance_and_networked_action_effect() {
+    use crate::{
+        script_codecs::CodecTable,
+        script_graph::GraphStore,
+        script_init::{Component, MAX_INIT_WORK, Root, StateKind},
+        script_snapshot_wire::{SnapshotEncoder, View},
+        script_wire::{Value, Variables},
+    };
+
+    let bundle = json!({
+        "version": 1,
+        "missing": [],
+        "bodies": {},
+        "graphs": [{
+            "index": 190,
+            "header": {
+                "m_nodesBitCount": 3,
+                "m_statesBitCount": 1,
+                "m_remoteSyncNodesBitCount": 2,
+                "m_syncVarsBitCount": 1
+            },
+            "fields": {},
+            "containers": {},
+            "items": 3,
+            "unknown_nodes": [],
+            "states": [1],
+            "entries": [0],
+            "remote": [null, 1, 2],
+            "sync_vars": [],
+            "nodes": [
+                {
+                    "pos": 0, "uid": 0, "rid": 0, "remote": -1, "state": null,
+                    "client_only": 0, "server_only": 0,
+                    "class": "STUStatescriptEntry",
+                    "fields": { "m_outPlug": { "$": "Plug", "links": [[2, "m_inPlug"]] } }
+                },
+                {
+                    "pos": 1, "uid": 1, "rid": 1, "remote": 1, "state": 0,
+                    "client_only": 0, "server_only": 0,
+                    "class": "STUStatescriptStateShockwave",
+                    "fields": { "m_2BBEEAB8": true }
+                },
+                {
+                    "pos": 2, "uid": 2, "rid": 2, "remote": 2, "state": null,
+                    "client_only": 0, "server_only": 0,
+                    "class": "STUStatescriptActionEffect",
+                    "fields": {
+                        "m_ADEB6E05": 1,
+                        "m_37B02425": { "$": "STUConfigVarVec3", "m_value": { "x": 1.0, "y": 0.0, "z": 0.0 } }
+                    }
+                }
+            ]
+        }]
+    });
+    let graphs = Arc::new(GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap());
+    let codecs = CodecTable::from_json(
+        r#"{"classes":{
+            "STUStatescriptStateShockwave":{
+                "name":"STUStatescriptStateShockwave","codec":"shockwave","stec":false,"status":"VERIFIED",
+                "layout":[
+                    {"op":"bits","n":1,"f":"has_list"},
+                    {"op":"if","c":"has_list","then":[
+                        {"op":"w_u16","f":"n"},
+                        {"op":"repeat","count":"n","f":"items","body":[
+                            {"op":"w_u16","f":"a"},{"op":"bits","n":16,"f":"b"},{"op":"bits","n":32,"f":"c"}
+                        ]},
+                        {"op":"f32","f":"f"}
+                    ],"else":[]}
+                ]
+            }
+        }}"#,
+    )
+    .unwrap();
+    struct GenericWorld;
+    impl crate::script_init::World for GenericWorld {
+        fn entity_variable(&mut self, _: u32, _: u32) -> Option<Value> {
+            None
+        }
+        fn position(&mut self, _: u32) -> Option<Vec3> {
+            None
+        }
+        fn admits_generic_player_runtime(&self, _: crate::script_init::Site) -> bool {
+            true
+        }
+    }
+    let mut world = GenericWorld;
+    let mut component = Component::start(
+        Arc::clone(&graphs),
+        0xa000_0001,
+        Variables::new(),
+        vec![Root::new(1, 190)],
+        10,
+        &mut world,
+        MAX_INIT_WORK,
+    )
+    .unwrap();
+    component.begin_state(1, 0, &mut world).unwrap();
+    let mut snap = component.snapshot().unwrap().clone();
+    assert_eq!(
+        snap.frame_actions.len(),
+        1,
+        "networked STUStatescriptActionEffect with m_37B02425 must be captured"
+    );
+    let state = snap
+        .instances
+        .get_mut(&1)
+        .unwrap()
+        .states
+        .get_mut(&0)
+        .unwrap();
+    state.active = true;
+    state.kind = StateKind::Shockwave {
+        managed: true,
+        traveled: 12.5,
+    };
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let projected = encoder.project(&snap, View::Observer).unwrap();
+    let payload = &projected.instances[&1].states[&0].payload;
+    assert_eq!(payload.get("has_list"), Some(&Value::Bool(true)));
+    assert_eq!(payload.get("f"), Some(&Value::Float(12.5)));
 }

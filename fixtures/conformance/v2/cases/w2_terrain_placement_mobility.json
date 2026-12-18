@@ -1,0 +1,151 @@
+{
+  "schema_version": 2,
+  "wave": "W2",
+  "description": "Terrain interaction, placement collision, steep slopes, low ceilings, corner pillars, cliffs, high/low ground, and jump pads.",
+  "cases": [
+    {
+      "id": "W2-DF-SLAM-SLOPE-01",
+      "family": "terrain_placement",
+      "hero": "0x02E000000000012F",
+      "hero_name": "Doomfist / 末日铁拳",
+      "slot": "ability2",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T2",
+      "tape": {"anchor_ref": "T2-PR-01", "action": "seismic_slam_on_slope"},
+      "random": {"yaw_perturb_deg": [-15, 0, 15], "pos_perturb_m": 0.25},
+      "observes": ["cap.move_pose", "cap.damage_25000", "cap.script_chunk_count"],
+      "assertions": [
+        {
+          "id": "A-W2-DF-SLAM-1",
+          "oracle": "O1",
+          "basis": "104319 CollisionScene slope query and Doomfist Seismic Slam landing trace",
+          "check": "Seismic Slam lands cleanly on walkable slope without clipping through or stalling mid-air"
+        }
+      ],
+      "known_bug": {
+        "seed": "KB-02",
+        "expect_on_current_branch": "Doomfist Seismic Slam (E) slope placement/impact divergence known on branch"
+      }
+    },
+    {
+      "id": "W2-DF-METEOR-CEILING-01",
+      "family": "terrain_placement",
+      "hero": "0x02E000000000012F",
+      "hero_name": "Doomfist / 末日铁拳",
+      "slot": "ultimate",
+      "polarity": "counter_proof",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T1",
+      "legal_ascent": false,
+      "tape": {"anchor_ref": "T1-PR-01", "action": "meteor_strike_under_ceiling"},
+      "random": {"pos_perturb_m": 0.25},
+      "observes": ["cap.move_pose", "cap.script_chunk_count"],
+      "assertions": [
+        {
+          "id": "A-W2-DF-METEOR-1",
+          "oracle": "O5",
+          "basis": "INV-01 low-ceiling snap invariant (when legal_ascent=false, target Y must not snap onto upper roof)",
+          "check": "Meteor Strike target reticle under solid ceiling stays on lower floor and never teleports onto roof"
+        }
+      ],
+      "known_bug": {
+        "seed": "KB-03",
+        "expect_on_current_branch": "Doomfist Meteor Strike (Q) snaps to Practice Range upper floor under ceiling"
+      }
+    },
+    {
+      "id": "W2-WB-GRAPPLE-CORNER-01",
+      "family": "terrain_mobility",
+      "hero": "0x02E00000000001CA",
+      "hero_name": "Wrecking Ball / 破坏球",
+      "slot": "secondary",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T5",
+      "tape": {"anchor_ref": "T5-PR-01", "action": "grappling_claw_swing_around_pillar"},
+      "observes": ["cap.move_pose", "cap.script_chunk_count"],
+      "assertions": [
+        {
+          "id": "A-W2-WB-GRAPPLE-1",
+          "oracle": "O3",
+          "basis": "3-way Wrecking Ball swing physics and CollisionScene corner normal resolution",
+          "check": "Grappling Claw attaches to pillar/wall, builds momentum around corner, and releases cleanly"
+        }
+      ],
+      "known_bug": {
+        "seed": "KB-04",
+        "expect_on_current_branch": "Wrecking Ball grapple/roll physics known broken or divergent on current branch"
+      }
+    },
+    {
+      "id": "W2-CLIFF-ENV-KILL-01",
+      "family": "terrain_lethal",
+      "hero": "0x02E0000000000042",
+      "hero_name": "Cassidy / 卡西迪",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T4",
+      "tape": {"anchor_ref": "T4-PR-01", "action": "walk_off_cliff_into_lethal_volume"},
+      "observes": ["cap.move_pose", "cap.death_25004", "cap.pool_c51"],
+      "assertions": [
+        {
+          "id": "A-W2-CLIFF-1",
+          "oracle": "O1",
+          "basis": "map_environment_174.json Practice Range lethal_volumes (y <= -18.0) and Death 25004",
+          "check": "stepping off cliff into lethal volume triggers environmental death 25004 and respawns player"
+        }
+      ]
+    },
+    {
+      "id": "W2-HIGHLOW-DROP-01",
+      "family": "terrain_elevation",
+      "hero": "0x02E0000000000029",
+      "hero_name": "Genji / 源氏",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T6",
+      "tape": {"anchor_ref": "T6-PR-01", "action": "drop_from_high_to_low_ground"},
+      "observes": ["cap.move_pose"],
+      "assertions": [
+        {
+          "id": "A-W2-HIGHLOW-1",
+          "oracle": "O3",
+          "basis": "CollisionScene elevation delta >= 3.0m and 3-way gravity landing parity",
+          "check": "dropping across high/low ground edge settles on lower walkable surface without fall-through"
+        }
+      ]
+    },
+    {
+      "id": "W2-JUMPPAD-BOOST-01",
+      "family": "terrain_pad",
+      "hero": "0x02E0000000000003",
+      "hero_name": "Tracer / 猎空",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T7",
+      "tape": {"anchor_ref": "T7-ENV-01", "action": "step_onto_jump_pad"},
+      "observes": ["cap.move_pose"],
+      "assertions": [
+        {
+          "id": "A-W2-JUMPPAD-1",
+          "oracle": "O1",
+          "basis": "map_environment_174.json jump_pads trigger volume and upward impulse",
+          "check": "stepping onto jump pad imparts vertical launch velocity on maps containing jump_pads"
+        }
+      ]
+    }
+  ]
+}

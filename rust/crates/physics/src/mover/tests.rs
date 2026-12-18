@@ -20,6 +20,102 @@ fn swept_fixture() -> serde_json::Value {
 }
 
 #[test]
+fn airborne_mover_recovers_when_its_capsule_is_supported_by_the_floor() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    #[derive(serde::Deserialize)]
+    struct Landing {
+        vertices: [[f64; 3]; 3],
+        initial_position: [f64; 3],
+        descending_speed: f64,
+        settle_ticks: u32,
+    }
+
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/ground-support-v1.json"
+    ))
+    .unwrap();
+    let case: Landing = serde_json::from_value(fixture["capsule_landing"].clone()).unwrap();
+    let category = 0x18;
+    let rays = TriangleIndex::new([SceneTriangle {
+        vertices: case.vertices,
+        mask: category,
+        surface: 0,
+    }])
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: case
+                .vertices
+                .map(|point| point.map(|axis| axis as f32))
+                .to_vec(),
+            triangles: vec![Triangle {
+                corners: [0, 1, 2],
+                wings: [-1; 3],
+                mask: category,
+                surface: 0,
+            }],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let floor = StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap();
+    let world = Arc::new(ContactWorld::new(vec![floor]).unwrap());
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        case.initial_position,
+        0,
+        category,
+    )
+    .unwrap();
+    mover.posture.begin_velocity_launch();
+    mover.pose.velocity[1] = case.descending_speed;
+
+    for frame in 1..=case.settle_ticks {
+        let previous_y = mover.pose().position[1];
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+        let pose = mover.pose();
+        if frame == 1 {
+            assert_ne!(pose.flags & crate::mover_posture::IN_AIR, 0);
+            assert!(
+                mover
+                    .body
+                    .last_move_planes()
+                    .iter()
+                    .any(|plane| plane.normal[1] > 0.99)
+            );
+        } else {
+            assert_eq!(
+                pose.flags & crate::mover_posture::IN_AIR,
+                0,
+                "{frame}: {pose:?}"
+            );
+            assert_eq!(pose.velocity[1], 0.0, "{frame}: {pose:?}");
+            assert!(pose.position[1] - previous_y <= 0.02, "{frame}: {pose:?}");
+        }
+    }
+    assert!(mover.pose().position[1].abs() <= SCRIPT_STEP);
+    assert!(mover.landing_recovery.is_none());
+}
+
+#[test]
 fn grounded_crouch_release_waits_for_clearance_from_other_actors() {
     #[derive(serde::Deserialize)]
     struct Case {
@@ -1304,7 +1400,7 @@ fn scripted_drive_endings_follow_the_reference_threshold_rule() {
     // and drops it once a terminal was consumed; the mover itself keeps
     // no self-clearing state. Rules mirrored from `_move_to`
     // (mover.py:215, 942-946, 1502-1536): a pose that keeps closing the
-    // line — a graze along a face included — keeps the drive, only a
+    // line вЂ” a graze along a face included вЂ” keeps the drive, only a
     // pose that closes less than half a quantisation ends it (Blocked,
     // routed and plug-tested in `move_to.rs`), arrival within the
     // quantisation ends it (Arrived), and a drive too slow to cover one
@@ -2019,4 +2115,933 @@ fn owner_move_descent_clamps_to_walkable_ground_and_clears_velocity_on_block() {
         [0.0, 0.0, 0.0],
         "blocked MoveTo must clear residual sweep velocity"
     );
+}
+
+#[test]
+fn withdrawing_an_airborne_drive_preserves_external_velocity() {
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/genji-authored-dash-v1.json"
+    ))
+    .unwrap();
+    let external: [f64; 3] =
+        serde_json::from_value(case["input"]["external_velocity"].clone()).unwrap();
+    let empty = TriangleIndex::new([]).unwrap();
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        Arc::new(ContactWorld::new(vec![]).unwrap()),
+        [0.0, 5.0, 0.0],
+        0,
+        0x18,
+    )
+    .unwrap();
+    let key = MoveToKey {
+        instance: 1,
+        raw: 0,
+        activation: 1,
+        start_ms: 0,
+    };
+    mover.set_owner_move(Some((key, [15.0, 5.0, 0.0], 50.0)));
+    mover
+        .step(
+            &empty,
+            Command {
+                frame: 1,
+                ..Default::default()
+            },
+            0.016,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(mover.pose.velocity[0] > 49.0);
+    let before = mover.pose.velocity;
+    let drive = mover.owner_drive_velocity;
+    for (vel, ext) in mover.pose.velocity.iter_mut().zip(external) {
+        *vel += ext;
+    }
+    mover.set_owner_move(None);
+    for axis in 0..3 {
+        assert!(
+            (mover.pose.velocity[axis] - (before[axis] - drive[axis] + external[axis])).abs()
+                < 1e-8
+        );
+    }
+    assert!(
+        mover.pose.velocity[0] < 5.0,
+        "the 50m/s dash must not leak into free movement"
+    );
+    let released = mover.pose.velocity;
+    mover.set_owner_move(None);
+    assert_eq!(
+        mover.pose.velocity, released,
+        "withdrawal consumes only one contribution"
+    );
+
+    // a request that never produced a pose owns no measured velocity
+    mover.set_owner_move(Some((key, [15.0, 5.0, 0.0], 50.0)));
+    mover.set_owner_move(None);
+    assert_eq!(mover.pose.velocity, released);
+}
+
+#[test]
+fn walking_off_sloped_mesh_top_edge_does_not_extrapolate_into_air() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let ramp = [
+        [[0.0, 0.0, -5.0], [0.0, 0.0, 5.0], [2.0, 1.6, -5.0]],
+        [[0.0, 0.0, 5.0], [2.0, 1.6, 5.0], [2.0, 1.6, -5.0]],
+    ];
+    let rays = TriangleIndex::new(ramp.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: vec![
+                [0.0, 0.0, -5.0],
+                [0.0, 0.0, 5.0],
+                [2.0, 1.6, -5.0],
+                [2.0, 1.6, 5.0],
+            ],
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [1, 3, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [1.5, 1.2, 0.0],
+        16384,
+        category,
+    )
+    .unwrap();
+    let mut max_y = 0.0_f64;
+    for frame in 1..=25 {
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    yaw: 16384,
+                    forward: 127,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+        max_y = max_y.max(mover.pose().position[1]);
+    }
+    assert!(
+        max_y <= 1.615,
+        "walking past the ramp top crest (1.6 m) lifted feet to {max_y:.4} m"
+    );
+}
+
+#[test]
+fn landing_recovery_stays_grounded_across_concave_slope_transition() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let tris = [
+        [[-5.0, 0.0, -5.0], [-5.0, 0.0, 5.0], [0.0, 0.0, -5.0]],
+        [[-5.0, 0.0, 5.0], [0.0, 0.0, 5.0], [0.0, 0.0, -5.0]],
+        [[0.0, 0.0, -5.0], [0.0, 0.0, 5.0], [5.0, 4.5, -5.0]],
+        [[0.0, 0.0, 5.0], [5.0, 4.5, 5.0], [5.0, 4.5, -5.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mut vertices = Vec::new();
+    let mut triangles = Vec::new();
+    for tri in tris {
+        let base = vertices.len() as i32;
+        for v in tri {
+            vertices.push(v.map(|a| a as f32));
+        }
+        triangles.push(Triangle {
+            corners: [base, base + 1, base + 2],
+            wings: [-1; 3],
+            mask: category,
+            surface: 0,
+        });
+    }
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices,
+            triangles,
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [-0.25, -0.46, 0.0],
+        16384,
+        category,
+    )
+    .unwrap();
+    mover.posture.begin_velocity_launch();
+    mover.pose.velocity = [0.0, -1.0, 0.0];
+    let mut landed = false;
+    for frame in 1..=35 {
+        let forward = if landed { 127 } else { 0 };
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    yaw: 16384,
+                    forward,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+        let in_air = mover.pose().flags & IN_AIR != 0;
+        if landed {
+            assert!(
+                !in_air,
+                "lost ground during landing_recovery concave slope transition at frame {frame}: {:?}",
+                mover.pose()
+            );
+        } else if !in_air {
+            landed = true;
+            assert!(mover.landing_recovery.is_some());
+        }
+    }
+    assert!(landed);
+    assert!(
+        mover.pose().position[0] > 1.0,
+        "expected mover to climb onto the ramp, ended at {:?}",
+        mover.pose().position
+    );
+}
+
+#[test]
+fn reinhardt_charge_mover_respects_authored_modifiers() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/reinhardt-charge-mover-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["case_id"], "reinhardt-charge-mover-v1");
+    let input = &fixture["input"];
+    let begin_frame = input["begin_frame"].as_u64().unwrap() as u32;
+    let travel_frames = input["travel_frames"].as_u64().unwrap() as u32;
+    let category = 0x18;
+    let tris = [
+        [[-50.0, 0.0, -50.0], [-50.0, 0.0, 50.0], [50.0, 0.0, -50.0]],
+        [[-50.0, 0.0, 50.0], [50.0, 0.0, 50.0], [50.0, 0.0, -50.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: tris.iter().flatten().map(|p| p.map(|a| a as f32)).collect(),
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [3, 4, 5],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 0.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    let mut active = BTreeMap::new();
+    for (slot, m) in input["modifiers"].as_array().unwrap().iter().enumerate() {
+        let index = m[0].as_u64().unwrap() as u8;
+        let operation = match m[1].as_str().unwrap() {
+            "set" => Operation::Set,
+            "add" => Operation::Add,
+            "multiply" => Operation::Multiply,
+            other => panic!("unexpected op {other}"),
+        };
+        active.insert(
+            ModifierKey {
+                instance: 1,
+                state: 1,
+                slot,
+            },
+            Modifier {
+                index,
+                operation,
+                value: m[2].as_f64().unwrap(),
+                priority: 10.0,
+            },
+        );
+    }
+    for offset in 0..travel_frames {
+        let frame = begin_frame + offset;
+        mover.track_modifiers(frame, &active);
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    forward: 127,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+    }
+    let horiz = mover.pose().velocity[0].hypot(mover.pose().velocity[2]);
+    assert!(
+        horiz > 10.0,
+        "charge mover must accelerate forward, got {horiz}"
+    );
+}
+
+#[test]
+fn rising_solid_blocker_lifts_embedded_actor() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let tris = [
+        [[-10.0, 0.0, -10.0], [-10.0, 0.0, 10.0], [10.0, 0.0, -10.0]],
+        [[-10.0, 0.0, 10.0], [10.0, 0.0, 10.0], [10.0, 0.0, -10.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: tris.iter().flatten().map(|p| p.map(|a| a as f32)).collect(),
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [3, 4, 5],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 0.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    let blocker = crate::contact_cache::CapsulePose {
+        position: [0.0, 0.0, 0.0],
+        radius: 0.78,
+        top: 2.0,
+    };
+    mover
+        .step_against(
+            &rays,
+            Command {
+                frame: 1,
+                ..Command::default()
+            },
+            0.016,
+            &[blocker],
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(
+        mover.pose().position[1] >= 2.7,
+        "expected rising blocker to lift actor to top (2.78m), got {:?}",
+        mover.pose().position
+    );
+}
+
+#[test]
+fn cap_axis_speed_runs_after_add_vector_and_hover_lock_zeroes_drift() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let tris = [
+        [[-20.0, 0.0, -20.0], [-20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+        [[-20.0, 0.0, 20.0], [20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: tris.iter().flatten().map(|p| p.map(|a| a as f32)).collect(),
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [3, 4, 5],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 5.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    mover.posture.begin_velocity_launch();
+    mover.pose.velocity = [0.0, 4.0, 0.0];
+    mover.queue_script_velocity_change(
+        1,
+        crate::mover::VelocityChange::Delta([0.0, 10.0, 0.0]),
+        false,
+    );
+    mover.queue_script_velocity_change(
+        1,
+        crate::mover::VelocityChange::CapAxisSpeed {
+            axis: crate::mover::VelocityAxis::VerticalUp,
+            max: 5.5,
+        },
+        false,
+    );
+    mover
+        .step(
+            &rays,
+            Command {
+                frame: 1,
+                ..Command::default()
+            },
+            0.016,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(
+        mover.pose().velocity[1] <= 5.51,
+        "CapAxisSpeed must clamp post-Delta upward velocity, got {}",
+        mover.pose().velocity[1]
+    );
+}
+
+#[test]
+fn low_angle_grapple_tether_lifts_off_at_small_positive_y() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let tris = [
+        [[-20.0, 0.0, -20.0], [-20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+        [[-20.0, 0.0, 20.0], [20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: tris.iter().flatten().map(|p| p.map(|a| a as f32)).collect(),
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [3, 4, 5],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 0.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    // Anchor elevated slightly above horizontal to produce small positive y (~0.2-0.4) when pulled taut.
+    mover.set_tether(Some(
+        orpheus_statescript::script_init::TetherConstraint::new(
+            [0.0, 2.5, -10.0],
+            [0.0, 1.0, 0.0],
+            10.0,
+            2.0,
+            false,
+        ),
+    ));
+    mover
+        .step(
+            &rays,
+            Command {
+                frame: 1,
+                forward: -127,
+                ..Command::default()
+            },
+            0.016,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(mover.pose().position[1] >= 0.0);
+}
+
+#[test]
+fn grounded_lock_braking_and_yaw_lock_prevent_sliding_and_enforce_facing() {
+    use crate::{
+        collision_cache::{Mesh, Triangle},
+        collision_index::SceneTriangle,
+        contact_mesh::ContactMesh,
+        contact_world::{StaticGeometry, StaticShape},
+    };
+
+    let category = 0x18;
+    let tris = [
+        [[-20.0, 0.0, -20.0], [-20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+        [[-20.0, 0.0, 20.0], [20.0, 0.0, 20.0], [20.0, 0.0, -20.0]],
+    ];
+    let rays = TriangleIndex::new(tris.map(|vertices| SceneTriangle {
+        vertices,
+        mask: category,
+        surface: 0,
+    }))
+    .unwrap();
+    let mesh = ContactMesh::new(
+        Mesh {
+            vertices: tris.iter().flatten().map(|p| p.map(|a| a as f32)).collect(),
+            triangles: vec![
+                Triangle {
+                    corners: [0, 1, 2],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+                Triangle {
+                    corners: [3, 4, 5],
+                    wings: [-1; 3],
+                    mask: category,
+                    surface: 0,
+                },
+            ],
+        },
+        [1.0; 3],
+        category,
+    )
+    .unwrap();
+    let world = Arc::new(
+        ContactWorld::new(vec![
+            StaticShape::new(StaticGeometry::Mesh(Arc::new(mesh)), None).unwrap(),
+        ])
+        .unwrap(),
+    );
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 0.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    mover.pose.velocity = [0.0, 0.0, 5.0];
+    let mut lock_mods = BTreeMap::new();
+    lock_mods.insert(
+        ModifierKey {
+            instance: 1,
+            state: 1,
+            slot: 0,
+        },
+        Modifier {
+            index: 0,
+            operation: Operation::Set,
+            value: 0.0,
+            priority: 100.0,
+        },
+    );
+    mover.set_yaw_lock(Some(16384));
+    for frame in 1..=20 {
+        mover.track_modifiers(frame, &lock_mods);
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    yaw: 1234,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+    }
+    assert_eq!(mover.pose().yaw, 16384);
+    assert!(
+        mover.pose().velocity[2].abs() < 0.05,
+        "grounded lock must brake sliding drift cleanly, got {:?}",
+        mover.pose().velocity
+    );
+}
+
+#[test]
+fn surface_target_stays_under_low_overhang_when_stepping_under_ceiling() {
+    use orpheus_collision::{collision_index::SceneTriangle, contact_world::ContactWorld};
+
+    let category = 0x18;
+    let floor_tris = [
+        [[-5.0, 1.0, -5.0], [-5.0, 1.0, 10.0], [5.0, 1.0, -5.0]],
+        [[5.0, 1.0, -5.0], [-5.0, 1.0, 10.0], [5.0, 1.0, 10.0]],
+    ];
+    // Low ceiling covers z in [-5, 10]: underside at y = 2.9, top surface at y = 3.30.
+    let overhang_underside = [
+        [[-5.0, 2.9, -5.0], [5.0, 2.9, -5.0], [-5.0, 2.9, 10.0]],
+        [[5.0, 2.9, -5.0], [5.0, 2.9, 10.0], [-5.0, 2.9, 10.0]],
+    ];
+    let overhang_top = [
+        [[-5.0, 3.3, -5.0], [-5.0, 3.3, 10.0], [5.0, 3.3, -5.0]],
+        [[5.0, 3.3, -5.0], [-5.0, 3.3, 10.0], [5.0, 3.3, 10.0]],
+    ];
+    let mut tris = Vec::new();
+    for vertices in floor_tris
+        .into_iter()
+        .chain(overhang_underside)
+        .chain(overhang_top)
+    {
+        tris.push(SceneTriangle {
+            vertices,
+            mask: category,
+            surface: 0,
+        });
+    }
+    let rays = TriangleIndex::new(tris).unwrap();
+    let world = Arc::new(ContactWorld::new(Vec::new()).unwrap());
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        world,
+        [0.0, 1.0, 0.0],
+        0,
+        category,
+    )
+    .unwrap();
+    mover.set_surface_target_mode(Some(orpheus_statescript::script_init::SurfaceTargetMode {
+        min_y: -10.0,
+        stay_under_roof: true,
+        max_climb_height: 6.0,
+    }));
+    for frame in 1..=30 {
+        mover
+            .step(
+                &rays,
+                Command {
+                    frame,
+                    forward: 127,
+                    ..Command::default()
+                },
+                0.016,
+                |_, _| {},
+            )
+            .unwrap();
+        assert!(
+            mover.pose().position[1] <= 1.05,
+            "surface target snapped onto overhang top at frame {frame}: {:?}",
+            mover.pose().position
+        );
+    }
+    assert!(
+        mover.pose().position[2] > 1.5,
+        "{:?}",
+        mover.pose().position
+    );
+}
+
+#[test]
+fn airborne_jump_cancel_release_keeps_the_pose_velocity_once() {
+    // Contract fixture: one airborne fixed-target drive, cancelled by a jump.
+    let case: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/owner-jump-cancel-v1.json"
+    ))
+    .unwrap();
+    let input = &case["input"];
+    let expected = &case["expected"];
+    let feet: [f64; 3] = serde_json::from_value(input["feet"].clone()).unwrap();
+    let category = input["category"].as_u64().unwrap() as u16;
+    let frame = input["frame"].as_u64().unwrap() as u32;
+    let second_frame = input["second_frame"].as_u64().unwrap() as u32;
+    let third_frame = input["third_frame"].as_u64().unwrap() as u32;
+    let dt = input["dt"].as_f64().unwrap();
+    let measured: [f64; 3] = serde_json::from_value(expected["measured_velocity"].clone()).unwrap();
+    let keep_forward = expected["kept_minimum_forward"].as_f64().unwrap();
+    let max_decay = expected["kept_maximum_vertical_decay"].as_f64().unwrap();
+    let empty = TriangleIndex::new([]).unwrap();
+    let mut mover = Mover::new(
+        MoverSettings::default(),
+        Arc::new(ContactWorld::new(vec![]).unwrap()),
+        feet,
+        0,
+        category,
+    )
+    .unwrap();
+    let key = MoveToKey {
+        instance: 1,
+        raw: 0,
+        activation: 1,
+        start_ms: 0,
+    };
+    let destination: [f64; 3] = serde_json::from_value(input["destination"].clone()).unwrap();
+    let speed = input["speed"].as_f64().unwrap();
+    let drive = (destination, speed);
+    mover.set_owner_move(Some((key, drive.0, drive.1)));
+    mover.set_move_request(Some(drive));
+    mover
+        .step(
+            &empty,
+            Command {
+                frame,
+                ..Default::default()
+            },
+            dt,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(mover.is_airborne(), "an upward drive launches the body");
+    let live = mover.pose.velocity;
+    assert!(
+        live.iter()
+            .zip(measured)
+            .all(|(live, want)| (live - want).abs() < 1e-9),
+        "the pinned drive velocity drifted: {live:?}"
+    );
+    // The cancellation release: retire the drive bookkeeping without the
+    // withdrawal subtraction, exactly once, on the processed jump step.
+    mover.release_move_request();
+    mover.set_owner_move(None);
+    assert_eq!(
+        mover.pose.velocity, measured,
+        "a cancelled drive contributes no withdrawal subtraction"
+    );
+    // The preserved velocity is real: the next step flies on ballistically,
+    // decelerated only by gravity.
+    mover
+        .step(
+            &empty,
+            Command {
+                frame: second_frame,
+                ..Default::default()
+            },
+            dt,
+            |_, _| {},
+        )
+        .unwrap();
+    let after = mover.pose.velocity;
+    assert!(
+        after[2] > keep_forward && after[1] <= live[1] && after[1] > live[1] - max_decay,
+        "the kept velocity must continue ballistically: {live:?} -> {after:?}"
+    );
+    // Exactly once: nothing remains to preserve afterwards, and the drive
+    // state is gone (a second release is a no-op; with no drive held at all a
+    // third release must not arm the keep either).
+    mover.release_move_request();
+    assert!(!mover.drive_release_keep);
+    assert!(mover.move_request.is_none());
+    mover.release_move_request();
+    assert!(!mover.drive_release_keep);
+    // A superseding external impulse due on the kept step is preserved: the
+    // keep retains the pose velocity after the queued changes were applied.
+    mover.set_owner_move(Some((key, drive.0, drive.1)));
+    mover.set_move_request(Some(drive));
+    mover
+        .step(
+            &empty,
+            Command {
+                frame: third_frame,
+                ..Default::default()
+            },
+            dt,
+            |_, _| {},
+        )
+        .unwrap();
+    let impulse = [0.0, 0.0, 6.0];
+    mover.queue_velocity_change(third_frame + 1, VelocityChange::Impulse(impulse));
+    let before = mover.pose.velocity;
+    mover.release_move_request();
+    assert!(mover.drive_release_keep);
+    mover
+        .step(
+            &empty,
+            Command {
+                frame: third_frame + 1,
+                ..Default::default()
+            },
+            dt,
+            |_, _| {},
+        )
+        .unwrap();
+    assert!(
+        mover.pose.velocity[2] > before[2] + impulse[2] - 0.01,
+        "the cancelled drive must not swallow the external impulse: {before:?} -> {:?}",
+        mover.pose.velocity
+    );
+    assert!(
+        !mover.drive_release_keep,
+        "the keep is consumed in one step"
+    );
+    // The ordinary retirement path is untouched: a fresh drive withdrawn
+    // without a release still subtracts its contribution.
+    mover.set_owner_move(Some((key, drive.0, drive.1)));
+    mover.set_move_request(Some(drive));
+    mover
+        .step(
+            &empty,
+            Command {
+                frame: third_frame,
+                ..Default::default()
+            },
+            dt,
+            |_, _| {},
+        )
+        .unwrap();
+    let with_drive = mover.pose.velocity;
+    let contribution = mover.owner_drive_velocity;
+    mover.set_owner_move(None);
+    for axis in 0..3 {
+        assert!(
+            (mover.pose.velocity[axis] - (with_drive[axis] - contribution[axis])).abs() < 1e-8,
+            "normal retirement still subtracts the drive contribution"
+        );
+    }
 }

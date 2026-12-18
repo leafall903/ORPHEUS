@@ -1,4 +1,5 @@
 use orpheus_wire::commands::Command;
+use serde::Deserialize;
 
 use super::*;
 use crate::script_expr::SpatialRayHit;
@@ -7,7 +8,7 @@ struct SemanticProbeWorld {
     combat_mods: Vec<(Site, Option<CombatModEntry>)>,
     velocity_ops: Vec<VelocityOp>,
     teleports: Vec<[f64; 3]>,
-    explosions: Vec<([f64; 3], f64, f64)>,
+    explosions: Vec<(Site, PhysicsExplosion)>,
     routed_messages: Vec<(u64, Variables)>,
     ray_hit: Option<SpatialRayHit>,
     tracked: Vec<u32>,
@@ -80,15 +81,8 @@ impl World for SemanticProbeWorld {
         Some(true)
     }
 
-    fn apply_physics_explosion(
-        &mut self,
-        _site: Site,
-        center: [f64; 3],
-        radius: f64,
-        impulse: f64,
-        _direction: Option<[f64; 3]>,
-    ) -> bool {
-        self.explosions.push((center, radius, impulse));
+    fn apply_physics_explosion(&mut self, site: Site, request: PhysicsExplosion) -> bool {
+        self.explosions.push((site, request));
         true
     }
 
@@ -117,6 +111,103 @@ impl World for SemanticProbeWorld {
     fn route_game_message(&mut self, _site: Site, message: u64, parameters: &Variables) -> bool {
         self.routed_messages.push((message, parameters.clone()));
         true
+    }
+}
+
+#[test]
+fn physics_explosion_preserves_both_authored_scalar_operands() {
+    #[derive(Deserialize)]
+    struct Contract {
+        schema_version: u8,
+        case_id: String,
+        evidence: String,
+        input: Vec<Case>,
+    }
+
+    #[derive(Deserialize)]
+    struct Case {
+        name: String,
+        fields: Json,
+        expected_strength: f64,
+        expected_impulse: f64,
+    }
+
+    let contract: Contract = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../../fixtures/behavior/script-physics-explosion-operands-v1.json"
+    )))
+    .unwrap();
+    assert_eq!(contract.schema_version, 1);
+    assert_eq!(
+        contract.case_id,
+        "script-physics-explosion-operands.synthetic.v1"
+    );
+    assert_eq!(contract.evidence, "synthetic-rust");
+
+    let graph_id = 0xef43;
+    let entity = 29;
+    let instance = 1;
+    for mut case in contract.input {
+        case.fields["m_position"] =
+            json!({"$":"STUConfigVarVec3","m_value":{"X":2.0,"Y":1.0,"Z":0.0}});
+        case.fields["m_direction"] =
+            json!({"$":"STUConfigVarVec3","m_value":{"X":0.0,"Y":0.0,"Z":1.0}});
+        case.fields["m_radius"] = json!(0.5);
+        let graphs = store(vec![graph(
+            graph_id,
+            vec![
+                node(
+                    0,
+                    "STUStatescriptEntry",
+                    None,
+                    json!({"m_outPlug": plug(&[(1, "m_beginPlug")], &[])}),
+                ),
+                node(
+                    1,
+                    "STUStatescriptStatePhysicsExplosion",
+                    Some(0),
+                    case.fields,
+                ),
+            ],
+            json!([1]),
+            json!([0]),
+        )]);
+        let mut world = SemanticProbeWorld::default();
+        let snapshot = initialize(
+            &graphs,
+            entity,
+            Variables::new(),
+            vec![Root::new(instance, graph_id)],
+            &mut world,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{}: {:?}",
+            case.name,
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            world.explosions,
+            vec![(
+                Site {
+                    entity,
+                    instance,
+                    graph: graph_id,
+                    node: Some(1)
+                },
+                PhysicsExplosion {
+                    center: [2.0, 1.0, 0.0],
+                    radius: 0.5,
+                    direction: Some([0.0, 0.0, 1.0]),
+                    strength: case.expected_strength,
+                    impulse: case.expected_impulse,
+                },
+            )],
+            "{}",
+            case.name,
+        );
     }
 }
 

@@ -84,6 +84,10 @@ pub enum CombatError {
     Collision(#[from] IndexError),
     #[error("objective contact layer: {0}")]
     ObjectiveContacts(#[source] io::Error),
+    #[error("timed objective script: {0}")]
+    TimedObjectiveScript(#[source] io::Error),
+    #[error("Control HUD script: {0}")]
+    ControlHudScript(#[source] io::Error),
     #[error("gate {wire:08X} references missing ECS component {entity:?}")]
     MissingGate { wire: u32, entity: Entity },
     #[error("gate index {wire:08X} references gate with wire ID {actual:08X}")]
@@ -96,6 +100,12 @@ pub enum CombatError {
     EncounterAlreadyRegistered,
     #[error("encounter requires a registered Junkenstein gate")]
     MissingEncounterGate,
+    #[error("room membership StateScript: {0}")]
+    RoomMembership(#[source] crate::script_init::InitFault),
+    #[error("rigid entity StateScript: {0}")]
+    DefinitionScript(String),
+    #[error("placed entity StateScript: {0}")]
+    PlacementScript(#[source] crate::script_init::InitFault),
     #[error("invalid Junkenstein gate definition: {0}")]
     InvalidGate(&'static str),
     #[error("invalid Junkenstein encounter state: {0}")]
@@ -220,6 +230,7 @@ impl Stun {
 }
 
 pub struct PosedProjectile {
+    pub expiry_volley: Option<crate::script_enemy::ProjectilePattern>,
     pub stun: Option<Stun>,
     pub hit_effect: Option<crate::script_init::Site>,
     pub gravity: Option<f32>,
@@ -247,16 +258,6 @@ mod ecs_world_ops;
 pub(crate) use ecs_components::*;
 pub(crate) use ecs_resources::*;
 pub(crate) use ecs_world_ops::*;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct HealthPackVisual {
-    pub mega: bool,
-    pub ready: bool,
-    pub picker: u32,
-    pub generation: u8,
-    pub cooldown_secs: f64,
-    pub remaining_ms: u32,
-}
 
 #[derive(Clone, Copy)]
 pub struct ShotContext {
@@ -296,9 +297,16 @@ pub struct SeatedBotInfo {
     pub hero: u64,
     pub team: u8,
     pub name: String,
+    pub hidden: bool,
 }
 
+pub(crate) mod definition_messages;
 mod deployables;
+pub(crate) use deployables::{
+    pet_wire_and_team as deployable_pet_wire_and_team,
+    request_retirement as request_deployable_retirement,
+};
+pub(crate) mod dynamic_definitions;
 pub(crate) use deployables::{extract_play_script_stun_ticks, next_pet_wire_id};
 mod encounter;
 mod enemy;
@@ -311,6 +319,9 @@ pub mod mine_room;
 #[cfg(feature = "lua-mods")]
 mod mod_bridge;
 mod movement;
+pub(crate) mod placed_messages;
+mod placed_pickups;
+mod placed_voice;
 mod workshop_bridge;
 pub(crate) use movement::MovementContactFrame;
 mod observed_projectiles;
@@ -337,6 +348,7 @@ pub(crate) use script_requests::{RoomScriptRequest, RoomScriptRequests};
 
 #[derive(Component)]
 pub struct AdmittedFlight {
+    pub expiry_volley: Option<crate::script_enemy::ProjectilePattern>,
     pub stun: Option<Stun>,
     pub hit_effect: Option<crate::script_init::Site>,
     pub token: ProjectileToken,
@@ -359,40 +371,60 @@ pub enum FlightOutcome {
         token: ProjectileToken,
         travelled: f64,
         impact: bool,
+        point: Option<Vec3>,
     },
     Failed(ProjectileToken),
     /// World-contact deployment and the actor that replaces this flight.
     Handoff(ProjectileToken, u32),
 }
 
-/// One room frame's living candidates, optional body facts and static collision view.
+/// One room frame's living candidates, optional body facts and collision views.
 #[derive(Clone)]
 pub struct RoomSpatialFrame {
     candidates: Vec<SpatialCandidate>,
     actor_capsules: Option<BTreeMap<u32, TargetPose>>,
     entity_facts: Option<BTreeMap<u32, RoomEntityFacts>>,
     script_targets: HashMap<u32, RoomScriptTarget>,
-    dead_positions: HashMap<u32, Vec3>,
+    dead_bodies: HashMap<u32, DeadCombatBody>,
     dead_voice: HashMap<u32, script_requests::DeathVoiceBody>,
     player_wires: HashMap<u32, u32>,
+    placement_bodies: HashMap<u32, Arc<orpheus_physics::contact_body::CharacterBody>>,
+    persistent_messages: Vec<crate::script_init::PersistentMessageSender>,
     ground: Arc<CollisionScene>,
     breakables: Option<Arc<crate::collision_scene::BreakableState>>,
+    // Sight queries stay on the captured state. Combat may mutate the live breakables.
+    sight_breakables: Option<Arc<crate::collision_scene::BreakableState>>,
+    sight_receivers: Vec<deployables::BarrierProbeEntry>,
     actor_voice: Option<Arc<ActorVoiceCatalog>>,
     map_guid: Option<u64>,
     retired: Arc<std::collections::BTreeSet<u32>>,
-    #[cfg(any(test, feature = "inspector", feature = "test-support"))]
     captured_tick: u32,
     #[cfg(any(test, feature = "inspector", feature = "test-support"))]
     debug_rays: Arc<crate::game_debug::DebugRayHistory>,
 }
 
+/// A dead body keeps its script state until the room retires it.
+#[derive(Clone)]
+pub(crate) struct DeadCombatBody {
+    pub(crate) position: Vec3,
+    #[allow(dead_code)]
+    pub(crate) filter_flags: Option<u64>,
+    pub(crate) script_state: crate::script_entity_state::EntityScriptState,
+}
+
 // The stock impact-sphere and ground-wave target filters select living damageable bodies.
 pub const DAMAGEABLE_BODY_MASK: u64 = 1 << 6;
 
+mod clearance;
 mod combat_settlement;
 mod ecs_actors;
+mod message_state;
+mod player_projectiles;
+pub mod projectile_controllers;
+mod projectile_fields;
 mod room_setup;
 mod spatial;
+pub(crate) use spatial::hardpoint_position_fallback;
 mod spatial_queries;
 mod tick_pipeline;
 

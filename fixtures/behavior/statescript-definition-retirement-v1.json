@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.definition-retirement.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "cases": [
+    {"target": {"entity": 43}, "requests": [43]},
+    {"target": [{"entity": 5}, null, 6, {"entity": 8}], "requests": [5, 8]},
+    {"target": [], "requests": []},
+    {"target": null, "requests": []}
+  ]
+}

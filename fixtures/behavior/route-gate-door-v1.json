@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "case_id": "route-gate-door-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "directed_open_request": true,
+    "opening_delay_ms": 0,
+    "opening_blend_ms": 15000,
+    "collision_lead_ms": 1000
+  },
+  "expected": {
+    "closed_before_request": true,
+    "opening_at_request": true,
+    "closed_at_ms": 13999,
+    "open_at_ms": 14000,
+    "queue4_identity_before_queue1": true,
+    "same_record_on_retry": true,
+    "late_join_pose": "open"
+  },
+  "escort_baseline_doors": {
+    "0x0800000000000184": [1289, 1469],
+    "0x08000000000002C3": [986, 1947],
+    "0x08000000000005BB": [712, 1167],
+    "0x0800000000000756": [1357, 1741, 1914, 1991, 2377],
+    "0x0800000000000871": [],
+    "0x0800000000000A44": [656, 964]
+  },
+  "prepared_replay": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "rail_node": 20,
+    "waypoint": 548,
+    "door": 1947,
+    "other_door": 986,
+    "graph": 3378,
+    "open_anim_state": 0,
+    "open_pose_state": 5,
+    "closed_pose_state": 8,
+    "open_pose_wait_state": 6,
+    "open_collision_delay_ms": 14000,
+    "close_collision_delay_ms": 9000
+  }
+}

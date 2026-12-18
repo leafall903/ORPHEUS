@@ -961,3 +961,111 @@ fn host_console_enforces_security_boundaries_and_executes_all_five_endpoints() {
         assert_eq!(parsed["action"], expected_action);
     }
 }
+
+#[test]
+fn event_publisher_is_opt_in_and_uses_same_origin_json() {
+    use orpheus_lobby::published_events::PublishedEvents;
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../fixtures/behavior/gm-event-publication-v1.json"
+    ))
+    .unwrap();
+    let route = "/api/gm/v1/events";
+    let disabled = DebugHttp::bind(0, fixture_geometry(), || Ok(Value::Null)).unwrap();
+    let addr = disabled.addr();
+    for (verb, path) in [
+        ("GET", "/gm"),
+        ("GET", "/gm.js"),
+        ("GET", route),
+        ("POST", route),
+    ] {
+        let reply = request(
+            addr,
+            &format!("{verb} {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        );
+        assert!(reply.starts_with("HTTP/1.1 404"), "{reply}");
+    }
+
+    let state = tempfile::tempdir().unwrap();
+    let events = PublishedEvents::load(state.path()).unwrap();
+    let inspector = DebugHttp::bind_with_options(
+        0,
+        fixture_geometry(),
+        || Ok(Value::Null),
+        InspectorOptions {
+            event_publication: Some(Box::new(move |event| match event {
+                Some(event) => events.publish(event),
+                None => events.status(),
+            })),
+            ..InspectorOptions::default()
+        },
+    )
+    .unwrap();
+    let addr = inspector.addr();
+    assert_eq!(addr.ip(), Ipv4Addr::LOCALHOST);
+    let get = |path: &str| {
+        request(
+            addr,
+            &format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\n\r\n"),
+        )
+    };
+    let post = |host: &str, headers: &str, body: &str| {
+        request(
+            addr,
+            &format!(
+                "POST {route} HTTP/1.1\r\nHost: {host}\r\n{headers}Content-Length: {}\r\n\r\n{body}",
+                body.len(),
+            ),
+        )
+    };
+    let decode = |reply: String| -> Value {
+        let (headers, body) = reply.split_once("\r\n\r\n").unwrap();
+        assert!(headers.starts_with("HTTP/1.1 200"), "{headers}");
+        serde_json::from_str(body).unwrap()
+    };
+    assert!(get("/gm").contains("发布到全服"));
+    assert!(get("/gm.js").contains(route));
+    assert!(get(&format!("{route}?ignored=1")).starts_with("HTTP/1.1 404"));
+    assert_eq!(decode(get(route)), fixture["expected"]["unpublished"]);
+
+    let origin = format!("Origin: http://{addr}\r\n");
+    let json_headers = format!("{origin}Content-Type: application/json\r\n");
+    let command = fixture["input"]["publish"].to_string();
+    let host = addr.to_string();
+    let check_error = |reply: String, status| {
+        assert!(reply.starts_with(&format!("HTTP/1.1 {status} ")), "{reply}");
+    };
+    check_error(post("other.test", &json_headers, &command), 400);
+    check_error(
+        post(&host, "Content-Type: application/json\r\n", &command),
+        400,
+    );
+    check_error(post(&host, "Origin: http://other.test\r\n", &command), 400);
+    check_error(
+        post(
+            &host,
+            &format!("{json_headers}Sec-Fetch-Site: cross-site\r\n"),
+            &command,
+        ),
+        403,
+    );
+    check_error(post(&host, &origin, &command), 415);
+    check_error(post(&host, &json_headers, &" ".repeat(257)), 413);
+    check_error(post(&host, &json_headers, r#"{"event":"winter"}"#), 400);
+    check_error(
+        post(&host, &json_headers, r#"{"event":"archives","extra":1}"#),
+        400,
+    );
+    assert_eq!(decode(get(route)), fixture["expected"]["unpublished"]);
+    assert!(!state.path().join("gm-events.json").exists());
+
+    std::fs::create_dir(state.path().join("gm-events.json")).unwrap();
+    check_error(post(&host, &json_headers, &command), 503);
+    assert_eq!(decode(get(route)), fixture["expected"]["unpublished"]);
+    std::fs::remove_dir(state.path().join("gm-events.json")).unwrap();
+
+    let published = &fixture["expected"]["published"];
+    assert_eq!(decode(post(&host, &json_headers, &command)), *published);
+    assert_eq!(decode(post(&host, &json_headers, &command)), *published);
+    assert_eq!(decode(get(route)), *published);
+}

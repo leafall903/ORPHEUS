@@ -209,7 +209,8 @@ fn immediate_wave_samples_zero_then_reach_and_finishes() {
     assert_eq!(
         inst.states[&0].kind,
         orpheus::script_init::StateKind::Shockwave {
-            managed: !expected["auxiliary_list_present"].as_bool().unwrap()
+            managed: !expected["auxiliary_list_present"].as_bool().unwrap(),
+            traveled: 0.0,
         }
     );
 

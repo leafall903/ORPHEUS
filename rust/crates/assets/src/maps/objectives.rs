@@ -38,6 +38,7 @@ pub(super) fn escort_rail(
     route_indices: &[usize],
     waypoint_vars: &HashMap<u32, HashMap<u32, Option<String>>>,
     impact_stage: Option<i64>,
+    def_cache: &DefCache,
 ) -> Option<Vec<Map<String, Json>>> {
     let carts: Vec<&Map<String, Json>> = route_indices
         .iter()
@@ -84,8 +85,19 @@ pub(super) fn escort_rail(
     let mut rail = Vec::with_capacity(end - start + 1);
     for idx in start..=end {
         let node = &entities[idx];
+        let placeable = base + idx as u32;
         let mut entry = Map::new();
         entry.insert("position".into(), json!(f32_vec3(node.position)));
+        let bindings = super::builders::placement_script_bindings(node, def_cache);
+        if !bindings.is_empty() {
+            entry.insert(
+                "waypoint".into(),
+                json!({
+                    "placeable": placeable,
+                    "script_bindings": super::builders::script_binding_rows(bindings),
+                }),
+            );
+        }
         if idx != end {
             let curve = node.rail_curve?;
             let mut dest = [0.0f64; 3];
@@ -110,14 +122,14 @@ pub(super) fn escort_rail(
             );
         }
         if let Some(goal) = checkpoints.get(&idx) {
-            entry.insert("checkpoint".into(), json!(base + idx as u32));
+            entry.insert("checkpoint".into(), json!(placeable));
             if impact_stage.is_some()
                 && goal.get("objective").and_then(Json::as_i64) == impact_stage
             {
                 entry.insert("gate_impact".into(), Json::Bool(true));
             }
         }
-        if let Some(values) = waypoint_vars.get(&(base + idx as u32)) {
+        if let Some(values) = waypoint_vars.get(&placeable) {
             if let Some(wait) = get_f64_allow_zero(values, 0x03BB).filter(|&w| w > 0.0) {
                 entry.insert("wait_seconds".into(), json!(wait));
             }
@@ -616,7 +628,7 @@ pub(super) fn escort_model_shapes(
     let Some(bytes) = model_bytes.get(&idx) else {
         return Ok(Vec::new());
     };
-    let shapes = prop_shapes::model_shapes(bytes, MOVER)?;
+    let shapes = prop_shapes::model_shapes(bytes, prop_shapes::MOVER)?;
     Ok(shapes.into_iter().map(|s| s.to_json()).collect())
 }
 
