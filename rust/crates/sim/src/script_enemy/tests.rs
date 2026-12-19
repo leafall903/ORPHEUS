@@ -381,7 +381,10 @@ fn shared_flashbang_velocity_action_contract() {
         (relocated, 1.0, 3.0, 1, true, false),
         (relocated, 0.0, -1.0, 1, true, false),
         (relocated, 0.0, 3.0, 0, true, true),
-        (relocated, 0.0, 3.0, 1, false, false),
+        // The velocity admission is mode-independent: a non-Junkenstein scene
+        // enemy (Practice Range training bot) accepts the authored cap too, so
+        // played knockback status graphs cannot abort with UnsupportedAction.
+        (relocated, 0.0, 3.0, 1, false, true),
     ] {
         let mut graph = fixture["graph"].clone();
         graph["index"] = Json::from(index);
@@ -494,7 +497,49 @@ fn shared_flashbang_velocity_action_contract() {
             for invalid in [-1.0, f64::INFINITY, f64::NAN, f64::MAX] {
                 assert!(!world.cap_horizontal_velocity(site, source_frame, invalid));
             }
-            assert!(!world.edit_velocity(site, source_frame, Value::Float(high), true));
+            // The scalar edit shape reaches the NPC pair host as a cap, and the
+            // vertical impulse shape as the reset+impulse movement edit. Drop
+            // the graph's own recording first so only these two remain.
+            world
+                .world
+                .get_mut::<crate::room_script_world::components::ScriptNpcPairComponent>(
+                    world.subject,
+                )
+                .unwrap()
+                .control_records
+                .velocity_changes
+                .clear();
+            assert!(world.edit_velocity(site, source_frame, Value::Float(high), true));
+            assert!(world.apply_velocity_impulse(site, source_frame, 12.0, [1.0, 2.0, 3.0]));
+            assert_eq!(
+                world
+                    .world
+                    .get::<crate::room_script_world::components::ScriptNpcPairComponent>(
+                        world.subject,
+                    )
+                    .unwrap()
+                    .control_records
+                    .velocity_changes,
+                vec![
+                    (active_frame, VelocityChange::HorizontalCap(high)),
+                    (
+                        active_frame,
+                        VelocityChange::VerticalImpulse {
+                            vertical: 12.0,
+                            delta: [1.0, 2.0, 3.0],
+                        }
+                    ),
+                ]
+            );
+            world
+                .world
+                .get_mut::<crate::room_script_world::components::ScriptNpcPairComponent>(
+                    world.subject,
+                )
+                .unwrap()
+                .control_records
+                .velocity_changes
+                .clear();
             world
                 .world
                 .get_mut::<crate::room_script_world::components::ScriptNpcPairComponent>(
@@ -548,6 +593,8 @@ fn shared_flashbang_velocity_action_contract() {
                     .killed
             );
             assert!(!world.cap_horizontal_velocity(site, source_frame, high));
+            assert!(!world.edit_velocity(site, source_frame, Value::Float(high), true));
+            assert!(!world.apply_velocity_impulse(site, source_frame, 12.0, [1.0, 2.0, 3.0]));
             assert!(
                 world
                     .world
@@ -560,6 +607,110 @@ fn shared_flashbang_velocity_action_contract() {
                     .is_empty()
             );
         }
+    }
+}
+
+#[test]
+fn scene_enemy_status_velocity_actions_admit_in_every_mode() {
+    use crate::mover::VelocityChange;
+    use crate::room_script_world::components::ScriptNpcPairComponent;
+    use crate::script_init::VelocityAxis;
+
+    // Issue #217 follow-up: a played knockback status graph (Doomfist Uppercut
+    // 0x0E7D) routes its STU_FF3471E9 velocity node through the generic
+    // velocity-op arm. The NPC pair host must admit those operations for every
+    // live scene enemy, not only in Junkenstein mode, or the strict scene-enemy
+    // VM aborts the whole status attach with UnsupportedAction.
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/npc-status-velocity-admission-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["schema_version"], 1);
+    assert_eq!(fixture["case_id"], "npc.status-velocity-admission.v1");
+    let expected = &fixture["expected"];
+    let source_frame = u32::try_from(fixture["source_frame"].as_u64().unwrap()).unwrap();
+    let active_frame = u32::try_from(expected["active_frame"].as_u64().unwrap()).unwrap();
+    let vertical = expected["vertical_reset"].as_f64().unwrap();
+    let delta: [f64; 3] = serde_json::from_value(expected["impulse"].clone()).unwrap();
+    let index = u32::try_from(fixture["graph"]["index"].as_u64().unwrap()).unwrap();
+    let (graphs, _, definition, _) = fixture_with_graphs(false, &[fixture["graph"].clone()]);
+    for mode in [
+        crate::game_content::JUNKENSTEIN_REVENGE,
+        crate::game_content::TUTORIAL_MODE,
+    ] {
+        let binding = EnemyBinding {
+            body: 0xc000_1011,
+            controller: 0xc000_1012,
+            hero: definition.hero,
+            pair: graphs.enemy_pair(definition.hero).unwrap(),
+            mode,
+            mode_variables: Arc::default(),
+            team: 1,
+            skin: None,
+            pose: Movement::default(),
+            gate: None,
+            spatial_frame: None,
+            roster: None,
+            retired_entities: Arc::default(),
+            frame: source_frame,
+            now_secs: 1.6,
+            spawn_anchors: None,
+            game_params: None,
+            mode_voice_set: None,
+        };
+        let (mut ecs, subject) = build_npc_ecs_world(
+            Arc::clone(&graphs),
+            &binding,
+            definition.pools.vitals(),
+            TargetTagEffects::default(),
+            AiControlRecords::default(),
+            Default::default(),
+            VecDeque::new(),
+            false,
+            Variables::new(),
+            Variables::new(),
+        );
+        let mut world = crate::room_script_world::RoomScriptWorld::new(&mut ecs, subject);
+        let component = Component::start(
+            Arc::clone(&graphs),
+            binding.body,
+            Variables::new(),
+            vec![script_init::Root::new(1, index)],
+            source_frame,
+            &mut world,
+            MAX_INIT_WORK,
+        )
+        .unwrap();
+        let snapshot = component.snapshot().unwrap();
+        assert!(
+            snapshot.initialization_complete(),
+            "mode {mode:08X}: {:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(
+            snapshot.variables.get(&900),
+            Some(&Value::Bool(true)),
+            "mode {mode:08X}: the velocity node's continuation must run"
+        );
+        assert_eq!(
+            world
+                .world
+                .get::<ScriptNpcPairComponent>(world.subject)
+                .unwrap()
+                .control_records
+                .velocity_changes,
+            vec![
+                (
+                    active_frame,
+                    VelocityChange::SetAxisSpeed {
+                        axis: VelocityAxis::Vertical,
+                        value: vertical,
+                    }
+                ),
+                (active_frame, VelocityChange::Impulse(delta)),
+            ],
+            "mode {mode:08X}"
+        );
     }
 }
 

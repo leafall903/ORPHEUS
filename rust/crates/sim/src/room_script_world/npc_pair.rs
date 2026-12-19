@@ -108,17 +108,34 @@ impl RoomScriptWorld<'_> {
     }
 
     pub(super) fn npc_cap_horizontal_velocity(&mut self, site: Site, frame: u32, cap: f64) -> bool {
-        let Some(body) = self.subject_comp().map(|s| s.entity) else {
+        let change = crate::mover::VelocityChange::HorizontalCap(cap);
+        self.npc_queue_velocity_change(site, frame, change)
+    }
+
+    /// A live scene enemy accepts authored velocity operations at its own site.
+    /// The consumer drains `control_records.velocity_changes` for every scene
+    /// enemy each tick regardless of the room mode, so admission must not be
+    /// mode-gated: a Junkenstein-only gate rejected the `STU_FF3471E9`
+    /// velocity actions of played knockback status graphs (such as Doomfist
+    /// Uppercut `0x0E7D`) on every non-Junkenstein scene enemy and aborted the
+    /// whole status attach with `UnsupportedAction` (issue #217).
+    pub(super) fn npc_admits_velocity_ops(&self, site: Site) -> bool {
+        let Some(sub) = self.subject_comp() else {
             return false;
         };
         let dead = self
             .vitals_comp()
             .is_some_and(|v| v.vitals.death().is_some());
-        if site.entity != body || !is_junkenstein_mode(self.mode()) || dead {
-            return false;
-        }
-        let change = crate::mover::VelocityChange::HorizontalCap(cap);
-        if !change.valid() {
+        site.entity == sub.entity && !dead
+    }
+
+    fn npc_queue_velocity_change(
+        &mut self,
+        site: Site,
+        frame: u32,
+        change: crate::mover::VelocityChange,
+    ) -> bool {
+        if !change.valid() || !self.npc_admits_velocity_ops(site) {
             return false;
         }
         let Some(npc) = self.npc_pair_mut() else {
@@ -133,14 +150,33 @@ impl RoomScriptWorld<'_> {
         true
     }
 
-    pub(super) fn npc_admits_velocity_ops(&self, site: Site) -> bool {
-        let Some(sub) = self.subject_comp() else {
-            return false;
+    pub(super) fn npc_apply_velocity_impulse(
+        &mut self,
+        site: Site,
+        frame: u32,
+        vertical: f64,
+        delta: [f64; 3],
+    ) -> bool {
+        self.npc_queue_velocity_change(
+            site,
+            frame,
+            crate::mover::VelocityChange::VerticalImpulse { vertical, delta },
+        )
+    }
+
+    pub(super) fn npc_edit_velocity(
+        &mut self,
+        site: Site,
+        frame: u32,
+        value: Value,
+        cap: bool,
+    ) -> bool {
+        let change = match (value, cap) {
+            (Value::Vector(velocity), false) => crate::mover::VelocityChange::SetVelocity(velocity),
+            (Value::Float(cap), true) => crate::mover::VelocityChange::HorizontalCap(cap),
+            _ => return false,
         };
-        let dead = self
-            .vitals_comp()
-            .is_some_and(|v| v.vitals.death().is_some());
-        site.entity == sub.entity && is_junkenstein_mode(self.mode()) && !dead
+        self.npc_queue_velocity_change(site, frame, change)
     }
 
     pub(super) fn npc_apply_velocity_ops(
@@ -149,21 +185,10 @@ impl RoomScriptWorld<'_> {
         frame: u32,
         ops: &[crate::script_init::VelocityOp],
     ) -> bool {
-        if !self.npc_admits_velocity_ops(site) {
-            return false;
-        }
-        let Some(npc) = self.npc_pair_mut() else {
-            return false;
-        };
         let mut applied = false;
         for &op in ops {
             let change = crate::mover::VelocityChange::from_script_op(op);
-            if change.valid() && npc.control_records.velocity_changes.len() < MAX_INIT_WORK {
-                npc.control_records
-                    .velocity_changes
-                    .push((frame.saturating_add(1), change));
-                applied = true;
-            }
+            applied |= self.npc_queue_velocity_change(site, frame, change);
         }
         applied
     }

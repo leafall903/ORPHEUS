@@ -21,6 +21,9 @@ impl RoomScriptWorld<'_> {
         value: Value,
         cap: bool,
     ) -> bool {
+        if self.npc_pair().is_some() {
+            return self.npc_edit_velocity(site, frame, value, cap);
+        }
         if self.owner_input().is_some() {
             return self.owner_edit_velocity(site, frame, value, cap);
         }
@@ -98,6 +101,9 @@ impl RoomScriptWorld<'_> {
         vertical: f64,
         delta: [f64; 3],
     ) -> bool {
+        if self.npc_pair().is_some() {
+            return self.npc_apply_velocity_impulse(site, frame, vertical, delta);
+        }
         if self.owner_input().is_some() {
             return self.owner_apply_velocity_impulse(site, frame, vertical, delta);
         }
