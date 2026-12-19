@@ -903,6 +903,38 @@ impl RoomDeployable {
     }
 }
 
+/// Whether an entity definition record binds at least one loadable root
+/// graph, mirroring `start_entity_vm_ecs`: the entity table, then the body
+/// table, then the persistent-projectile table, and a binding counts only
+/// when its graph index resolves in the store. A truly empty binding list
+/// and a record whose references point at graphs this pack lacks both mean
+/// "no mountable roots": the former has no authored scripts at all, the
+/// latter has the authoring without graph data, and either way the VM of a
+/// native flight controller would idle with no active state and the sweep
+/// would read that as a finished script and retire it mid-flight. Keeping
+/// such a controller scriptless at creation preserves the flight; a record
+/// that does resolve a root graph still mounts its VM exactly as before.
+pub(in crate::game_combat) fn definition_has_root_graphs(
+    graphs: &GraphStore,
+    definition: u64,
+) -> bool {
+    let bindings = match graphs
+        .entity_body(definition)
+        .or_else(|| graphs.bodies().get(&definition))
+    {
+        Some(body) => &body.graphs,
+        None => match graphs.persistent_projectile(definition) {
+            Some(projectile) => &projectile.graphs,
+            None => return false,
+        },
+    };
+    bindings.iter().any(|binding| {
+        binding
+            .graph
+            .is_some_and(|index| graphs.graph(index).is_some())
+    })
+}
+
 impl RoomSimulation {
     #[allow(clippy::too_many_arguments)]
     pub(super) fn spawn_scripted_projectile_actor(
@@ -920,26 +952,30 @@ impl RoomSimulation {
         let wire = next_deployable_wire_id();
         let ecs_entity = self.world.spawn_empty().id();
         let component = if let Some((graphs, mode)) = self.deployable_graphs() {
-            let spatial_frame = self
-                .spatial()
-                .spatial_frame
-                .as_ref()
-                .map(|(_, f)| Arc::clone(f));
-            self.start_entity_vm_ecs(
-                ecs_entity,
-                graphs,
-                mode,
-                wire,
-                owner,
-                team,
-                definition,
-                position,
-                tick,
-                spatial_frame,
-                None,
-                false,
-                None,
-            )
+            if definition_has_root_graphs(&graphs, definition) {
+                let spatial_frame = self
+                    .spatial()
+                    .spatial_frame
+                    .as_ref()
+                    .map(|(_, f)| Arc::clone(f));
+                self.start_entity_vm_ecs(
+                    ecs_entity,
+                    graphs,
+                    mode,
+                    wire,
+                    owner,
+                    team,
+                    definition,
+                    position,
+                    tick,
+                    spatial_frame,
+                    None,
+                    false,
+                    None,
+                )
+            } else {
+                None
+            }
         } else {
             None
         };

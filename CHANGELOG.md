@@ -4,6 +4,21 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+- **Graphless projectile controllers:** a native projectile controller whose
+  entity record binds no loadable root graph (an empty binding list, or
+  bindings whose graph data the pack does not carry) is created scriptless
+  instead of mounting an idle VM, so the deployable idle sweep — which reads
+  a snapshot with no active state as a completed script — no longer retires
+  the controller mid-flight; the thrown mine lands and deploys again. Records
+  with a resolvable root mount their VM exactly as before, and explicit
+  retirement, death, maximum lifetime, completed-script cleanup and orphan
+  sweeps are unchanged. The regression was reproduced on the original 104319
+  client five times in five throws on the pre-fix build; two synthetic cases
+  in the mine presentation suite pin the new rule and its exception, and the
+  prepared Venom Mine lanes cover flight, impact, arrow, replacement and
+  detonation on the pack. Original-client acceptance of the fixed build is
+  pending.
+
 - **Owner drive completion:** an accepted same-frame move result now retains ordinary drive retirement even when a fresh jump is pressed; a cancelled scope still discards its stale result. Synthetic tests cover the ordering; exact-frame original-client acceptance is pending.
 
 - **Owner movement reconciliation:** mounted mobility blocker classes contribute their state sites once at

@@ -781,3 +781,161 @@ fn hero_definition_resolves_only_an_unambiguous_body_declaration() {
         "two declarations of one hero cannot be told apart from the query"
     );
 }
+
+/// The pr226 regression shape: the throw definition's record carries a
+/// script component but binds no root graphs (the fixture's
+/// ``flight_controller`` record). Its flight controller must stay scriptless
+/// at creation so the idle sweep never reads an empty snapshot as a finished
+/// script; the flight lives past the no-active grace.
+#[test]
+fn a_graphless_record_flight_controller_survives_the_idle_sweep() {
+    let mut pack = presentation_pack();
+    let fixture: Json = serde_json::from_str(FIXTURE).unwrap();
+    let controller = fixture["flight_controller"].clone();
+    let definition = orpheus_core::parse_guid(controller["definition"].as_str().unwrap()).unwrap();
+    let mut json: Json = serde_json::from_slice(&pack.json).unwrap();
+    json["entities"][controller["definition"].as_str().unwrap()] = json!({
+        "hero": null, "name": "synthetic thrown mine", "manager": null,
+        "weapons": [],
+        "graphs": controller["bindings"],
+        "script_component": {"$": "STUStatescriptComponent", "m_clientOnly": 0,
+            "m_B634821A": [], "m_2D9815BA": {"$": "STUStatescriptSchema",
+                "m_entries": null}}
+    });
+    pack.json = serde_json::to_vec(&json).unwrap();
+    let mut lane = MineLane::open(&pack);
+    let token = flight_fixture(lane.body, 50.0).token;
+    let wire = lane
+        .room
+        .spawn_scripted_projectile_actor(
+            lane.body.entity,
+            0,
+            definition,
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            0,
+            FIXTURE_CONTEXT.tick,
+            token,
+            None,
+        )
+        .expect("a native flight controller registers");
+    assert!(
+        lane.room.deployable(wire).unwrap().component.is_none(),
+        "a record without root graphs mounts no VM",
+    );
+    for tick in FIXTURE_CONTEXT.tick + 1..FIXTURE_CONTEXT.tick + 9 {
+        lane.room.advance_deployables_at(tick, FIXTURE_CONTEXT.now);
+        assert!(
+            lane.room.deployable(wire).is_some(),
+            "the controller of a live native flight is idle-retired at tick {tick}",
+        );
+    }
+    lane.room.retire_projectile_controller(wire);
+    assert!(
+        lane.room.deployable(wire).is_none(),
+        "explicit retirement still reaches the controller",
+    );
+}
+
+/// A binding is not a root when the pack carries no graph for it. The
+/// controller must stay scriptless in this missing-data case for exactly
+/// the same reason as an empty binding list: mounting the VM would leave a
+/// snapshot without active states for the idle sweep to misread, retiring
+/// the live flight.
+#[test]
+fn a_missing_graph_reference_leaves_the_flight_controller_scriptless() {
+    let mut pack = presentation_pack();
+    let fixture: Json = serde_json::from_str(FIXTURE).unwrap();
+    let controller = fixture["graphless_reference"].clone();
+    let definition = orpheus_core::parse_guid(controller["definition"].as_str().unwrap()).unwrap();
+    let binding_graph = u32::try_from(
+        u64::from_str_radix(
+            controller["binding_graph"]
+                .as_str()
+                .unwrap()
+                .trim_start_matches("0x"),
+            16,
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let mut json: Json = serde_json::from_slice(&pack.json).unwrap();
+    json["entities"][controller["definition"].as_str().unwrap()] = json!({
+        "hero": null, "name": "synthetic thrown mine", "manager": null,
+        "weapons": [],
+        "graphs": [{"graph": binding_graph, "m_1EB5A024": null,
+            "m_75408640": 0}],
+        "script_component": {"$": "STUStatescriptComponent", "m_clientOnly": 0,
+            "m_B634821A": [controller["binding_graph"]],
+            "m_2D9815BA": {"$": "STUStatescriptSchema", "m_entries": null}}
+    });
+    pack.json = serde_json::to_vec(&json).unwrap();
+    let mut lane = MineLane::open(&pack);
+    let token = flight_fixture(lane.body, 50.0).token;
+    let wire = lane
+        .room
+        .spawn_scripted_projectile_actor(
+            lane.body.entity,
+            0,
+            definition,
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            0,
+            FIXTURE_CONTEXT.tick,
+            token,
+            None,
+        )
+        .expect("a native flight controller registers");
+    assert!(
+        lane.room.deployable(wire).unwrap().component.is_none(),
+        "a binding without pack graph data mounts no VM",
+    );
+    for tick in FIXTURE_CONTEXT.tick + 1..FIXTURE_CONTEXT.tick + 9 {
+        lane.room.advance_deployables_at(tick, FIXTURE_CONTEXT.now);
+        assert!(
+            lane.room.deployable(wire).is_some(),
+            "the controller of a live native flight is idle-retired at tick {tick}",
+        );
+    }
+}
+
+/// The same sweep must still retire a controller whose record does bind
+/// roots: once its script has nothing active left it has completed, and the
+/// deployable goes the way of every other finished script.
+#[test]
+fn a_rooted_record_flight_controller_retires_when_its_script_completes() {
+    let pack = presentation_pack();
+    let mut lane = MineLane::open(&pack);
+    let token = flight_fixture(lane.body, 50.0).token;
+    let definition = orpheus_core::parse_guid(
+        serde_json::from_str::<Json>(FIXTURE).unwrap()["actor"]["definition"]
+            .as_str()
+            .unwrap(),
+    )
+    .unwrap();
+    let wire = lane
+        .room
+        .spawn_scripted_projectile_actor(
+            lane.body.entity,
+            0,
+            definition,
+            [0.0, 1.0, 0.0],
+            [1.0, 0.0, 0.0],
+            0,
+            FIXTURE_CONTEXT.tick,
+            token,
+            None,
+        )
+        .expect("the record with a bound root graph mounts its VM");
+    assert!(
+        lane.room.deployable(wire).unwrap().component.is_some(),
+        "a nonempty record mounts its controller script",
+    );
+    for tick in FIXTURE_CONTEXT.tick + 1..FIXTURE_CONTEXT.tick + 12 {
+        lane.room.advance_deployables_at(tick, FIXTURE_CONTEXT.now);
+    }
+    assert!(
+        lane.room.deployable(wire).is_none(),
+        "the completed controller is retired by the idle sweep",
+    );
+}

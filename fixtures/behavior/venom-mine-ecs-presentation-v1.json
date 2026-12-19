@@ -1,10 +1,20 @@
 {
   "schema_version": 1,
   "case_id": "venom-mine-ecs-presentation-v1",
-  "summary": "Synthetic ECS presentation contract: the actor definition binds an idle graph and the impact script declares a parameterless startup sender. A unique matching ordinary listener mounted on the current creator body permits a one-time actor-originated relay. The relay does not initialize dynamic target variables. The frozen actor host supplies an independent observer baseline and its own requests do not settle as gameplay; the room scan remains authoritative for arming and poison. Viewer-local actor references require acknowledged creates.",
+  "summary": "Synthetic ECS presentation contract: the actor definition binds an idle graph and the impact script declares a parameterless startup sender. A unique matching ordinary listener mounted on the current creator body permits a one-time actor-originated relay. The relay does not initialize dynamic target variables. The frozen actor host supplies an independent observer baseline and its own requests do not settle as gameplay; the room scan remains authoritative for arming and poison. Viewer-local actor references require acknowledged creates. A controller record that binds no loadable root graph is kept scriptless at creation so the deployable idle sweep cannot retire a live native flight.",
   "actor": {
     "definition": "0x0400000000000900",
     "script": "0x0102"
+  },
+  "flight_controller": {
+    "definition": "0x0400000000000901",
+    "bindings": [],
+    "expected_mount": "scriptless"
+  },
+  "graphless_reference": {
+    "definition": "0x0400000000000902",
+    "binding_graph": "0x0777",
+    "expected_mount": "scriptless"
   },
   "idle_graph": "0x0102",
   "presentation_graph": "0x0203",

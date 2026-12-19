@@ -3556,7 +3556,20 @@ fn assert_deployed_mine_payload(updates: &[EntityUpdate], surface: &str) {
         assert_eq!(reader.bits(2).unwrap(), 0); // no body flags; default grid
         assert_eq!(reader.bit().unwrap(), create); // frame-back present
         if create {
-            assert_eq!(reader.bits(5).unwrap(), 3); // short frame-back of 1
+            // Mirrors the movement writer: a short count keeps four bits, a
+            // long count announces its ten or thirty-two bit width first.
+            // The decoded count must be non-zero: a pose block only exists
+            // when the deployed actor carries a real back-reference, and a
+            // zero count means the bit stream drifted out of the encoder's
+            // shape rather than that the flight was short.
+            let frame_back = if reader.bit().unwrap() {
+                reader.bits(4).unwrap()
+            } else if reader.bit().unwrap() {
+                reader.bits(10).unwrap()
+            } else {
+                reader.bits(32).unwrap()
+            };
+            assert_ne!(frame_back, 0, "frame-back must be a real reference count");
         }
         assert!(!reader.bit().unwrap());
         let aim = angle(reader);

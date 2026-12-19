@@ -88,7 +88,22 @@ Practice Range for exactly a Widowmaker ordinary wall throw — in-flight
 throw, landed wall orientation, deployed idle animation and the ability
 readiness arrow. Other scenarios — observer-side retirement, replacement
 and late-viewer joins — remain covered by prepared and headless tests
-only.
+only. A later runtime carrying the same acceptance then lost the throw
+itself: on the original 104319 client the thrown mine flew briefly and
+vanished without a deployed actor or the readiness arrow, reproduced five
+times in five throws. The cause is generic: the throw definition's record
+in the current extracted runtime pack binds no root graphs, and a native
+projectile controller mounted on such a record idled its VM, which the
+deployable idle sweep reads as a completed script and retires mid-flight.
+Controllers whose record resolves no root graph (empty bindings or bindings
+whose graph data the pack lacks) are now kept scriptless at creation; a
+record with a resolvable root still mounts its VM unchanged. The rule and
+its exception are pinned by two synthetic cases in the mine presentation
+suite, and eight of the ten prepared Venom Mine lanes pass on the pack,
+including flight, impact, arrow, replacement and detonation (the remaining
+two fail on the older owner-site query gap without target geometry,
+unrelated to this fix). Original-client acceptance of the fixed build is
+pending.
 Enemy direct
 and splash damage to deployed mines are not implemented, a dedicated mine
 HUD is unconfirmed, and poison settlement is verified offline only. Mounted

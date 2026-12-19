@@ -79,7 +79,14 @@ sent by the actor's own wire through the script outbox, the frozen shared
 idle baseline (the host never advances after deploy), the pre-acknowledgement
 collapse of an unseen actor reference, the per-viewer re-key onto the handoff
 wire a viewer actually saw, replacement, retirement and the plain-gameplay
-degradation of a definition without an entity record.
+degradation of a definition without an entity record. The fixture also pins
+the flight-controller half of the rule: a record whose graph bindings are
+empty, or whose bindings reference graphs the pack does not carry, resolves
+no root and must leave a native projectile controller scriptless at creation
+(`expected_mount: scriptless`), because the deployable idle sweep reads the
+resulting snapshot-without-active-states as a completed script; a record
+with a resolvable binding still mounts its VM and is retired by the same
+sweep when that script completes.
 
 The Rust [custom-room creation contract](../fixtures/behavior/custom-room-create-v1.json) compares 104319 default room settings, roster, and leave message bodies against the Python reference using a synthetic player and room.
 
