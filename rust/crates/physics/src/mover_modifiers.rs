@@ -317,18 +317,6 @@ impl ActiveModifiers {
         }
     }
 
-    /// True when an active velocity modifier clamps total 3D velocity magnitude
-    /// or all directional throttles (17..=19) to zero (e.g. Junkrat Steel Trap).
-    pub fn is_rooted(&self) -> bool {
-        let vel_zero = self.scalars.iter().any(|&(_, modifier)| {
-            modifier.index == VELOCITY_MAGNITUDE && modifier.apply(10.0) <= 0.01
-        });
-        let throttles_zero = (THROTTLE_FORWARD..=THROTTLE_LATERAL).all(|slot| {
-            self.scalars.iter().any(|&(_, m)| m.index == slot) && self.intent(slot, 1.0) <= 0.01
-        });
-        vel_zero || throttles_zero
-    }
-
     pub fn throttles(&self, right: f64, forward: f64) -> (f64, f64) {
         if self
             .scalars

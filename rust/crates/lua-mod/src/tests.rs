@@ -392,3 +392,130 @@ fn example_mods_compile_and_execute_all_hooks() {
             .any(|a| matches!(a, ModAction::SetBotAi { mode, .. } if mode == "dance"))
     );
 }
+
+fn squad() -> ModScript {
+    ModScript::from_source(
+        "squad.lua",
+        include_str!("../../../../assets/mods/squad.lua"),
+    )
+    .unwrap()
+}
+fn squad_ctx() -> ModRoomContext {
+    let mut c = sample_ctx();
+    c.bots.clear();
+    c.phase = Some("ACTIVE");
+    c.objective = Some([10., 0., 10.]);
+    for i in 1..12 {
+        c.lobby_bots.push(ModBotSeat {
+            hero: if i == 1 {
+                0x02e0_0000_0000_0004
+            } else {
+                0x02e0_0000_0000_0003
+            },
+            team: i / 6,
+            slot: i % 6,
+            difficulty: u64::from(i % 3),
+            spawn: Some([i as f64, 2., 3.]),
+        });
+    }
+    c
+}
+fn deploy(s: &ModScript, c: &mut ModRoomContext) {
+    let a = s.on_tick(c, 0.016).unwrap();
+    assert_eq!(a.len(), c.lobby_bots.len());
+    for (i, o) in a.iter().enumerate() {
+        let seat = &c.lobby_bots[i];
+        let ModAction::SpawnBot {
+            hero,
+            team,
+            position,
+            name,
+        } = o
+        else {
+            panic!()
+        };
+        assert_eq!(hero, &format!("0x{:016X}", seat.hero));
+        assert_eq!(*team, seat.team);
+        assert_eq!(Some(*position), seat.spawn);
+        c.bots.push(ModPlayerSnapshot {
+            entity: 0xc000_0010 + i as u32,
+            hero_guid: seat.hero,
+            team: *team,
+            name: name.clone().unwrap(),
+            position: *position,
+            ..sample_bot()
+        });
+    }
+}
+#[test]
+fn squad_empty_setup_and_reload() {
+    let s = squad();
+    let mut c = squad_ctx();
+    c.phase = Some("SETUP");
+    assert!(s.on_tick(&c, 0.016).unwrap().is_empty());
+    c.phase = Some("ACTIVE");
+    let seats = std::mem::take(&mut c.lobby_bots);
+    assert!(s.on_tick(&c, 0.016).unwrap().is_empty());
+    c.lobby_bots = seats;
+    deploy(&s, &mut c);
+    assert!(squad().on_tick(&c, 0.016).unwrap().is_empty());
+}
+#[test]
+fn squad_full_room_heals_navigates_and_reacquires_respawns() {
+    let s = squad();
+    let mut c = squad_ctx();
+    deploy(&s, &mut c);
+    c.players[0].health = 50.;
+    let (mut shots, mut heals, mut moves, mut replaced) = (0, 0, 0, false);
+    for i in 1..=2000 {
+        c.tick += 1;
+        if i == 450 {
+            c.bots[8].entity = 0xc001_1212;
+        }
+        for a in s.on_tick(&c, 0.016).unwrap() {
+            match a {
+                ModAction::NavigateBot { entity, .. } => {
+                    moves += 1;
+                    replaced |= entity == 0xc001_1212;
+                }
+                ModAction::SpawnProjectile { damage, .. } => {
+                    assert!(damage > 0.0);
+                    shots += 1;
+                }
+                ModAction::Heal { entity: 1, .. } => heals += 1,
+                ModAction::SpawnBot { .. } => panic!("duplicate"),
+                _ => {}
+            }
+        }
+    }
+    assert!(replaced && shots > 500 && heals > 2 && moves >= 1990);
+}
+#[test]
+fn squad_respects_cover_and_difficulty() {
+    let first = |level, blocked| {
+        let s = squad();
+        let mut c = squad_ctx();
+        c.lobby_bots = vec![c.lobby_bots[6].clone()];
+        c.lobby_bots[0].difficulty = level;
+        c.lobby_bots[0].spawn = Some([12., 2., 3.]);
+        deploy(&s, &mut c);
+        for i in 1..90 {
+            c.tick += 1;
+            let acts = if blocked {
+                s.on_tick_with_world(&c, 0.016, &StubWorldView)
+            } else {
+                s.on_tick(&c, 0.016)
+            }
+            .unwrap();
+            if acts
+                .iter()
+                .any(|a| matches!(a, ModAction::SpawnProjectile { .. }))
+            {
+                return i;
+            }
+        }
+        999
+    };
+    assert_eq!(first(2, true), 999);
+    assert!(first(2, false) < first(0, false));
+}

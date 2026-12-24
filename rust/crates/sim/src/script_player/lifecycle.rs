@@ -143,13 +143,6 @@ impl PlayerBodyRuntime {
             .into_inner()
     }
 
-    pub fn clear_recall_history(&mut self) {
-        let pose = self.pose_mut();
-        pose.recall_history.clear();
-        pose.recall_rewind = None;
-        pose.blink_sweep = None;
-    }
-
     pub(super) fn vitals_comp(
         &self,
     ) -> &crate::room_script_world::components::ScriptVitalsComponent {
@@ -295,18 +288,6 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
         } else {
             None
         }
-    }
-    fn projectile_create_components(&self, definition: u64) -> (bool, bool) {
-        let graphs = &self.env().graphs;
-        let has_26 = graphs
-            .entity_mirror_components(definition)
-            .unwrap_or((false, false))
-            .0;
-        let has_72 = graphs.entity_create_components(definition).has_pet;
-        (has_26, has_72)
-    }
-    fn clear_recall_history(&mut self) {
-        Self::clear_recall_history(self);
     }
     fn temporary_control(&mut self) -> Option<crate::game_replication::TemporaryControl> {
         if self.vitals().is_some_and(|v| v.death().is_some()) {
@@ -1106,18 +1087,7 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
             &mut crate::room_script_world::RoomScriptWorld::new(&mut self.ecs, self.subject),
         );
         match outcome {
-            Ok(value) => {
-                if let Ok(modifiers) = self.component.movement_modifiers(
-                    &mut crate::room_script_world::RoomScriptWorld::new(
-                        &mut self.ecs,
-                        self.subject,
-                    ),
-                ) {
-                    self.modifiers = modifiers;
-                }
-                self.refresh_movement_eligibility();
-                Ok(value)
-            }
+            Ok(value) => Ok(value),
             Err(error) => {
                 self.ecs.entity_mut(self.subject).insert(saved);
                 Err(error.to_string())
@@ -1290,15 +1260,10 @@ impl OwnerBodyRuntime for PlayerBodyRuntime {
             }
         }
         self.frame = command.frame;
-        crate::room_script_world::RoomScriptWorld::step_blink_sweep_on_entity(
-            &mut self.ecs,
-            self.subject,
-            command.frame.saturating_add(1),
-        );
         crate::room_script_world::RoomScriptWorld::step_recall_rewind_on_entity(
             &mut self.ecs,
             self.subject,
-            command.frame.saturating_add(1),
+            command.frame,
         );
         #[cfg(feature = "inspector")]
         if let Some(before) = trace_charge {

@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "case_id": "call-possession-lifecycle.synthetic.v1",
+  "source": {
+    "basis": "Synthetic charge thresholds and normal command timing; the prepared replay resolves the actual authored pose and new possession."
+  },
+  "evidence": "prepared-rust",
+  "input": {
+    "uncharged_attempt": [
+      80,
+      86
+    ],
+    "loaded_attempt": [
+      110,
+      116
+    ],
+    "expected_blast_charge_min": 99.99
+  },
+  "expected": {
+    "requires_new_generation": true,
+    "authored_animation_encoded": true
+  }
+}

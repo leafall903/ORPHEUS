@@ -1,5 +1,9 @@
 # ORPHEUS Lua 5.4 Workshop / Super-Mod API (ABI v3)
 
+## Local squad extensions
+
+With lua-mods, ctx.lobby_bots carries hero, team, slot, difficulty and optional spawn. The native_squad room rule accepts 1 at room startup. Use assets/mods/native_squad.lua alone. It initializes clientless player controllers once the round is active and a human has spawned. Do not add another set of Lua actors. The earlier navigate_bot action remains available to assets/mods/squad.lua.
+
 ORPHEUS supports sandboxed, hot-reloadable Lua 5.4 Super-Mod scripts (Layer 3, composed cleanly on top of Layer 2 native OW1 Workshop `orpheus-workshop`) via `--features lua-mods` and repeatable `--mod-script <path>`.
 
 ## Architecture & Safety Guarantees

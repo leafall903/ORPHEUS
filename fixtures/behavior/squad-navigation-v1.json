@@ -1,0 +1,18 @@
+{
+  "map": "08000000000000D4",
+  "heroes": [
+    "lucio",
+    "zenyatta",
+    "zarya",
+    "roadhog",
+    "reaper",
+    "zenyatta",
+    "lucio",
+    "roadhog",
+    "zarya",
+    "bastion",
+    "mei"
+  ],
+  "ticks": 2400,
+  "max_distance": 10.0
+}

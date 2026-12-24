@@ -1,0 +1,25 @@
+{
+  "case_id": "possession-camera-handoff.synthetic.v1",
+  "expected": {
+    "camera_targets_unpublished_reservation": false,
+    "predict_reserved_move": false,
+    "preview_ack_before_boarding": true,
+    "stable_owner_mount": false,
+    "normal_owner_mount": true,
+    "observer_mount": true,
+    "normal_owner_short_lane": true,
+    "isolated_owner_short_lane": false,
+    "owner_parent_montage": true
+  },
+  "input": {
+    "charge_frame": 90,
+    "yaw": 3470,
+    "pitch": -5700,
+    "minimum_old_new_distance": 0.5,
+    "delayed_possession_mouse": {
+      "yaw_delta": 2730,
+      "pitch_delta": -4551,
+      "delay_frames": 8
+    }
+  }
+}

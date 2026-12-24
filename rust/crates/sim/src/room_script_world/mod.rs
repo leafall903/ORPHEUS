@@ -283,8 +283,8 @@ impl World for RoomScriptWorld<'_> {
     fn apply_velocity_ops(&mut self, site: Site, frame: u32, ops: &[VelocityOp]) -> bool {
         self.ecs_apply_velocity_ops(site, frame, ops)
     }
-    fn queue_blink(&mut self, site: Site, frame: u32, distance: f64, dur: f64) -> bool {
-        self.ecs_queue_blink(site, frame, distance, dur)
+    fn queue_blink(&mut self, site: Site, frame: u32, distance: f64) -> bool {
+        self.ecs_queue_blink(site, frame, distance)
     }
     fn summoner_beam_contact(&self, site: Site) -> Option<BeamContact> {
         self.ecs_summoner_beam_contact(site)
@@ -357,14 +357,8 @@ impl World for RoomScriptWorld<'_> {
     fn record_recall_sample(&mut self, site: Site, window_secs: f64) -> bool {
         self.ecs_record_recall_sample(site, window_secs)
     }
-    fn execute_recall(
-        &mut self,
-        site: Site,
-        frame: u32,
-        lookback_secs: f64,
-        duration_secs: f64,
-    ) -> Option<[f64; 3]> {
-        self.ecs_execute_recall(site, frame, lookback_secs, duration_secs)
+    fn execute_recall(&mut self, site: Site, frame: u32) -> Option<[f64; 3]> {
+        self.ecs_execute_recall(site, frame)
     }
     fn set_ball_roll_state(&mut self, site: Site, active: bool, max_speed: f64) -> bool {
         self.ecs_set_ball_roll_state(site, active, max_speed)
@@ -552,7 +546,6 @@ impl World for RoomScriptWorld<'_> {
         end_offset: Option<[f64; 3]>,
         local_space: bool,
         radius: f64,
-        sight_origin: Option<[f64; 3]>,
         visible: bool,
         filter: &Json,
     ) -> Option<Vec<TrackedTarget>> {
@@ -563,7 +556,6 @@ impl World for RoomScriptWorld<'_> {
             end_offset,
             local_space,
             radius,
-            sight_origin,
             visible,
             filter,
         )
@@ -1458,11 +1450,7 @@ impl World for RoomScriptWorld<'_> {
                 .is_some_and(|s| s.admits_generic_player_runtime(site))
     }
     fn admits_target_status(&self, site: Site, effect: u64) -> bool {
-        effect != 0
-            && (self.admits_generic_player_runtime(site)
-                || self.subject_comp().is_some_and(|s| {
-                    site.entity == s.entity && !s.placement_graphs.contains(&site.graph)
-                }))
+        effect != 0 && self.admits_generic_player_runtime(site)
     }
 
     fn set_target_status(&mut self, site: Site, effect: u64, targets: &[u32], params: Variables) {

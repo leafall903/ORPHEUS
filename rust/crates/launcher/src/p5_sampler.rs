@@ -477,36 +477,6 @@ impl ReadOnlyProcessSampler {
         }
     }
 
-    fn read_readable_spans(&self, base: u64, len: usize) -> Vec<(u64, Vec<u8>)> {
-        if let Ok(buf) = self.read_bytes(base, len) {
-            return vec![(base, buf)];
-        }
-        const PAGE: u64 = 4096;
-        let mut spans: Vec<(u64, Vec<u8>)> = Vec::new();
-        if len <= PAGE as usize {
-            return spans;
-        }
-        let end = base.saturating_add(len as u64);
-        let mut cursor = base;
-        while cursor < end {
-            let next_boundary = ((cursor / PAGE) + 1) * PAGE;
-            let step_end = end.min(next_boundary);
-            let step = (step_end - cursor) as usize;
-            if let Ok(page_buf) = self.read_bytes(cursor, step) {
-                if let Some((span_base, span_buf)) = spans.last_mut() {
-                    if *span_base + span_buf.len() as u64 == cursor {
-                        span_buf.extend_from_slice(&page_buf);
-                        cursor = step_end;
-                        continue;
-                    }
-                }
-                spans.push((cursor, page_buf));
-            }
-            cursor = step_end;
-        }
-        spans
-    }
-
     /// Scan committed readable private/image memory in a single pass for 4-byte aligned
     /// `[f32; 3]` values matching any `(target, tolerance)` pair in `targets`.
     pub fn scan_vec3_multi(
@@ -544,10 +514,8 @@ impl ReadOnlyProcessSampler {
             let mut offset = 0usize;
             while offset + 12 <= reg.size && out.iter().any(|v| v.len() < max_per_target) {
                 let to_read = (reg.size - offset).min(CHUNK);
-                for (span_base, buf) in self.read_readable_spans(reg.base + offset as u64, to_read)
-                {
-                    let align_rem = (span_base % 4) as usize;
-                    let mut i = if align_rem == 0 { 0 } else { 4 - align_rem };
+                if let Ok(buf) = self.read_bytes(reg.base + offset as u64, to_read) {
+                    let mut i = 0usize;
                     while i + 12 <= buf.len() {
                         let x = f32::from_le_bytes([buf[i], buf[i + 1], buf[i + 2], buf[i + 3]]);
                         if !x.is_finite() || x < min_x || x > max_x {
@@ -559,7 +527,7 @@ impl ReadOnlyProcessSampler {
                         let z =
                             f32::from_le_bytes([buf[i + 8], buf[i + 9], buf[i + 10], buf[i + 11]]);
                         if y.is_finite() && z.is_finite() {
-                            let addr = span_base + i as u64;
+                            let addr = reg.base + (offset + i) as u64;
                             for (idx, &(tgt, tol)) in targets.iter().enumerate() {
                                 if out[idx].len() < max_per_target
                                     && (x - tgt[0]).abs() <= tol
@@ -675,11 +643,8 @@ impl ReadOnlyProcessSampler {
                 let mut offset = 0usize;
                 while offset + 8 <= reg.size && chains.len() < max_chains {
                     let to_read = (reg.size - offset).min(CHUNK);
-                    for (span_base, buf) in
-                        self.read_readable_spans(reg.base + offset as u64, to_read)
-                    {
-                        let align_rem = (span_base % 8) as usize;
-                        let mut i = if align_rem == 0 { 0 } else { 8 - align_rem };
+                    if let Ok(buf) = self.read_bytes(reg.base + offset as u64, to_read) {
+                        let mut i = 0usize;
                         while i + 8 <= buf.len() {
                             let ptr = u64::from_le_bytes([
                                 buf[i],
@@ -701,7 +666,7 @@ impl ReadOnlyProcessSampler {
                                     if (off & 0x3) != 0 {
                                         continue;
                                     }
-                                    let site = span_base + i as u64;
+                                    let site = reg.base + (offset + i) as u64;
                                     if site >= module_base && site < mod_end {
                                         let mut offsets = rev_offs.clone();
                                         offsets.push(off);
@@ -856,6 +821,5 @@ mod tests {
                 .expect("resolve discovered chain");
             assert_eq!(resolved, target_pos_addr);
         }
-        std::hint::black_box((&*leaf, &*holder));
     }
 }

@@ -484,7 +484,6 @@ impl Mover {
     pub fn has_active_server_displacement(&self) -> bool {
         self.scripted_motion.is_some()
             || !self.script_velocity_changes.is_empty()
-            || !self.velocity_changes.is_empty()
             || self.tether.is_some()
     }
 
@@ -603,11 +602,6 @@ impl Mover {
 
     pub fn is_stunned(&self) -> bool {
         self.player_stunned
-    }
-
-    pub fn is_rooted(&self) -> bool {
-        let frame = self.pose.frame.unwrap_or(0);
-        self.modifiers.at(frame).is_rooted() || self.modifiers.at(frame.wrapping_add(1)).is_rooted()
     }
 
     pub fn step_pending<B: AsRef<[CapsulePose]>>(
@@ -1045,7 +1039,9 @@ impl Mover {
                 velocity = before;
             } else if velocity != before {
                 velocity_edited = true;
-                scripted_motion_changed |= any_server_only;
+                if any_server_only {
+                    scripted_motion_changed = true;
+                }
                 let lift_along_normal = (velocity[0] - before[0]) * normal[0]
                     + (velocity[1] - before[1]) * normal[1]
                     + (velocity[2] - before[2]) * normal[2];

@@ -508,12 +508,7 @@ impl WorldDelivery {
                         view.pending.extend(view.entities.iter().copied());
                         for &entity in &view.entities {
                             queue(
-                                projectile_wire::confirmation_with_team(
-                                    entity,
-                                    view.shot.definition,
-                                    view.shot.team,
-                                    view.shot.pet_owner,
-                                ),
+                                projectile_wire::confirmation(entity, view.shot.definition),
                                 ProjectileDelivery::Create(entity),
                             );
                         }

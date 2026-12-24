@@ -94,11 +94,6 @@ impl WorldDelivery {
         if self.has_server_camera_motion()
             || self.temporary_control.as_ref().is_some_and(|c| c.active)
             || self
-                .body_script
-                .as_ref()
-                .and_then(|s| s.corrections.as_ref())
-                .is_some_and(|history| history.impulse_correction().is_some())
-            || self
                 .detached_motion
                 .as_ref()
                 .is_some_and(|(_, history)| history.impulse_correction().is_some())

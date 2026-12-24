@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "immunity_tag": "0x0D6000000000034C",
+  "unrelated_tag": "0x0D60000000004211",
+  "unmodified_incoming_damage": 1.0,
+  "steps": [
+    {
+      "tag": "unrelated",
+      "present": true,
+      "activate": true,
+      "expected": 1.0
+    },
+    {
+      "tag": "immunity",
+      "present": true,
+      "activate": true,
+      "expected": 0.0
+    },
+    {
+      "tag": "immunity",
+      "present": true,
+      "activate": true,
+      "expected": 0.0
+    },
+    {
+      "tag": "immunity",
+      "present": true,
+      "activate": false,
+      "expected": 0.0
+    },
+    {
+      "tag": "immunity",
+      "present": false,
+      "activate": true,
+      "expected": 1.0
+    },
+    {
+      "tag": "immunity",
+      "present": false,
+      "activate": false,
+      "expected": 0.0
+    },
+    {
+      "tag": "immunity",
+      "present": true,
+      "activate": false,
+      "expected": 1.0
+    }
+  ]
+}

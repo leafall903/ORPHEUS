@@ -1,0 +1,48 @@
+{
+  "cases": [
+    {
+      "initial_hp": 100,
+      "burn_first": false,
+      "remaining_hp": [
+        93,
+        86,
+        83,
+        83
+      ],
+      "killer": null
+    },
+    {
+      "initial_hp": 100,
+      "burn_first": true,
+      "remaining_hp": [
+        93,
+        86,
+        83,
+        83
+      ],
+      "killer": null
+    },
+    {
+      "initial_hp": 11,
+      "burn_first": true,
+      "remaining_hp": [
+        4,
+        0,
+        0,
+        0
+      ],
+      "killer": "dart"
+    },
+    {
+      "initial_hp": 16,
+      "burn_first": false,
+      "remaining_hp": [
+        9,
+        2,
+        0,
+        0
+      ],
+      "killer": "burn"
+    }
+  ]
+}

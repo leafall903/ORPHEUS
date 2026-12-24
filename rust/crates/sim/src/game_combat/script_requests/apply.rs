@@ -600,7 +600,6 @@ impl RoomSimulation {
                     authored_message,
                 );
             }
-            ScriptEffect::AssignTeam { entity, team } => self.apply_assign_team(entity, team),
             ScriptEffect::StartDuplicate {
                 target_wire,
                 original_body,

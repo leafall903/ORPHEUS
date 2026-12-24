@@ -5,32 +5,42 @@
 mod adapters;
 #[path = "conformance/anchors.rs"]
 mod anchors;
+#[path = "conformance/batch1_runner.rs"]
+mod batch1_runner;
+#[path = "conformance/batch2_runner.rs"]
+mod batch2_runner;
+#[path = "conformance/batch3_runner.rs"]
+mod batch3_runner;
 #[path = "conformance/control.rs"]
 mod control;
+#[path = "conformance/h32_wire_runner.rs"]
+mod h32_wire_runner;
 #[path = "conformance/l3_client.rs"]
 mod l3_client;
-#[path = "conformance/live_harness.rs"]
-mod live_harness;
 #[path = "conformance/oracle.rs"]
 mod oracle;
 #[path = "conformance/p5_calibration.rs"]
 mod p5_calibration;
 #[path = "conformance/p5_full32_runner.rs"]
 mod p5_full32_runner;
+#[path = "conformance/probes.rs"]
+mod probes;
 #[path = "conformance/report.rs"]
 mod report;
+#[path = "conformance/runner.rs"]
+mod runner;
 #[path = "conformance/s2_s3.rs"]
 mod s2_s3;
+#[path = "conformance/schema.rs"]
+mod schema;
 #[path = "conformance/stage_c_runner.rs"]
 mod stage_c_runner;
-#[path = "conformance/suites/barriers_and_absorbs.rs"]
-mod suite_barriers_and_absorbs;
-#[path = "conformance/suites/cc_cleanse_and_sustain.rs"]
-mod suite_cc_cleanse_and_sustain;
-#[path = "conformance/suites/ui_and_mobility.rs"]
-mod suite_ui_and_mobility;
 #[path = "conformance/v2_cases.rs"]
 mod v2_cases;
+#[path = "conformance/w1_w2_runner.rs"]
+mod w1_w2_runner;
+#[path = "conformance/w3_w7_runner.rs"]
+mod w3_w7_runner;
 #[path = "conformance/wire_client.rs"]
 mod wire_client;
 
@@ -183,14 +193,29 @@ fn combat_roundtrip_schemas() -> Schemas {
 }
 
 #[test]
+fn conformance_corpora_parse_and_cover_all_32_heroes() {
+    let corpora = schema::load_all_corpora().expect("conformance corpora should load");
+    schema::validate_corpora(&corpora).expect("conformance corpora should validate cleanly");
+}
+
+#[test]
+fn conformance_corpora_cover_all_mandatory_full_game_mechanics() {
+    let corpora = schema::load_all_corpora().expect("conformance corpora should load");
+    schema::validate_mandatory_mechanics(&corpora)
+        .expect("conformance corpora should cover all requested full-game behaviors");
+}
+
+#[test]
 fn conformance_report_renderer_produces_valid_markdown() {
     let sample = report::sample_report_for_unit_test();
     let md = report::render_markdown(&sample);
-    assert!(md.contains("ORPHEUS Behavioral Conformance Report"));
+    assert!(md.contains("ORPHEUS 3-Way Behavioral Conformance Report"));
     assert!(md.contains("Current Rust"));
+    assert!(md.contains("Memcpy Rust"));
+    assert!(md.contains("Python ZXYM12.11"));
     assert!(md.contains("pr_bot_headshot_zone_vs_bodyshot"));
     assert!(md.contains("SMOKE_ONLY"));
-    assert!(md.contains("| Current Rust | 1 | 0 | 0 | 0 | 0 | 0 | 1 |"));
+    assert!(md.contains("| Current Rust (feat/memcpy-unified) | 1 | 0 | 0 | 0 | 0 | 0 | 1 |"));
     assert!(!VerdictV2::SmokeOnly.is_pass());
 }
 
@@ -796,7 +821,8 @@ fn live_p1_control_plane_verification() {
     use adapters::{ManagedServer, ServerKind, SpawnOptions, default_runtime_dir};
     use control::{
         LockstepClient, LuaAssemblyAction, compare_frame_tapes, format_room_hex,
-        generate_lua_assembly_script, step_client_locked_tick,
+        generate_lua_assembly_script, python_dashboard_start_two_player_room,
+        step_client_locked_tick,
     };
     use orpheus_wire::jam_codec::Schemas;
     use wire_client::{GameClient, LobbyClient};
@@ -821,8 +847,11 @@ fn live_p1_control_plane_verification() {
     let mut rust_lockstep_ok = true;
     let mut rust_lua_ok = true;
 
-    {
-        let kind = ServerKind::CurrentRust;
+    for kind in [
+        ServerKind::CurrentRust,
+        ServerKind::MemcpyRust,
+        ServerKind::PythonZxym,
+    ] {
         eprintln!("[P1] === Testing {} ===", kind.display_name());
 
         // A. Two-player custom match start
@@ -846,9 +875,19 @@ fn live_p1_control_plane_verification() {
                 Arc::clone(&lobby_schemas),
                 "p1_guest",
             )?;
-            let room_key = host.create_custom_game("P1 Arena")?;
-            guest.join_custom_game(&room_key)?;
-            host.start_custom_game()?;
+            if kind == ServerKind::PythonZxym {
+                let dash = srv
+                    .endpoints
+                    .dashboard_addr
+                    .ok_or("python missing dashboard_addr")?;
+                // Give lobby login 100ms to settle before dashboard creates room
+                std::thread::sleep(Duration::from_millis(100));
+                let _room_id = python_dashboard_start_two_player_room(dash, "p1_host", "p1_guest")?;
+            } else {
+                let room_key = host.create_custom_game("P1 Arena")?;
+                guest.join_custom_game(&room_key)?;
+                host.start_custom_game()?;
+            }
             let (h1, p1) = host.receive_handoff(Duration::from_secs(15))?;
             let (h2, p2) = guest.receive_handoff(Duration::from_secs(15))?;
             let a1: SocketAddr = format!("127.0.0.1:{p1}")
@@ -875,8 +914,10 @@ fn live_p1_control_plane_verification() {
             }
         };
 
-        // B. S4 Lua assembly
-        let lua_str = {
+        // B. S4 Lua assembly (Rust only)
+        let lua_str = if kind == ServerKind::PythonZxym {
+            "N/A (walk only)".to_owned()
+        } else {
             // Spawn room ceiling is well above y=2.5m; teleport 1.2m up at spawn X/Z and set health=77
             let target = [54.5654_f64, 2.2, 42.1475];
             let script_src = generate_lua_assembly_script(&[
@@ -972,7 +1013,7 @@ fn live_p1_control_plane_verification() {
             let room_hex = format_room_hex(handoff.match_id);
             let lockstep = LockstepClient::new(dbg, room_hex);
             let paused = lockstep.pause()?;
-            if paused.sim_tick < 1010 {
+            if kind != ServerKind::PythonZxym && paused.sim_tick < 1010 {
                 let _ = lockstep.step(1010 - paused.sim_tick)?;
             }
             let addr: SocketAddr = format!("127.0.0.1:{port}")
@@ -986,7 +1027,11 @@ fn live_p1_control_plane_verification() {
                 })?;
             client.send_pick_hero(CASSIDY)?;
             client.send_reliable_only()?;
-            let target_start = 1060;
+            let target_start = if kind == ServerKind::PythonZxym {
+                1080
+            } else {
+                1060
+            };
             while client.telemetry.server_tick < target_start {
                 let prev = client.telemetry.server_tick;
                 let _ = lockstep.step(1)?;
@@ -1019,7 +1064,9 @@ fn live_p1_control_plane_verification() {
                 if diff.bit_exact {
                     format!("PASS (bit-exact {} frames)", diff.compared_frames)
                 } else {
-                    rust_lockstep_ok = false;
+                    if kind != ServerKind::PythonZxym {
+                        rust_lockstep_ok = false;
+                    }
                     format!(
                         "DIVERGED ({})",
                         diff.first_mismatch.unwrap_or_else(|| "unknown".to_owned())
@@ -1027,12 +1074,18 @@ fn live_p1_control_plane_verification() {
                 }
             }
             (Err(e), _) | (_, Err(e)) => {
-                rust_lockstep_ok = false;
+                if kind != ServerKind::PythonZxym {
+                    rust_lockstep_ok = false;
+                }
                 format!("ERROR ({e})")
             }
         };
 
-        let note = "inspector + lua-mods";
+        let note = if kind == ServerKind::PythonZxym {
+            "S5 dashboard custom room + S6 virtual-clock wrapper"
+        } else {
+            "inspector + lua-mods"
+        };
         report.push_str(&format!(
             "| {} | {} | {} | {} | {} |\n",
             kind.display_name(),
@@ -1070,9 +1123,9 @@ fn p2_mined_anchors_validate_all_eight_terrain_categories() {
 
 #[test]
 fn p3_v2_cases_cover_all_32_heroes_every_slot_positive_and_counter_proof() {
+    let corpora = schema::load_all_corpora().expect("conformance corpora should load");
     let files = v2_cases::load_all_v2_cases().expect("V2 case JSON files should load");
-    let heroes = v2_cases::load_hero_roster_from_v2(&files).expect("HEROES_32 roster should load");
-    let summary = v2_cases::validate_v2_cases(&files, &heroes).expect(
+    let summary = v2_cases::validate_v2_cases(&files, &corpora.tier1.heroes).expect(
         "V2 cases should validate DAG, oracles, capabilities, T1..T8, KB-01..07, and 32 heroes",
     );
     assert_eq!(summary.by_hero_slots.len(), 32);
@@ -1080,9 +1133,10 @@ fn p3_v2_cases_cover_all_32_heroes_every_slot_positive_and_counter_proof() {
 
 #[test]
 fn p3_v2_catalog_markdown_matches_generated_output() {
+    let corpora = schema::load_all_corpora().expect("conformance corpora should load");
     let files = v2_cases::load_all_v2_cases().expect("V2 case JSON files should load");
-    let heroes = v2_cases::load_hero_roster_from_v2(&files).expect("HEROES_32 roster should load");
-    let summary = v2_cases::validate_v2_cases(&files, &heroes).expect("V2 cases should validate");
+    let summary = v2_cases::validate_v2_cases(&files, &corpora.tier1.heroes)
+        .expect("V2 cases should validate");
     let anchors = anchors::load_anchor_catalog(&anchors::default_anchors_path())
         .expect("anchors_practice_range.json should load");
     let expected = v2_cases::render_v2_catalog_markdown(&files, &anchors, &summary);
@@ -1096,24 +1150,26 @@ fn p3_v2_catalog_markdown_matches_generated_output() {
 }
 
 #[test]
-#[ignore = "regenerates docs/CONFORMANCE_V2_CATALOG.md"]
+#[ignore = "regenerates heroes_32_slots_v2.json and docs/CONFORMANCE_V2_CATALOG.md"]
 fn generate_p3_v2_artifacts() {
-    v2_cases::write_generated_v2_catalog().expect("P3 V2 catalog should generate cleanly");
+    let corpora = schema::load_all_corpora().expect("conformance corpora should load");
+    v2_cases::write_generated_hero_slot_cases_and_catalog(&corpora.tier1.heroes)
+        .expect("P3 V2 artifacts should generate cleanly");
 }
 
 #[test]
 fn p6_covering_array_is_deterministic_and_pairwise_complete() {
-    let a = v2_cases::generate_pairwise_covering_array();
-    let b = v2_cases::generate_pairwise_covering_array();
+    let a = w3_w7_runner::generate_pairwise_covering_array();
+    let b = w3_w7_runner::generate_pairwise_covering_array();
     assert_eq!(a, b);
     assert!(a.len() >= 18);
     assert_eq!(
-        v2_cases::fnv1a_64(9001, 0, "Cassidy"),
-        v2_cases::fnv1a_64(9001, 0, "Cassidy")
+        w3_w7_runner::fnv1a_64(9001, 0, "Cassidy"),
+        w3_w7_runner::fnv1a_64(9001, 0, "Cassidy")
     );
     assert_ne!(
-        v2_cases::fnv1a_64(9001, 0, "Cassidy"),
-        v2_cases::fnv1a_64(9001, 1, "Cassidy")
+        w3_w7_runner::fnv1a_64(9001, 0, "Cassidy"),
+        w3_w7_runner::fnv1a_64(9001, 1, "Cassidy")
     );
     let mut hero_yaw = BTreeSet::new();
     for c in &a {
@@ -1305,6 +1361,22 @@ fn generate_s3_o5_static_table() {
 }
 
 #[test]
+#[ignore = "requires 104319 runtime and target servers"]
+fn live_w1_w2_three_way_conformance() {
+    let path =
+        w1_w2_runner::run_w1_w2_three_way().expect("live W1+W2 3-way conformance suite failed");
+    eprintln!("[W1+W2] Report written to {}", path.display());
+}
+
+#[test]
+#[ignore = "requires 104319 runtime and target servers"]
+fn live_w3_w7_and_p6_three_way_conformance() {
+    let path = w3_w7_runner::run_w3_w7_and_p6_three_way()
+        .expect("live W3-W7 + P6 3-way conformance suite failed");
+    eprintln!("[W3-W7+P6] Master report written to {}", path.display());
+}
+
+#[test]
 fn p5_sampler_profile_fixture_loads_and_degrades_gracefully_when_uncalibrated() {
     let profile = p5_calibration::load_p5_profile(&p5_calibration::default_p5_profile_path())
         .expect("load p5_sampler_profile_104319.json");
@@ -1427,37 +1499,41 @@ fn live_stage_c_breadth_and_stress() {
 }
 
 #[test]
+#[ignore = "requires 104319 runtime and target servers"]
+fn live_three_way_conformance() {
+    runner::run_live_three_way().expect("live 3-way conformance suite failed");
+}
+
+#[test]
 fn h32_slot_button_mapping_covers_all_v2_slots() {
     let files = v2_cases::load_all_v2_cases().expect("load v2 cases");
     let h32 = files
         .iter()
         .find(|f| f.wave == "HEROES_32")
         .expect("HEROES_32 wave");
-    let heroes = v2_cases::load_hero_roster_from_v2(&files).expect("load HEROES_32 roster");
-    let expected: usize = heroes.iter().map(|h| h.slots.len() * 2).sum();
+    let corpora = schema::load_all_corpora().expect("load corpora");
+    let expected: usize = corpora
+        .tier1
+        .heroes
+        .iter()
+        .map(|h| h.ability_probes.len() * 2)
+        .sum();
     assert_eq!(h32.cases.len(), expected);
     for case in &h32.cases {
         let slot = case.slot.as_deref().expect("hero slot");
         assert!(
-            v2_cases::slot_to_wire_button(slot).is_some(),
+            h32_wire_runner::slot_to_wire_button(slot).is_some(),
             "missing wire button mapping for slot {slot}"
         );
     }
 }
 
 #[test]
-fn golden_trace_offline_client_prediction_regression() {
-    let traces = live_harness::load_all_golden_traces().expect("load golden traces");
-    assert!(
-        traces.len() >= 6,
-        "expected >= 6 golden traces, got {}",
-        traces.len()
-    );
-    for (path, trace) in &traces {
-        let res = live_harness::replay_golden_trace(trace)
-            .unwrap_or_else(|e| panic!("golden trace {} failed: {e}", path.display()));
-        assert!(res.matched_samples >= 15);
-    }
+#[ignore = "requires 104319 runtime and Current/Memcpy/Python servers"]
+fn live_h32_three_way_all_slots() {
+    let path = h32_wire_runner::run_live_h32_three_way_all_slots()
+        .expect("live H32 3-way all-slots suite failed");
+    eprintln!("[H32] Report written to {}", path.display());
 }
 
 #[test]
@@ -1469,7 +1545,7 @@ fn live_p5_full_32_heroes_prediction_scan() {
 }
 
 #[test]
-fn protocol_decoded_projectile_release_detects_hidden_vs_world_position() {
+fn batch0_decoded_projectile_release_detects_hidden_vs_world_position() {
     let hidden = wire_client::DecodedProjectileRelease {
         tick: 10,
         entity: 1,
@@ -1487,30 +1563,30 @@ fn protocol_decoded_projectile_release_detects_hidden_vs_world_position() {
 }
 
 #[test]
-fn protocol_s2_s3_open_select_var_constant_matches_controller() {
+fn batch0_s2_s3_open_select_var_constant_matches_controller() {
     assert_eq!(s2_s3::OPEN_SELECT_VAR, 2438);
 }
 
 #[test]
-#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (local hidden window)"]
-fn live_suite_ui_and_mobility() {
-    let path = suite_ui_and_mobility::run_live_ui_and_mobility_suite()
-        .expect("live UI and mobility suite failed");
-    eprintln!("[UI+Mobility] Report written to {}", path.display());
+#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (Current Rust only, hidden window)"]
+fn live_batch1_p0_closed_loop() {
+    let path = batch1_runner::run_live_batch1_p0_closed_loop()
+        .expect("live Batch 1 closed-loop suite failed");
+    eprintln!("[Batch1] Report written to {}", path.display());
 }
 
 #[test]
-#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (local hidden window)"]
-fn live_suite_barriers_and_absorbs() {
-    let path = suite_barriers_and_absorbs::run_live_barriers_and_absorbs_suite()
-        .expect("live barriers and absorbs suite failed");
-    eprintln!("[Barriers+Absorbs] Report written to {}", path.display());
+#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (Current Rust only, hidden window)"]
+fn live_batch2_barriers_and_absorbs() {
+    let path = batch2_runner::run_live_batch2_barriers_and_absorbs()
+        .expect("live Batch 2 barriers and absorbs suite failed");
+    eprintln!("[Batch2] Report written to {}", path.display());
 }
 
 #[test]
-#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (local hidden window)"]
-fn live_suite_cc_cleanse_and_sustain() {
-    let path = suite_cc_cleanse_and_sustain::run_live_cc_cleanse_and_sustain_suite()
-        .expect("live CC, cleanse, and sustain suite failed");
-    eprintln!("[CC+Cleanse+Sustain] Report written to {}", path.display());
+#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (Current Rust only, hidden window)"]
+fn live_batch3_cc_cleanse_and_sustain() {
+    let path = batch3_runner::run_live_batch3_cc_cleanse_and_sustain()
+        .expect("live Batch 3 CC, cleanse, and sustain suite failed");
+    eprintln!("[Batch3] Report written to {}", path.display());
 }

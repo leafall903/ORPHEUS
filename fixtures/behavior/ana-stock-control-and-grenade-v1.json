@@ -1,0 +1,16 @@
+{
+  "id": "ana-stock-control-and-grenade-v1",
+  "build": "1.74.0.0.104319",
+  "stock_sleep_cases": {
+    "same_team": {"hold": false, "states": []},
+    "opposing_stationary": {"hold": true, "states": ["fall", "lie", "wake"]},
+    "opposing_patrol": {"hold": true, "states": ["fall", "lie", "wake"]}
+  },
+  "authored_grenade_incoming_heal": {
+    "enemy": 0.0,
+    "ally": 1.5,
+    "non_self_in_free_for_all": 0.0,
+    "miss_or_expired": 1.0
+  },
+  "claim_limit": "Original StateScript, settled values and projected effects, not original-client rendering or audio."
+}

@@ -713,41 +713,7 @@ impl SceneAssets {
                     )
                 })
                 .collect();
-            fn json_has_var_id(v: &serde_json::Value, id: u64) -> bool {
-                match v {
-                    serde_json::Value::Object(m) => {
-                        m.get("m_identifier").and_then(|x| x.as_u64()) == Some(id)
-                            || m.values().any(|c| json_has_var_id(c, id))
-                    }
-                    serde_json::Value::Array(a) => a.iter().any(|c| json_has_var_id(c, id)),
-                    _ => false,
-                }
-            }
-            fn json_find_stu_hero(v: &serde_json::Value) -> Option<u64> {
-                match v {
-                    serde_json::Value::Object(m) => {
-                        let cls = m
-                            .get("$")
-                            .or_else(|| m.get("class"))
-                            .and_then(|c| c.as_str());
-                        if cls == Some("STU_4867E869") {
-                            let s = m.get("m_hero")?.as_str()?;
-                            return u64::from_str_radix(s.trim_start_matches("0x"), 16).ok();
-                        }
-                        m.values().find_map(json_find_stu_hero)
-                    }
-                    serde_json::Value::Array(a) => a.iter().find_map(json_find_stu_hero),
-                    _ => None,
-                }
-            }
-            let default_target = self.graphs.graphs().find_map(|g| {
-                g.nodes
-                    .iter()
-                    .any(|n| json_has_var_id(&n.fields, 25456))
-                    .then_some(())?;
-                g.nodes.iter().find_map(|n| json_find_stu_hero(&n.fields))
-            });
-            heroes.sort_by_key(|(guid, _, _, _)| (Some(*guid) != default_target, *guid));
+            heroes.sort_by_key(|(guid, _, name, _)| (name != "Tracer", *guid));
             let (hero, body, name, pools) = heroes.first()?.clone();
             let entity = bots
                 .iter()

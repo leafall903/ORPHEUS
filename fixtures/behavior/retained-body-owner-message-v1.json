@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "case_id": "retained-body-owner-message.synthetic.v1",
+  "source": {"basis": "Synthetic sender-only receiver completion and unrelated ordinary entry. Stand-ins do not expose retail assets."},
+  "evidence": "synthetic-rust",
+  "input": {
+    "receiving_body": 2684354817,
+    "retained_body": 3221749761,
+    "topic": "0x0240000000003369",
+    "sender_output": 12,
+    "ignored_without_sender_output": 13
+  },
+  "expected": {"accepted_handlers": 1}
+}

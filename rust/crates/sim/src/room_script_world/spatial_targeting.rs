@@ -153,7 +153,7 @@ impl RoomScriptWorld<'_> {
         if self.owner_input().is_some() {
             return Some(
                 self.owner_swept_tracked_targets(
-                    site, origin, offset, None, false, radius, None, false, filter,
+                    site, origin, offset, None, false, radius, false, filter,
                 )?
                 .into_iter()
                 .map(|sample| sample.entity)
@@ -467,7 +467,6 @@ impl RoomScriptWorld<'_> {
         end_offset: Option<[f64; 3]>,
         local_space: bool,
         radius: f64,
-        sight_origin: Option<[f64; 3]>,
         visible: bool,
         filter: &Json,
     ) -> Option<Vec<TrackedTarget>> {
@@ -479,7 +478,6 @@ impl RoomScriptWorld<'_> {
                 end_offset,
                 local_space,
                 radius,
-                sight_origin,
                 visible,
                 filter,
             );
@@ -538,10 +536,7 @@ impl RoomScriptWorld<'_> {
                 .measured_actor_pose(candidate.entity)
                 .unwrap_or_else(|| frame.actor_target_pose(candidate.entity, candidate.position));
             let dist = target_pose.surface_distance(center, None);
-            if dist <= radius
-                && (!visible
-                    || frame.aim_point_visible(sight_origin.unwrap_or(center), target_pose))
-            {
+            if dist <= radius && (!visible || frame.aim_point_visible(center, target_pose)) {
                 hits.push(TrackedTarget {
                     entity: candidate.entity,
                     surface_distance: Some(dist),

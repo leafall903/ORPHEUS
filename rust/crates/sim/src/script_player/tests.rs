@@ -6907,7 +6907,6 @@ fn cone_targets_directed_adds_yaw_offset_for_entity_origin_and_swept_falls_back_
             None,
             false,
             5.0,
-            None,
             false,
             &enemy_filter,
         )

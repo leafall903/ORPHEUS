@@ -76,26 +76,34 @@ impl WorldDelivery {
         if self.practice_target_picker_open && !near_console {
             self.practice_target_picker_open = false;
         }
-        let console_placeable = scene.map().hero_target_console.map(|c| c.placeable);
-        if let Some(placeable) = console_placeable {
-            if self.identity_ready(crate::room_primitives::MAP_ENTITY_BIT | placeable) {
-                let picker_body = if self.practice_target_picker_open {
-                    self.body.map_or(0, |b| b.id.entity)
-                } else {
-                    0
-                };
-                self.queue_objective(
-                    &encoder,
-                    crate::pvp_mode::presentation::practice_target_console(
-                        graphs,
-                        placeable,
-                        scene.simulation().practice_target_hero(),
-                        picker_body,
-                        near_console,
-                    )?,
-                    None,
-                )?;
-            }
+        if scene.map().placeables.contains(&267)
+            && self.identity_ready(crate::room_primitives::MAP_ENTITY_BIT | 267)
+        {
+            let picker_body = if self.practice_target_picker_open {
+                self.body.map_or(0, |b| b.id.entity)
+            } else {
+                0
+            };
+            let near_console = self
+                .practice_console_pos
+                .zip(
+                    scene
+                        .simulation()
+                        .player_body_by_owner(self.owner)
+                        .map(|b| b.mover.pose().position),
+                )
+                .is_some_and(|(c, p)| (c[0] - p[0]).hypot(c[2] - p[2]).hypot(c[1] - p[1]) <= 3.5);
+            self.queue_objective(
+                &encoder,
+                crate::pvp_mode::presentation::practice_target_console(
+                    graphs,
+                    267,
+                    scene.simulation().practice_target_hero(),
+                    picker_body,
+                    near_console,
+                )?,
+                None,
+            )?;
         }
         if scene.map().placeables.contains(&586)
             && self.identity_ready(crate::room_primitives::MAP_ENTITY_BIT | 586)

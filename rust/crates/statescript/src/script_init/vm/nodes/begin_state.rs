@@ -937,10 +937,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_BA2FCDEB" if node.is_state() => StateKind::SpawnSearch,
             "STU_5E805B5A" if node.is_state() => StateKind::RecentInput,
             "STU_0A6BE10E" if living_body_array_shape(node) => StateKind::LivingBodyArray,
-            "STU_0A6BE10E"
-                if node.is_state()
-                    && (generic_player || self.world.samples_room_publications()) =>
-            {
+            "STU_0A6BE10E" if node.is_state() && self.world.samples_room_publications() => {
                 StateKind::FilterArray
             }
             "STU_0A6BE10E" if node.is_state() => StateKind::Plain,
@@ -1038,7 +1035,7 @@ fn classify_generic_player_state(node: &Node) -> Option<StateKind> {
             StateKind::Plain
         }
         "STU_6154B909" | "STU_1E356736" => StateKind::KinematicsControl { mode: 8 },
-        "STU_D09BD154" | "STU_CF6A8191" => StateKind::Plain,
+        "STU_D09BD154" => StateKind::Plain,
         "STU_43DB06B1" | "STU_41484EE1" | "STU_6C7C71D8" | "STU_C3CA88AA" => {
             StateKind::PlacementCast { valid: false }
         }

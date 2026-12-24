@@ -21,8 +21,6 @@ pub struct ObservedShot {
     pub(crate) lifetime_ticks: u32,
     pub(crate) skip_owner: bool,
     pub(crate) script_actor: Option<u32>,
-    pub(crate) team: Option<u8>,
-    pub(crate) pet_owner: Option<u32>,
 }
 
 impl ObservedShot {
@@ -43,8 +41,6 @@ impl ObservedShot {
             lifetime_ticks: (lifetime / TICK_PERIOD.as_secs_f64()).ceil() as u32,
             skip_owner: false,
             script_actor: None,
-            team: None,
-            pet_owner: None,
         }
     }
 
@@ -116,7 +112,7 @@ impl RoomSimulation {
     ) {
         let mut iter = launches.into_iter().peekable();
         while let Some(first) = iter.next() {
-            let Some(mut presentation) = first.presentation.clone() else {
+            let Some(presentation) = first.presentation.clone() else {
                 let sequence = self.alloc_ecs_order();
                 self.world.spawn((
                     first,
@@ -128,29 +124,6 @@ impl RoomSimulation {
                 ));
                 continue;
             };
-            if presentation.team.is_none() || presentation.pet_owner.is_none() {
-                let (has_26, has_72) = self
-                    .deployable_graphs()
-                    .map(|(graphs, _)| {
-                        let has_26 = graphs
-                            .entity_mirror_components(presentation.definition)
-                            .unwrap_or((false, false))
-                            .0;
-                        let has_72 = graphs
-                            .entity_create_components(presentation.definition)
-                            .has_pet;
-                        (has_26, has_72)
-                    })
-                    .unwrap_or((false, false));
-                let mut stamped = (*presentation).clone();
-                if stamped.team.is_none() && has_26 {
-                    stamped.team = self.actor_team(owner.entity);
-                }
-                if stamped.pet_owner.is_none() && has_72 {
-                    stamped.pet_owner = Some(owner.entity);
-                }
-                presentation = Arc::new(stamped);
-            }
             let event_key = presentation.volley.event;
             let mut group = vec![first];
             while let Some(next) = iter.peek() {

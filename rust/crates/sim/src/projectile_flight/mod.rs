@@ -223,9 +223,6 @@ impl ProjectileBallistics {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct TerrainRebound {
     limit: u32,
-    rebound_wall: bool,
-    rebound_floor: bool,
-    rebound_ceiling: bool,
     normal_retention: f64,
     tangent_retention: f64,
     sideways_retention: f64,
@@ -244,23 +241,10 @@ impl TerrainRebound {
         let Some(config) = config.filter(|config| config["$"] == "STU_3FE1A93B") else {
             return Ok(None);
         };
-        let rebound_wall = config
-            .get("m_D9EFD182")
-            .filter(|config| !config.is_null())
-            .map(|v| evaluate(v).map(|val| crate::script_expr::truthy(&val)))
-            .transpose()?
-            .unwrap_or(false);
-        let rebound_floor = match config.get("m_8BCA0BAF") {
-            None => rebound_wall,
-            Some(v) if v.is_null() => false,
-            Some(v) => crate::script_expr::truthy(&evaluate(v)?),
+        let Some(enabled) = config.get("m_D9EFD182").filter(|config| !config.is_null()) else {
+            return Ok(None);
         };
-        let rebound_ceiling = match config.get("m_E94D94BA") {
-            None => rebound_wall,
-            Some(v) if v.is_null() => false,
-            Some(v) => crate::script_expr::truthy(&evaluate(v)?),
-        };
-        if !rebound_wall && !rebound_floor && !rebound_ceiling {
+        if !crate::script_expr::truthy(&evaluate(enabled)?) {
             return Ok(None);
         }
         let Some(limit) = config.get("m_360294F0").filter(|config| !config.is_null()) else {
@@ -297,9 +281,6 @@ impl TerrainRebound {
         }
         Ok(Some(Self {
             limit,
-            rebound_wall,
-            rebound_floor,
-            rebound_ceiling,
             normal_retention,
             tangent_retention,
             sideways_retention,
@@ -1107,21 +1088,7 @@ impl ProjectileFlight {
                 && range_left.is_none_or(|range| distance < range)
                 && self.terrain_rebounds < response.limit
         });
-        let hit_normal = wall_hit.and_then(|hit| hit.normal).map(|n| {
-            let dot = n[0] * self.velocity[0] + n[1] * self.velocity[1] + n[2] * self.velocity[2];
-            if dot > 0.0 { [-n[0], -n[1], -n[2]] } else { n }
-        });
-        let rebound = rebound.filter(|response| {
-            let Some(n) = hit_normal else { return false };
-            if n[1] >= 0.7 {
-                response.rebound_floor
-            } else if n[1] <= -0.7 {
-                response.rebound_ceiling
-            } else {
-                response.rebound_wall
-            }
-        });
-        if let (Some(normal), Some(rebound)) = (hit_normal, rebound) {
+        if let (Some(normal), Some(rebound)) = (wall_hit.and_then(|hit| hit.normal), rebound) {
             let incident = if self.gravity == 0.0 {
                 self.velocity
             } else {

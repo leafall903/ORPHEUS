@@ -334,7 +334,6 @@ impl RoomScriptRequest {
             ScriptEffect::Cue(..) => target.cue_listener,
             ScriptEffect::SpawnPet { .. }
             | ScriptEffect::DespawnPet { .. }
-            | ScriptEffect::AssignTeam { .. }
             | ScriptEffect::StartDuplicate { .. }
             | ScriptEffect::HackHealthPack { .. }
             | ScriptEffect::RecordStat { .. } => true,
@@ -389,10 +388,6 @@ enum ScriptEffect {
     },
     DespawnPet {
         pet_id: u32,
-    },
-    AssignTeam {
-        entity: u32,
-        team: i8,
     },
     Stun {
         ticks: u32,
@@ -707,26 +702,10 @@ impl RoomScriptRequests {
             if let Some(RoomScriptRequest {
                 effect: ScriptEffect::SpawnPet { pending_plays, .. },
                 ..
-            }) = self
-                .0
-                .iter_mut()
-                .rev()
-                .take_while(|item| {
-                    item.wire == caller.entity
-                        && matches!(
-                            &item.effect,
-                            ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target
-                        )
-                        || matches!(
-                            &item.effect,
-                            ScriptEffect::AssignTeam { entity, .. } if *entity == target
-                        )
-                })
-                .find(|item| {
-                    item.wire == caller.entity
-                        && matches!(&item.effect, ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target)
-                })
-            {
+            }) = self.0.last_mut().filter(|item| {
+                item.wire == caller.entity
+                    && matches!(&item.effect, ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target)
+            }) {
                 if count >= MAX_BODY_SCRIPT_REQUESTS {
                     #[cfg(feature = "inspector")]
                     crate::owner_trace::playtest(format_args!("entity-play event=rejected reason=capacity target={target:08x}"));
@@ -1068,26 +1047,10 @@ impl RoomScriptRequests {
         if let Some(RoomScriptRequest {
             effect: ScriptEffect::SpawnPet { pending_plays, .. },
             ..
-        }) = self
-            .0
-            .iter_mut()
-            .rev()
-            .take_while(|item| {
-                item.wire == caller.entity
-                    && matches!(
-                        &item.effect,
-                        ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target
-                    )
-                    || matches!(
-                        &item.effect,
-                        ScriptEffect::AssignTeam { entity, .. } if *entity == target
-                    )
-            })
-            .find(|item| {
-                item.wire == caller.entity
-                    && matches!(&item.effect, ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target)
-            })
-        {
+        }) = self.0.last_mut().filter(|item| {
+            item.wire == caller.entity
+                && matches!(&item.effect, ScriptEffect::SpawnPet { pet_id, .. } if *pet_id == target)
+        }) {
             pending_plays.push((caller, request, Entity::PLACEHOLDER));
             return true;
         }
@@ -1096,16 +1059,6 @@ impl RoomScriptRequests {
 
     pub fn queue_despawn_pet(&mut self, frame: &RoomSpatialFrame, owner: u32, pet_id: u32) -> bool {
         self.queue(frame, owner, ScriptEffect::DespawnPet { pet_id })
-    }
-
-    pub fn queue_assign_team(
-        &mut self,
-        frame: &RoomSpatialFrame,
-        owner: u32,
-        entity: u32,
-        team: i8,
-    ) -> bool {
-        self.queue(frame, owner, ScriptEffect::AssignTeam { entity, team })
     }
 
     pub fn queue_stun(&mut self, frame: &RoomSpatialFrame, target: u32, ticks: u32) -> bool {
@@ -1165,68 +1118,6 @@ impl RoomScriptRequests {
 
     pub fn take(&mut self) -> Vec<RoomScriptRequest> {
         std::mem::take(&mut self.0)
-    }
-}
-
-impl super::RoomSimulation {
-    pub(super) fn apply_assign_team(&mut self, wire: u32, team: i8) {
-        let ecs = self
-            .actors_index()
-            .pet_entities
-            .get(&wire)
-            .or_else(|| self.actors_index().deployable_entities.get(&wire))
-            .copied();
-        let Some(ecs) = ecs else { return };
-        let comp26 = if team >= 0 {
-            crate::match_scene::team_filter_component(team as u8, 0).ok()
-        } else {
-            Some(crate::world::Component {
-                index: 26,
-                fields: vec![Some(crate::world::ComponentValue::Id(0))],
-            })
-        };
-        let eff_team = if team >= 0 { team as u8 } else { u8::MAX };
-        if let Some(mut pet) = self.world.get_mut::<super::deployables::RoomPet>(ecs) {
-            pet.team = eff_team;
-        }
-        if let Some(mut dep) = self
-            .world
-            .get_mut::<super::deployables::RoomDeployable>(ecs)
-        {
-            dep.team = eff_team;
-        }
-        if let Some(mut sub) =
-            self.world
-                .get_mut::<crate::room_script_world::components::ScriptSubjectComponent>(ecs)
-        {
-            sub.team = (team >= 0).then_some(team as u8);
-        }
-        if let Some(comp) = comp26 {
-            let mut patched_create = false;
-            for update in &mut self.events_mut().created {
-                if update.entity == wire {
-                    if let Some(crate::world::Operation::Create(create)) = &mut update.operation {
-                        if let Some(existing) = create.components.iter_mut().find(|c| c.index == 26)
-                        {
-                            *existing = comp.clone();
-                        } else {
-                            create.components.push(comp.clone());
-                        }
-                        patched_create = true;
-                        break;
-                    }
-                }
-            }
-            if !patched_create {
-                self.events_mut()
-                    .scripted_health
-                    .push(crate::world::EntityUpdate {
-                        entity: wire,
-                        operation: Some(crate::world::Operation::Update(vec![comp])),
-                        ..Default::default()
-                    });
-            }
-        }
     }
 }
 

@@ -43,7 +43,6 @@ pub struct BodyScript {
     pub(super) server_camera_window: bool,
     processed_at_spawn: Option<u32>,
     pub(super) projectiles: Option<OwnerProjectiles>,
-    pub(super) projectile_components: std::collections::BTreeMap<u64, (bool, bool)>,
     server_projectile_seq: u64,
 }
 
@@ -109,21 +108,6 @@ impl BodyScript {
             CorrectionHistory::new(body.id.entity, body.id.generation)
                 .with_processed_at_spawn(processed_at_spawn)
         });
-        let projectile_components = runtime
-            .projectile_leases()
-            .map(|leases| {
-                leases
-                    .blocks()
-                    .iter()
-                    .map(|block| {
-                        (
-                            block.definition,
-                            runtime.projectile_create_components(block.definition),
-                        )
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
         let projectiles = runtime
             .projectile_leases()
             .filter(|leases| !leases.blocks().is_empty())
@@ -140,7 +124,6 @@ impl BodyScript {
             server_camera_window: false,
             processed_at_spawn,
             projectiles,
-            projectile_components,
             server_projectile_seq: 0,
         })
     }

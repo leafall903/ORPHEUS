@@ -540,7 +540,6 @@ const FIELD_DRIVEN_ACTIONS: &[&str] = &[
     "STU_EE6508A3",
     "STU_EEA6FD79",
     "STU_F06E752D",
-    "STU_F08E1453",
     "STU_F1DFD16F",
     "STU_F2A52D8C",
     "STU_F34FD3D6",

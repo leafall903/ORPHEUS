@@ -1,0 +1,6 @@
+[
+  {"declared": true, "scope": 0, "bound": false, "emitted": true},
+  {"declared": false, "scope": 0, "bound": false, "emitted": false},
+  {"declared": true, "scope": 1, "bound": false, "emitted": false},
+  {"declared": true, "scope": 0, "bound": true, "emitted": false}
+]

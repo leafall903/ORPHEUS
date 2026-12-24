@@ -1,0 +1,13 @@
+{
+  "schema": "orpheus.behavior.delayed-switch-expiry-check.v1",
+  "frames": {
+    "withdraw_after_deadline": 10,
+    "request_again": 11,
+    "fresh_expiry": 16
+  },
+  "expected": {
+    "branch_after_withdrawal": false,
+    "fresh_due_ms": 266,
+    "branch_at_fresh_expiry": true
+  }
+}

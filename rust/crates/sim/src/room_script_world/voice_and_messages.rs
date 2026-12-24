@@ -448,7 +448,7 @@ impl RoomScriptWorld<'_> {
         if owner != 0 {
             // Deployable/pet stun play_script dispatch.
             let graphs = Arc::clone(&self.env().graphs);
-            if valid_entity(target) {
+            if target != entity && valid_entity(target) {
                 if let Some(ticks) = extract_play_script_stun_ticks(&graphs, &request) {
                     let frame = self.env().spatial_frame.clone();
                     if let (Some(frame), Some(outbox)) = (frame.as_deref(), self.requests_mut()) {

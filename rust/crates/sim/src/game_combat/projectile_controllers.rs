@@ -492,7 +492,7 @@ impl RoomSimulation {
         &self,
     ) -> impl Iterator<Item = (u32, u32, ProjectileToken, Vec3, Vec3)> + '_ {
         self.iter_deployables().filter_map(|(wire, dep)| {
-            if !dep.projectile_controller_stopped || dep.retain_while_remote_active {
+            if !dep.projectile_controller_stopped {
                 return None;
             }
             Some((
@@ -593,33 +593,7 @@ impl RoomSimulation {
         let codecs = self.config().script_codecs.as_deref();
         self.iter_deployables().filter_map(move |(_, deployable)| {
             let (graphs, codecs) = graphs.zip(codecs)?;
-            let Some(definition) = graphs.persistent_projectile(deployable.definition) else {
-                let body = graphs.entity_body(deployable.definition)?;
-                if !body.components.contains("STUStatescriptComponent") {
-                    return None;
-                }
-                let snapshot = deployable.component.as_ref()?.snapshot()?;
-                if snapshot.instances.is_empty() || !snapshot.diagnostics.is_empty() {
-                    return None;
-                }
-                let has_remote_state = snapshot.instances.values().any(|inst| {
-                    graphs.graph(inst.graph).is_some_and(|g| {
-                        inst.states.iter().any(|(&raw, st)| {
-                            st.active && g.state(usize::from(raw)).is_some_and(|n| n.remote >= 0)
-                        })
-                    })
-                });
-                if !has_remote_state {
-                    return None;
-                }
-                return Some((
-                    crate::script_snapshot_wire::SceneProjection {
-                        snapshot,
-                        encoder: crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs),
-                    },
-                    None,
-                ));
-            };
+            let definition = graphs.persistent_projectile(deployable.definition)?;
             let scripted = definition.components.contains("STUStatescriptComponent");
             if !scripted
                 && deployable.native_projectile_token.is_none()
@@ -654,52 +628,6 @@ impl RoomSimulation {
                 },
                 root,
             ))
-        })
-    }
-
-    /// Replicate live StateScript snapshots for `RoomPet` entities whose retail
-    /// definition declares `STUStatescriptComponent` and that have at least one
-    /// active remote-synchronized instance (e.g. Mei Cryo Block `0x090B` running
-    /// `0x0623` `[1571:18]` with `slot 23 = 0` and synced var `0x28`).
-    pub fn pet_script_projections(
-        &self,
-    ) -> impl Iterator<Item = crate::script_snapshot_wire::SceneProjection<'_>> {
-        let graphs = self
-            .config()
-            .script_graphs
-            .as_ref()
-            .map(|(g, _)| g.as_ref());
-        let codecs = self.config().script_codecs.as_deref();
-        self.iter_pets().filter_map(move |(_, pet)| {
-            if pet.hidden_by_script
-                || pet.control_mover.is_some()
-                || pet.vitals.as_ref().is_some_and(|v| v.death().is_some())
-            {
-                return None;
-            }
-            let (graphs, codecs) = graphs.zip(codecs)?;
-            let body = graphs.entity_body(pet.definition)?;
-            if !body.components.contains("STUStatescriptComponent") {
-                return None;
-            }
-            let snapshot = pet.component.as_ref()?.snapshot()?;
-            if snapshot.instances.is_empty() || !snapshot.diagnostics.is_empty() {
-                return None;
-            }
-            let has_remote_state = snapshot.instances.values().any(|inst| {
-                graphs.graph(inst.graph).is_some_and(|g| {
-                    inst.states.iter().any(|(&raw, st)| {
-                        st.active && g.state(usize::from(raw)).is_some_and(|n| n.remote >= 0)
-                    })
-                })
-            });
-            if !has_remote_state {
-                return None;
-            }
-            Some(crate::script_snapshot_wire::SceneProjection {
-                snapshot,
-                encoder: crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs),
-            })
         })
     }
 }

@@ -383,19 +383,13 @@ impl Controller {
             return Ok(None);
         };
         let mut states = BTreeMap::new();
-        states.insert(usize::from(lock.switch.index), Some(switch_payload(locked)));
-        states.insert(
-            usize::from(lock.stack.index),
-            locked.then(stack_top_payload),
-        );
+        states.insert(lock.switch.wire, Some(switch_payload(locked)));
+        states.insert(lock.stack.wire, locked.then(stack_top_payload));
         if let Some(host) = lock.host {
-            states.insert(usize::from(host.index), locked.then(BitWriter::new));
+            states.insert(host.wire, locked.then(BitWriter::new));
         }
         let mut entity = Variables::new();
         entity.insert(OPEN_SELECT, Value::Bool(false));
-        if locked {
-            entity.insert(SELECT_SHOWN, Value::Bool(false));
-        }
         let bindings = self.select_lock_bindings(locked);
         owner_state_delta_with_variables(
             command_frame,
@@ -928,7 +922,7 @@ mod tests {
                 above: true,
             }),
             screen_sync: 4,
-            screen_states: 16,
+            screen_states: 4,
             ..Controller::fixture_for_test()
         };
         let locked_bindings = controller.select_lock_bindings(true);

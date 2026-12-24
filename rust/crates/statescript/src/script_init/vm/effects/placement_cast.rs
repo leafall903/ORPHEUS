@@ -138,9 +138,9 @@ impl Vm<'_, '_, '_> {
                         (true, p, h.normal)
                     } else {
                         let down_origin = [
-                            p[0] + h.normal[0] * 0.9,
+                            p[0] + h.normal[0] * 0.4,
                             p[1] + 1.5,
-                            p[2] + h.normal[2] * 0.9,
+                            p[2] + h.normal[2] * 0.4,
                         ];
                         if let Some(floor) = self
                             .world
@@ -222,35 +222,12 @@ impl Vm<'_, '_, '_> {
             if let Some(state) = self.state_mut(key) {
                 state.kind = StateKind::PlacementCast { valid: now_valid };
             }
-        }
-        Ok(())
-    }
-
-    pub(in crate::script_init) fn confirm_placement_cast(
-        &mut self,
-        key: StateKey,
-        node: &Node,
-        depth: usize,
-    ) -> Result<(), InitFault> {
-        let id = key.instance;
-        self.refresh_placement_cast(key, node)?;
-        let valid = matches!(
-            self.state(key).map(|s| s.kind),
-            Some(StateKind::PlacementCast { valid: true })
-        );
-        match node.class.as_str() {
-            "STU_43DB06B1" => {
-                if valid {
-                    self.follow(id, node, "m_F6955E81", Some(key), depth)?;
-                } else {
-                    self.follow(id, node, "m_425337C6", Some(key), depth)?;
-                }
+            if now_valid {
+                self.follow(id, node, "m_F6955E81", Some(key), 0)?;
+                self.follow(id, node, "m_9B77AA38", Some(key), 0)?;
+            } else {
+                self.follow(id, node, "m_425337C6", Some(key), 0)?;
             }
-            "STU_6C7C71D8" | "STU_41484EE1" => {
-                // Cascade unconditionally so unobstructed flanking pillars still spawn.
-                self.follow(id, node, "m_9B77AA38", Some(key), depth)?;
-            }
-            _ => {}
         }
         Ok(())
     }

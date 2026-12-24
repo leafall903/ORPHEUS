@@ -1,0 +1,73 @@
+{
+  "schema_version": 1,
+  "case_id": "competitive-banks.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "cases": [
+    {
+      "input_ms": [
+        200000,
+        150000
+      ],
+      "escort": true,
+      "expected_ms": [
+        170000,
+        120000
+      ]
+    },
+    {
+      "input_ms": [
+        0,
+        60500
+      ],
+      "escort": false,
+      "expected_ms": [
+        0,
+        60500
+      ]
+    },
+    {
+      "input_ms": [
+        0,
+        60500
+      ],
+      "escort": true,
+      "expected_ms": [
+        60000,
+        120500
+      ]
+    },
+    {
+      "input_ms": [
+        59999,
+        0
+      ],
+      "escort": false,
+      "expected_ms": [
+        119999,
+        60000
+      ]
+    },
+    {
+      "input_ms": [
+        0,
+        0
+      ],
+      "escort": false,
+      "expected_ms": [
+        60000,
+        60000
+      ]
+    },
+    {
+      "input_ms": [
+        120001,
+        180000
+      ],
+      "escort": false,
+      "expected_ms": [
+        120000,
+        179999
+      ]
+    }
+  ]
+}

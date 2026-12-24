@@ -1,0 +1,1 @@
+{"baseline":"S4","test":"prepared_chain_hook_bot_timing","tick_ms":16,"range_m":[2.5,5,8,12,17.77],"held_fire":true,"pause_ticks":[18,22],"recovery_ticks":[11,17],"close_shot_before_tick_after_hit":45,"client_visuals":"pending"}

@@ -1,0 +1,16 @@
+{
+  "id": "practice-sleep-presentation-v1",
+  "retail": "1.74.0.0.104319",
+  "input": {
+    "source": "live Ana actor",
+    "target": "configured passive Practice Range hero",
+    "cases": ["natural expiration", "real nonlethal damage after sleeping"]
+  },
+  "expected": {
+    "normal_order": ["fall", "lying loop", "get up", "retire"],
+    "early_damage": "release control immediately; publish native wake before retirement",
+    "observation": "current generation retains its equipment",
+    "target_is_passive": true
+  },
+  "scope": "local authored simulation and delivery; no assertion about rendered client frames"
+}

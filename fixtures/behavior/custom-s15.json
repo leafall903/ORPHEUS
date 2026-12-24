@@ -1,0 +1,1 @@
+{"baseline":"S14","tests":["prepared_s15_assembly","unified_queue_launcher_prepares_quickplay_ai_comp_arcade_and_junkenstein"],"bots":11,"friendly_portraits":5,"teams":[0,1],"before":{"phase":"Assemble","seconds":1},"after":{"phase":"Setup","bound":true,"picker":false},"live_client":"pending"}

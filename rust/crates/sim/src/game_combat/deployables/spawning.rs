@@ -539,7 +539,7 @@ impl RoomSimulation {
                 },
             )
         });
-        let (mut vitals, authored_body_vitals) = resolve_entity_vitals(
+        let (vitals, authored_body_vitals) = resolve_entity_vitals(
             graphs_and_mode.as_ref().map(|(g, _)| g.as_ref()),
             spawn.definition,
             proximity.as_ref().map(|p| p.health),
@@ -584,46 +584,6 @@ impl RoomSimulation {
                     let (sy, sp) = crate::game_combat::mine_room::surface_angles(n);
                     (sy, Some(sp))
                 });
-        let ecs_entity = self.world.spawn_empty().id();
-        let component = if proximity.is_some() {
-            // The room owns the authored tracking and radial damage.
-            None
-        } else if let Some((graphs, mode)) = graphs_and_mode.as_ref() {
-            let spatial_frame = self
-                .spatial()
-                .spatial_frame
-                .as_ref()
-                .map(|(_, f)| Arc::clone(f));
-            self.start_entity_vm_ecs(
-                ecs_entity,
-                Arc::clone(graphs),
-                *mode,
-                entity,
-                owner,
-                team,
-                spawn.definition,
-                position,
-                tick,
-                spatial_frame,
-                spawn.on_spawn_graph,
-                false,
-                vitals.as_ref(),
-            )
-        } else {
-            None
-        };
-        // Adopt script-created health pools (e.g. Orisa barrier 3032) before OP_CREATE
-        // so Component 51 ships on the initial create record instead of a follow-up tick.
-        if let Some(mut sv) = self
-            .world
-            .get_mut::<crate::room_script_world::components::ScriptVitalsComponent>(ecs_entity)
-        {
-            if sv.vitals.maximum() > 0.0 && vitals.is_none() {
-                vitals = Some(sv.vitals.clone());
-            } else if let Some(ref v) = vitals {
-                sv.vitals = v.clone();
-            }
-        }
         let with_create_movement = create_flags.requires_create_movement();
         let Some(mut update) = entity_create_update_ext(
             entity,
@@ -639,22 +599,18 @@ impl RoomSimulation {
             pet_owner,
             with_create_movement,
         ) else {
-            let _ = self.world.despawn(ecs_entity);
             return;
         };
         if let Some(pitch) = surface_pitch {
             if let Some(Operation::Create(create)) = &mut update.operation {
                 create.rotation = crate::game_body::surface_rotation(effective_yaw, pitch);
-                if let Some(mv) = &mut create.movement {
-                    mv.body_pitch = pitch;
-                    mv.flags &= !crate::world::KEEP_MOVEMENT_ROTATION;
-                }
             }
         }
         self.apply_body_presentation(owner, spawn.definition, &mut update);
         let armed_effects = graphs_and_mode.as_ref().and_then(|(graphs, _)| {
             crate::script_snapshot_wire::ArmingEffects::from_definition(graphs, body?)
         });
+        let ecs_entity = self.world.spawn_empty().id();
         // Recasting an impact barrier (e.g. Orisa Protective Barrier) replaces the
         // owner's previous barrier of the same definition so OP_DESTROY fires cleanly.
         if receiver.is_some() && vitals.as_ref().is_some_and(|v| v.maximum() >= 250.0) {
@@ -669,6 +625,33 @@ impl RoomSimulation {
                 }
             }
         }
+        let component = if proximity.is_some() {
+            // The room owns the authored tracking and radial damage.
+            None
+        } else if let Some((graphs, mode)) = graphs_and_mode {
+            let spatial_frame = self
+                .spatial()
+                .spatial_frame
+                .as_ref()
+                .map(|(_, f)| Arc::clone(f));
+            self.start_entity_vm_ecs(
+                ecs_entity,
+                graphs,
+                mode,
+                entity,
+                owner,
+                team,
+                spawn.definition,
+                position,
+                tick,
+                spatial_frame,
+                spawn.on_spawn_graph,
+                false,
+                None,
+            )
+        } else {
+            None
+        };
         let fuse = self.deployable_graphs().and_then(|(graphs, _)| {
             let body = graphs.persistent_projectile(spawn.definition)?;
             fuse::script(&graphs, body).map(fuse::Fuse::new)
@@ -1137,16 +1120,6 @@ impl RoomSimulation {
                                 pose_update
                             {
                                 pet.observe_script_hidden(hidden);
-                                let forbids_parent = resolve_entity_create_components(
-                                    graphs.as_deref(),
-                                    pet.definition,
-                                )
-                                .forbids_parent_attachment();
-                                let rel_pose = if forbids_parent {
-                                    rel_pose.filter(|m| m.parent.is_none())
-                                } else {
-                                    rel_pose
-                                };
                                 if pet.relative_model_pose != rel_pose {
                                     pet.relative_model_pose = rel_pose;
                                     pet.published_movement = true;

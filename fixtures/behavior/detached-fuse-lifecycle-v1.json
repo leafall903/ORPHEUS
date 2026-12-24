@@ -1,0 +1,5 @@
+{
+  "press": 90,
+  "damage_after_press": [150, 235],
+  "retire_after_damage": [1, 75]
+}

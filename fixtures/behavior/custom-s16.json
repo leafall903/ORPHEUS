@@ -1,0 +1,1 @@
+{"baseline":"S15","tests":["competitive_wire_two_legs_score_once","competitive_result_persists_for_selected_queue_only","prepared_capture_course_acknowledges_point_switch_and_late_join"],"rating":{"win":25,"draw":0,"loss":-25},"before":2490,"after":2515,"live_client":"pending"}

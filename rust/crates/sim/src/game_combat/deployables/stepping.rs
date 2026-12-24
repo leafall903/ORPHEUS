@@ -92,12 +92,11 @@ impl RoomSimulation {
                         center,
                         profile.hit,
                         profile.impulse.clone(),
-                        profile.status_effect,
                         victims,
                     ));
                 }
             }
-            for (wire, owner, center, hit, impulse, status_effect, victims) in triggered_mines {
+            for (wire, owner, center, hit, impulse, victims) in triggered_mines {
                 if self.remove_deployable_entity(wire).is_some() {
                     Arc::make_mut(&mut self.actors_index_mut().retired_entity_ids).insert(wire);
                     self.events_mut().retired_enemies.push(wire);
@@ -144,36 +143,6 @@ impl RoomSimulation {
                     }
                     if let Some(velocity) = velocity {
                         let _ = self.queue_combat_impulse(entity, tick, velocity);
-                    }
-                    if let Some((effect, ticks)) = status_effect {
-                        let attached =
-                            self.attach_timed_recipient_effect(owner, entity, effect, tick, ticks);
-                        let is_root = self
-                            .config()
-                            .status_scripts
-                            .graph_for(effect)
-                            .zip(self.config().script_graphs.as_ref())
-                            .is_some_and(|(gid, (graphs, _))| {
-                                graphs.graph(gid).is_some_and(|g| {
-                                    g.nodes.iter().any(|n| {
-                                        n.class == "STU_316CFEF2"
-                                            && n.field("m_BC5E91CF")
-                                                .and_then(Json::as_array)
-                                                .is_some_and(|arr| {
-                                                    arr.iter().any(|entry| {
-                                                        entry["m_A9561CA0"].as_u64() == Some(32)
-                                                    })
-                                                })
-                                    })
-                                })
-                            });
-                        if attached && is_root {
-                            let until = tick.saturating_add(ticks);
-                            if let Some(mut status) = self.actor_status_mut(entity) {
-                                status.rooted_until =
-                                    Some(status.rooted_until.map_or(until, |c| c.max(until)));
-                            }
-                        }
                     }
                 }
             }

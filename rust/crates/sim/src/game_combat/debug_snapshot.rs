@@ -127,8 +127,7 @@ impl RoomSimulation {
                 || in_dmg_mult <= 0.001
                 || status.is_some_and(|s| active_until(s.invulnerable_until)),
             cc_immune: cc_from_mod || status.is_some_and(|s| active_until(s.cc_immune_until)),
-            rooted: player.mover.is_rooted()
-                || status.is_some_and(|s| active_until(s.rooted_until)),
+            rooted: status.is_some_and(|s| active_until(s.rooted_until)),
             anti_heal: in_heal_mult <= 0.01
                 || status.is_some_and(|s| active_until(s.anti_heal_until)),
             deflect,

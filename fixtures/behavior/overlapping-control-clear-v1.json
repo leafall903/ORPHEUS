@@ -1,0 +1,35 @@
+{
+  "schema": "orpheus.behavior.overlapping-control-clear.v1",
+  "cases": [
+    {
+      "clear": "sleep",
+      "until": 40
+    },
+    {
+      "clear": "stun",
+      "until": 30
+    },
+    {
+      "clear": "all",
+      "until": 12
+    }
+  ],
+  "freeze_cases": [
+    {
+      "clear": "freeze",
+      "until": 40
+    },
+    {
+      "clear": "stun",
+      "until": 50
+    },
+    {
+      "clear": "all",
+      "until": 12
+    },
+    {
+      "clear": "damage",
+      "until": 50
+    }
+  ]
+}

@@ -1326,9 +1326,6 @@ impl WorldDelivery {
                 self.present_scene_script(projection)?;
             }
         }
-        for projection in scene.simulation().pet_script_projections() {
-            self.present_scene_script(projection)?;
-        }
         self.advance_observed_projectiles(tick)
     }
 

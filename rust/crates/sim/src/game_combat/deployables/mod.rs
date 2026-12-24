@@ -1034,11 +1034,6 @@ impl RoomSimulation {
         } else {
             SCRIPTLESS_DEPLOYABLE_TICKS
         };
-        let create_components = self
-            .deployable_graphs()
-            .map_or((false, false), |(graphs, _)| {
-                resolve_entity_mirror_components(Some(&graphs), definition, false)
-            });
         self.insert_deployable_entity(
             wire,
             RoomDeployable {
@@ -1049,7 +1044,7 @@ impl RoomSimulation {
                 position,
                 yaw,
                 vitals,
-                create_components,
+                create_components: (false, false),
                 pet_owner,
                 with_create_movement: false,
                 proximity: None,

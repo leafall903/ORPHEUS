@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "ranked-objective-hud-v1",
+  "target_build": 104319,
+  "source": "Synthetic return leg and capture handoff using local 104319 objective graphs",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {"leg": 1, "previous_points": 2, "previous_centimetres": 1018},
+  "expected": {"runtime_scores": [2,0], "defending_metres": 10.18, "ranked": true, "casual": false}
+}

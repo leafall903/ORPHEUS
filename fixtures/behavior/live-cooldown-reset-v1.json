@@ -1,0 +1,17 @@
+{
+  "schema": "orpheus.behavior.live-cooldown-reset.v1",
+  "expected": {
+    "first_reset": 1,
+    "second_reset": 0,
+    "released": 0.0,
+    "min_recast": 4.9,
+    "max_recast": 5.0
+  },
+  "frames": {
+    "stop": 3,
+    "release_button": 4,
+    "recast": 75,
+    "after_old_deadline": 315,
+    "after_new_deadline": 400
+  }
+}

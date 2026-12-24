@@ -818,7 +818,6 @@ fn discrete_one_shot_modify_health_and_continuous_track_targets_finish_cleanly()
             _end_offset: Option<[f64; 3]>,
             _local_space: bool,
             _radius: f64,
-            _sight_origin: Option<[f64; 3]>,
             _visible: bool,
             _filter: &Json,
         ) -> Option<Vec<TrackedTarget>> {

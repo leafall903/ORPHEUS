@@ -341,9 +341,6 @@ pub trait OwnerBodyRuntime: Send + Sync {
     fn pet_owner(&self) -> Option<u32> {
         None
     }
-    fn projectile_create_components(&self, _definition: u64) -> (bool, bool) {
-        (false, false)
-    }
 
     fn deflect_state(&self) -> Option<crate::script_init::DeflectState> {
         None
@@ -357,7 +354,6 @@ pub trait OwnerBodyRuntime: Send + Sync {
     fn is_recalling(&self) -> bool {
         false
     }
-    fn clear_recall_history(&mut self) {}
 
     fn is_hacked(&self) -> bool {
         false

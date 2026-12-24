@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "cases": [
+    {"label":"live own source defaults to authored size","caller":32,"source":32,"owner":32,"live":true,"override":null,"scale":1},
+    {"label":"recognized explicit size","caller":32,"source":32,"owner":32,"live":true,"override":1,"scale":1},
+    {"label":"wrong owner","caller":32,"source":32,"owner":48,"live":true,"override":1,"scale":null},
+    {"label":"foreign source","caller":48,"source":32,"owner":32,"live":true,"override":1,"scale":null},
+    {"label":"non-pet host","caller":32,"source":32,"owner":null,"live":true,"override":1,"scale":null},
+    {"label":"source generation no longer live","caller":32,"source":32,"owner":32,"live":false,"override":1,"scale":null},
+    {"label":"unsupported override","caller":32,"source":32,"owner":32,"live":true,"override":1.25,"scale":null}
+  ]
+}

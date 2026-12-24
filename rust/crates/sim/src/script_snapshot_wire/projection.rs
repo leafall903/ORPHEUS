@@ -1250,7 +1250,7 @@ fn state_payload(state: &State, codec: &Codec, now_ms: u64) -> Option<StatePaylo
         )
         | (StateKind::RecallRewind, Some("time16+s64")) => StatePayload::from([(
             "time".into(),
-            Value::Integer((state.start_ms & 0xFFFF) as i64),
+            Value::Integer(i64::try_from(state.start_ms).unwrap_or(0)),
         )]),
         (
             StateKind::Plain

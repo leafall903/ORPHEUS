@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "case_id": "timed-visual-animation-egress",
+  "initial_frame": 100,
+  "inspect_active_at": 101,
+  "inspect_finished_at": 120,
+  "duration_seconds": 0.16,
+  "cases": [
+    {
+      "id": "explicit-duration-pure-visual",
+      "wired_end": false,
+      "looping": false,
+      "active_at_end": false
+    },
+    {
+      "id": "preserve-authored-end-consumer",
+      "wired_end": true,
+      "looping": false,
+      "active_at_end": true
+    },
+    {
+      "id": "preserve-looping-visual",
+      "wired_end": false,
+      "looping": true,
+      "active_at_end": true
+    }
+  ]
+}

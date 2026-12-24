@@ -654,22 +654,20 @@ pub(super) fn derive_combat_voice(install: &Install) -> Result<Output> {
         if effort.is_none() && uncond.is_none() {
             continue;
         }
-        let is_bot = bot_body_set.contains(&body_guid);
         let pick = |stim: u64| -> Option<&Vec<String>> {
+            if let Some(list) = effort.and_then(|m| m.get(&stim)) {
+                if !list.is_empty() {
+                    return Some(list);
+                }
+            }
             if let Some(list) = uncond.and_then(|m| m.get(&stim)) {
                 if !list.is_empty() {
                     return Some(list);
                 }
             }
-            if !is_bot {
-                if let Some(list) = effort.and_then(|m| m.get(&stim)) {
-                    if !list.is_empty() {
-                        return Some(list);
-                    }
-                }
-            }
             None
         };
+        let is_bot = bot_body_set.contains(&body_guid);
         let mut table = JsonMap::new();
         if let Some(minor) = pick(STIMULUS_MINOR_HURT) {
             table.insert("minor".into(), make_cue(STIMULUS_MINOR_HURT, minor));

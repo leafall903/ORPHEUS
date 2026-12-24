@@ -571,9 +571,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.report_volley(key)?;
         }
         self.exit_subgraph(id, node, "m_subgraphPlug", depth + 1)?;
-        if node.class == "STU_BD02E168" {
-            self.exit_subgraph(id, node, "m_5B10D01F", depth + 1)?;
-        }
         match kind {
             StateKind::RailDrive => self.publish_rail_speed(key, node, None),
             StateKind::VoiceStimulus => {

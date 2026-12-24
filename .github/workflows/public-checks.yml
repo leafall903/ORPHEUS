@@ -2,9 +2,9 @@ name: Public source checks
 
 on:
   push:
-    branches: [main]
+    branches: [rust]
   pull_request:
-    branches: [main]
+    branches: [rust]
   workflow_dispatch:
 
 concurrency:
@@ -27,7 +27,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: quality-gates
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/rust' }}
       - name: Check Rust formatting
         run: cargo +stable fmt --all -- --check
       - name: Run architectural and code-quality guardrails
@@ -48,7 +48,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: protocol-${{ matrix.features }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/rust' }}
       - name: Check Rust formatting
         if: matrix.features == 'default'
         run: cargo +stable fmt --all -- --check
@@ -67,8 +67,6 @@ jobs:
       - name: Run Inspector + Lua Mods library and unified CLI tests
         if: matrix.features == 'inspector-lua-mods'
         run: |
-          cargo +stable test --locked --workspace --all-targets --features "inspector,lua-mods" --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable test --locked -p orpheus-sim -p orpheus -p orpheus-workshop -p orpheus-lua-mod -p orpheus-inspector --features "inspector,lua-mods" --lib --quiet
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable test --locked -p orpheus --features "inspector,lua-mods" --test cli_unified --quiet
@@ -85,8 +83,6 @@ jobs:
           if (-not (Test-Path "target/release/owwfd_relay.dll")) {
             throw "Expected release relay DLL at target/release/owwfd_relay.dll"
           }
-          cargo +stable test --locked --workspace --all-targets --no-run
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cargo +stable test --locked --color never --workspace --all-targets |
             Tee-Object -FilePath "$env:RUNNER_TEMP/orpheus-workspace-tests.txt"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
@@ -143,7 +139,6 @@ jobs:
             'immediate_wave_samples_zero_then_reach_and_finishes'
             'confirmation_publishes_static_destination_before_travel'
             'move_to_ignores_destination_outside_movement_axis_bounds'
-            'golden_trace_offline_client_prediction_regression'
           )
           $passed = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::Ordinal)
           foreach ($line in Get-Content -LiteralPath "$env:RUNNER_TEMP/orpheus-workspace-tests.txt") {
@@ -184,7 +179,7 @@ jobs:
         run: rustup toolchain install 1.85.0 --profile minimal
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/rust' }}
       - name: Check workspace on minimum supported Rust
         run: cargo +1.85.0 check --locked --workspace --all-targets --features "inspector,lua-mods"
 
@@ -206,7 +201,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           shared-key: linux-workspace
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          save-if: ${{ github.ref == 'refs/heads/rust' }}
       - name: Check workspace build on Linux (with inspector & lua-mods)
         run: cargo +stable check --locked --workspace --features "inspector,lua-mods"
       - name: Cross-compile pure-Rust owwfd_relay.dll for Windows

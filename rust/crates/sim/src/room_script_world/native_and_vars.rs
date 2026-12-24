@@ -437,20 +437,6 @@ impl RoomScriptWorld<'_> {
                 {
                     Some(sub.owner)
                 }
-                EntityRelation::Participant => {
-                    if !crate::script_expr::valid_entity(entity) {
-                        Some(0)
-                    } else if let Some(frame) = self.spatial_frame() {
-                        frame
-                            .actor_creator(entity)
-                            .or_else(|| frame.actor_owner(entity))
-                            .or(Some(entity))
-                    } else if entity == sub.entity && sub.owner != 0 {
-                        Some(sub.owner)
-                    } else {
-                        Some(entity)
-                    }
-                }
                 EntityRelation::OwningController if entity == sub.entity => Some(
                     self.world
                         .get::<super::components::AuthoredPetOwner>(self.subject)
@@ -488,20 +474,6 @@ impl RoomScriptWorld<'_> {
             // controller, which resolves through the arms below.
             EntityRelation::CreatorBody if entity == sub.entity && sub.owner != 0 => {
                 Some(sub.owner)
-            }
-            EntityRelation::Participant => {
-                if !crate::script_expr::valid_entity(entity) {
-                    Some(0)
-                } else if let Some(frame) = self.spatial_frame() {
-                    frame
-                        .actor_creator(entity)
-                        .or_else(|| frame.actor_owner(entity))
-                        .or(Some(entity))
-                } else if entity == sub.entity && sub.owner != 0 {
-                    Some(sub.owner)
-                } else {
-                    Some(entity)
-                }
             }
             EntityRelation::PossessedBody
                 if entity == sub.entity && sub.placement_graphs.contains(&site.graph) =>
