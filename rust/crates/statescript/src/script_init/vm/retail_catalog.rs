@@ -691,6 +691,7 @@ mod tests {
                     retire_after_frame: None,
                     scope: InstanceScope::Projected,
                     parent: None,
+                    source_entity: None,
                     variables: Variables::default(),
                     states: IndexMap::new(),
                     join_inputs: BTreeMap::new(),

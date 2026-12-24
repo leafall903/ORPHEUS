@@ -193,6 +193,18 @@ impl<'a> SnapshotEncoder<'a> {
             if instance.is_server_only() || selected.is_some_and(|ids| !ids.contains(&id)) {
                 continue;
             }
+            // Do not project child instances parented to `PhaseScriptList` (`STU_77E13026`),
+            // because `Family::Hits` currently encodes an empty `n = 0` hit table on the parent.
+            if let Some((parent_id, raw_state)) = instance.parent {
+                if snapshot
+                    .instances
+                    .get(&parent_id)
+                    .and_then(|parent| parent.states.get(&raw_state))
+                    .is_some_and(|st| matches!(st.kind, StateKind::PhaseScriptList))
+                {
+                    continue;
+                }
+            }
             if frozen.is_some() {
                 if let Some(prev) = reuse.and_then(|map| map.get(&id)) {
                     let timers_empty = snapshot.pending_timers.get(&id).is_none_or(Vec::is_empty);
@@ -202,6 +214,7 @@ impl<'a> SnapshotEncoder<'a> {
                         && prev.variables_revision == snapshot.variables_revision
                         && prev.graph == instance.graph
                         && prev.parent == instance.parent
+                        && prev.source_entity == instance.source_entity
                         && prev.start_ms == instance.started_at_ms()
                         && prev.events.is_empty()
                         && timers_empty
@@ -353,6 +366,7 @@ impl<'a> SnapshotEncoder<'a> {
                     graph: instance.graph,
                     start_ms: instance.started_at_ms(),
                     parent: instance.parent,
+                    source_entity: instance.source_entity,
                     variables,
                     states,
                     events,
@@ -952,6 +966,7 @@ impl<'a> SnapshotEncoder<'a> {
                     graph: instance.graph,
                     start_ms: instance.started_at_ms(),
                     parent,
+                    source_entity: instance.source_entity,
                     variables,
                     states,
                     events: Vec::new(),

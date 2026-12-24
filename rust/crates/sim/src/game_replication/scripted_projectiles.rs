@@ -457,6 +457,7 @@ mod tests {
                 graph: shot.graph,
                 start_ms: 0,
                 parent: None,
+                source_entity: None,
                 variables: Default::default(),
                 states: BTreeMap::from([(
                     shot.raw_state,
@@ -995,6 +996,7 @@ mod tests {
                 graph: shot.graph,
                 start_ms: 0,
                 parent: None,
+                source_entity: None,
                 variables: Default::default(),
                 states: BTreeMap::from([(
                     shot.raw_state,

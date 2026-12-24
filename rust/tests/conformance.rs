@@ -1514,3 +1514,63 @@ fn live_suite_cc_cleanse_and_sustain() {
         .expect("live CC, cleanse, and sustain suite failed");
     eprintln!("[CC+Cleanse+Sustain] Report written to {}", path.display());
 }
+
+#[test]
+#[ignore = "requires fresh playtest orpheus.exe and 104319 runtime (local hidden window)"]
+fn live_probe_quick_melee_freeze() {
+    const SOLDIER: u64 = 0x02E0_0000_0000_0004;
+    let mut solo = l3_client::L3SoloSession::start(20_261_224).expect("start solo L3 session");
+    let open_res = solo.probe_quick_melee(SOLDIER, l3_client::PR_DEFAULT_OPEN_SPOT);
+    eprintln!(
+        "[QuickMelee-Open] {} ({})",
+        open_res.verdict, open_res.summary
+    );
+    let debug_addr = solo.debug_addr();
+    let bot_pos = control::LockstepClient::get_rust_state(debug_addr)
+        .ok()
+        .and_then(|s| s["rooms"].as_array().cloned())
+        .into_iter()
+        .flatten()
+        .flat_map(|r| r["actors"].as_array().cloned().unwrap_or_default())
+        .find(|a| a["team"].as_u64() == Some(1) && a["health"].as_f64().unwrap_or(0.0) > 50.0)
+        .and_then(|a| {
+            let p = a["position"].as_array()?;
+            Some([
+                p[0].as_f64()? as f32,
+                p[1].as_f64()? as f32,
+                p[2].as_f64()? as f32,
+            ])
+        });
+    if let Some(bp) = bot_pos {
+        let near = [bp[0] + 1.5, bp[1], bp[2]];
+        let bot_res = solo.probe_quick_melee(SOLDIER, near);
+        eprintln!("[QuickMelee-Bot] {} ({})", bot_res.verdict, bot_res.summary);
+    } else {
+        eprintln!("[QuickMelee-Bot] SKIPPED (no enemy bot found)");
+    }
+    if let Ok(dir) = std::env::var("LOCALAPPDATA") {
+        let lp = std::path::PathBuf::from(dir)
+            .join("ORPHEUS")
+            .join("log")
+            .join("orpheus_server.log");
+        if let Ok(txt) = std::fs::read_to_string(&lp) {
+            for line in txt
+                .lines()
+                .rev()
+                .take(40)
+                .collect::<Vec<_>>()
+                .into_iter()
+                .rev()
+            {
+                if line.contains("stopped")
+                    || line.contains("fault")
+                    || line.contains("error")
+                    || line.contains("ERROR")
+                    || line.contains("WARN")
+                {
+                    eprintln!("[srvlog] {line}");
+                }
+            }
+        }
+    }
+}

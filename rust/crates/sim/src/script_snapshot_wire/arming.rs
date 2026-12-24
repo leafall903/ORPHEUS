@@ -264,6 +264,7 @@ impl ArmingEffects {
                         graph: *graph,
                         start_ms: 0,
                         parent: None,
+                        source_entity: None,
                         variables: ProjectedVariables::default(),
                         states,
                         events: Vec::new(),

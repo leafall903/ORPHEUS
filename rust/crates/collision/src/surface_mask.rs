@@ -7,6 +7,8 @@ pub const MOVER_CATEGORY: u16 = 0x18;
 pub const TEAM_0_MOVER_CATEGORY: u16 = 0x08;
 /// Team 1 mover category bit.
 pub const TEAM_1_MOVER_CATEGORY: u16 = 0x10;
+/// Breakable prop/railing collision category bit.
+pub const BREAKABLE_CATEGORY: u16 = 0x80;
 /// Triangle surface flag marking steep/non-walkable or non-ground surfaces.
 pub const NOT_GROUND: u16 = 1;
 

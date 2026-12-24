@@ -372,6 +372,7 @@ impl ProjectedSnapshot {
                 graph: graph.index,
                 start_ms: 0,
                 parent,
+                source_entity: None,
                 variables: ProjectedVariables {
                     values,
                     ..Default::default()
@@ -793,6 +794,7 @@ pub(super) struct ProjectedInstance {
     pub(super) graph: u32,
     pub(super) start_ms: u64,
     pub(super) parent: Option<(u16, u16)>,
+    pub(super) source_entity: Option<u32>,
     pub(super) variables: ProjectedVariables,
     pub(super) states: BTreeMap<u16, ProjectedState>,
     pub(super) events: Vec<ProjectedEvent>,
@@ -807,6 +809,7 @@ impl PartialEq for ProjectedInstance {
         self.graph == other.graph
             && self.start_ms == other.start_ms
             && self.parent == other.parent
+            && self.source_entity == other.source_entity
             && self.variables == other.variables
             && self.states == other.states
             && self.events == other.events

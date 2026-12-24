@@ -34,6 +34,7 @@ fn owner_volley_keeps_its_h1_stack_payload_and_native_binding() {
         graph,
         start_ms: time,
         parent: None,
+        source_entity: None,
         variables: Default::default(),
         events: Vec::new(),
         states: BTreeMap::from([
@@ -179,6 +180,7 @@ fn owner_volley_ammo_seed_does_not_pin_a_decreasing_live_clip() {
             graph,
             start_ms: time,
             parent: None,
+            source_entity: None,
             variables: Default::default(),
             events: Vec::new(),
             states: BTreeMap::from([(

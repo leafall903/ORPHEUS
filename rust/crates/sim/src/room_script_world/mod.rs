@@ -389,6 +389,11 @@ impl World for RoomScriptWorld<'_> {
         self.admits_dynamic_physics_explosion(site)
             && dynamic_definitions::apply_explosion(self.world, request)
     }
+    fn break_breakables_in_sphere(&mut self, _site: Site, center: [f64; 3], radius: f64) {
+        if let Some(frame) = self.spatial_frame() {
+            frame.break_in_sphere(center, radius);
+        }
+    }
     fn objective_route_active(&self, site: Site) -> Option<bool> {
         self.ecs_objective_route_active(site)
     }

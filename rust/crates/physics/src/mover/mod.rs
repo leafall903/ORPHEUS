@@ -1205,12 +1205,30 @@ impl Mover {
         } else {
             (displacement, [x, y, z])
         };
-        let movement = self.body.move_capsule_with_blockers(
-            displacement,
-            dt,
-            blockers.solid_walls,
-            blockers.soft_actors,
-        )?;
+        // Smash through contacted breakable railings during scripted dashes / high-speed knockback.
+        let movement = if drive.is_some() || x * x + z * z > 100.0 {
+            let _ = self.body.move_capsule_with_blockers(
+                displacement,
+                dt,
+                blockers.solid_walls,
+                blockers.soft_actors,
+            )?;
+            let _ = self.body.break_contacted_breakables();
+            self.body.teleport(start);
+            self.body.move_capsule_with_blockers(
+                displacement,
+                dt,
+                blockers.solid_walls,
+                blockers.soft_actors,
+            )?
+        } else {
+            self.body.move_capsule_with_blockers(
+                displacement,
+                dt,
+                blockers.solid_walls,
+                blockers.soft_actors,
+            )?
+        };
         let actor_contact = movement.actor_contact;
         let [mut x, mut y, mut z] = clip_velocity(velocity, movement.planes).map(f64::from);
         let tether_liftoff =

@@ -391,6 +391,8 @@ pub struct Instance {
     pub layout: Layout,
     /// Parent instance and raw state index.
     pub parent: Option<(u16, u16)>,
+    /// External caster/source entity when mounted onto another actor.
+    pub source_entity: Option<u32>,
     pub presence: BTreeMap<usize, Value>,
     pub variables: Variables,
     /// Owner entries contain the payload after the active bit. Remote entries
@@ -404,6 +406,7 @@ impl Instance {
             id,
             layout,
             parent,
+            source_entity: None,
             presence: BTreeMap::new(),
             variables: Variables::new(),
             states: BTreeMap::new(),
@@ -416,8 +419,23 @@ pub fn write_descriptor(
     graph: u16,
     parent: Option<(u16, u16)>,
 ) -> Result<(), WireError> {
+    write_descriptor_with_source(out, graph, None, parent)
+}
+
+pub fn write_descriptor_with_source(
+    out: &mut BitWriter,
+    graph: u16,
+    source_entity: Option<u32>,
+    parent: Option<(u16, u16)>,
+) -> Result<(), WireError> {
     out.bits(u64::from(graph), 16)?;
-    out.bits(0, 2)?; // this entity, flag clear
+    if let Some(source) = source_entity {
+        out.bit(true); // external entity
+        out.entity_id(Some(source));
+    } else {
+        out.bit(false); // this entity
+    }
+    out.bit(false); // flag clear
     out.bit(parent.is_some());
     if let Some((parent, state)) = parent {
         out.w_var(u32::from(parent));
@@ -673,7 +691,12 @@ fn full_frame(
         }
         out.w_u16(instance.id - last);
         last = instance.id;
-        write_descriptor(&mut out, instance.layout.graph, instance.parent)?;
+        write_descriptor_with_source(
+            &mut out,
+            instance.layout.graph,
+            instance.source_entity,
+            instance.parent,
+        )?;
     }
     out.w_u16(0);
     if owner {
@@ -921,5 +944,21 @@ mod tests {
             write_value(&mut bits, &Value::Integer(i64::MAX), ValueEncoding::Compact),
             Err(WireError::InvalidValue)
         );
+    }
+
+    #[test]
+    fn write_descriptor_with_source_encodes_external_caster_entity() {
+        let mut out = BitWriter::new();
+        let caster = 0xA000_0105_u32;
+        write_descriptor_with_source(&mut out, 0x011A, Some(caster), None).unwrap();
+        let mut reader =
+            orpheus_wire::bits::BitReader::with_range(out.as_bytes(), 0, out.bit_len()).unwrap();
+        assert_eq!(reader.bits(16).unwrap(), 0x011A);
+        assert!(reader.bit().unwrap(), "other_entity bit must be set");
+        assert_eq!(reader.entity_id().unwrap(), Some(caster));
+        assert!(!reader.bit().unwrap(), "flag bit must be clear");
+        assert!(!reader.bit().unwrap(), "has_parent bit must be clear");
+        assert!(!reader.bit().unwrap(), "has_references bit must be clear");
+        assert_eq!(reader.left(), 0);
     }
 }

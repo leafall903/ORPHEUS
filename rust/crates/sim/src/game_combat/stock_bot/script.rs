@@ -550,8 +550,28 @@ impl StockBotScript {
                     params,
                 )? > 0
                 {
+                    let attacker_is_player = self
+                        .ecs
+                        .resource::<ScriptEnvResource>()
+                        .spatial_frame
+                        .as_deref()
+                        .is_some_and(|frame| {
+                            frame.actor_controller(source.killer).unwrap_or(0) != 0
+                        });
+                    let req_before = self
+                        .ecs
+                        .get::<ScriptRequestsOutboxComponent>(self.subject)
+                        .map_or(0, |outbox| outbox.script_requests.len());
                     let mut host = RoomScriptWorld::new(&mut self.ecs, self.subject);
                     self.component.run_now(&mut host)?;
+                    if !attacker_is_player {
+                        if let Some(mut outbox) = self
+                            .ecs
+                            .get_mut::<ScriptRequestsOutboxComponent>(self.subject)
+                        {
+                            outbox.script_requests.drop_cues_since(req_before);
+                        }
+                    }
                 }
             }
             Ok(())

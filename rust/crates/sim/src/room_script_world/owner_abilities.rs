@@ -176,11 +176,14 @@ impl RoomScriptWorld<'_> {
             pose.position[2],
         ]);
         let dir = direction_for_angles(pose.movement.yaw, pose.movement.pitch);
-        let reach = 35.0;
+        let reach = 15.0;
         let vm_frame = pose.movement.frame.unwrap_or(0);
         let probe = match frame.ray_cast(site, vm_frame, origin, dir, reach).flatten() {
             Some(hit) => {
-                let backoff = if hit.normal[1] < 0.5 { 0.95 } else { 0.35 };
+                if hit.normal[1] >= 0.65 {
+                    return LandingSelection::Point(hit.point);
+                }
+                let backoff = 0.95;
                 [
                     hit.point[0] + hit.normal[0] * backoff,
                     hit.point[1] + hit.normal[1] * backoff,
@@ -194,9 +197,11 @@ impl RoomScriptWorld<'_> {
             .ray_cast(site, vm_frame, down_origin, [0.0, -1.0, 0.0], 25.0)
             .flatten()
         {
-            return LandingSelection::Point(floor.point);
+            if floor.normal[1] >= 0.65 {
+                return LandingSelection::Point(floor.point);
+            }
         }
-        LandingSelection::Point(probe)
+        LandingSelection::Invalid
     }
 
     pub(super) fn owner_view_targets(

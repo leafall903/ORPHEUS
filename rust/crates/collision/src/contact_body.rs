@@ -88,6 +88,41 @@ impl CharacterBody {
         self.breakables.as_deref()
     }
 
+    /// Mark all breakable placements currently overlapping/contacted by this capsule
+    /// as broken and drop their cached contacts/pairs immediately.
+    pub fn break_contacted_breakables(&mut self) -> usize {
+        let Some(breakables) = self.breakables.as_deref() else {
+            return 0;
+        };
+        let mut newly_broken = Vec::new();
+        for (id, _) in &self.contacts {
+            if let Some(placement) = self.world.shape(*id).and_then(|s| s.breakable_placement()) {
+                if !breakables.is_broken(placement) {
+                    newly_broken.push(placement);
+                }
+            }
+        }
+        let broken = newly_broken.len();
+        if broken > 0 {
+            for placement in newly_broken {
+                breakables.mark_broken(placement);
+            }
+            self.contacts.retain(|(id, _)| {
+                self.world
+                    .shape(*id)
+                    .and_then(|s| s.breakable_placement())
+                    .is_none_or(|p| !breakables.is_broken(p))
+            });
+            self.pairs.retain(|id| {
+                self.world
+                    .shape(*id)
+                    .and_then(|s| s.breakable_placement())
+                    .is_none_or(|p| !breakables.is_broken(p))
+            });
+        }
+        broken
+    }
+
     pub fn set_contact_layer(&mut self, world: Arc<ContactWorld>) {
         if Arc::ptr_eq(&self.world, &world) {
             return;

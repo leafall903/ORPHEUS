@@ -134,7 +134,7 @@ impl Vm<'_, '_, '_> {
                         origin[1] + direction[1] * h.distance,
                         origin[2] + direction[2] * h.distance,
                     ];
-                    if h.normal[1] >= 0.5 {
+                    if h.normal[1] >= 0.65 {
                         (true, p, h.normal)
                     } else {
                         let down_origin = [
@@ -158,7 +158,7 @@ impl Vm<'_, '_, '_> {
                                 down_origin[1] - floor.distance,
                                 down_origin[2],
                             ];
-                            (floor.normal[1] >= 0.5, fp, floor.normal)
+                            (floor.normal[1] >= 0.65, fp, floor.normal)
                         } else {
                             (false, p, h.normal)
                         }
@@ -185,16 +185,10 @@ impl Vm<'_, '_, '_> {
                             down_origin[1] - floor.distance,
                             down_origin[2],
                         ];
-                        (floor.normal[1] >= 0.5, fp, floor.normal)
+                        (floor.normal[1] >= 0.65, fp, floor.normal)
                     } else {
-                        let p = [
-                            origin[0] + direction[0] * range,
-                            self.world
-                                .position(site.entity)
-                                .map_or(origin[1], |pos| pos[1]),
-                            origin[2] + direction[2] * range,
-                        ];
-                        (true, p, [0.0, 1.0, 0.0])
+                        let p = self.world.position(site.entity).unwrap_or(origin);
+                        (false, p, [0.0, 1.0, 0.0])
                     }
                 };
                 for (fname, val) in [

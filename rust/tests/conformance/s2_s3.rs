@@ -241,7 +241,13 @@ impl StateScriptWireDecoder {
             };
             if descriptor {
                 let graph = reader.bits(16).map_err(|e| format!("graph idx: {e}"))? as u32;
-                let _kind = reader.bits(2).map_err(|e| format!("graph kind: {e}"))?;
+                let other_entity = reader.bit().map_err(|e| format!("other entity: {e}"))?;
+                if other_entity {
+                    let _ = reader
+                        .entity_id()
+                        .map_err(|e| format!("source entity: {e}"))?;
+                }
+                let _flag = reader.bit().map_err(|e| format!("graph flag: {e}"))?;
                 if reader.bit().map_err(|e| format!("has parent: {e}"))? {
                     let _ = reader.w_var().map_err(|e| format!("parent inst: {e}"))?;
                     let _ = reader.w_var().map_err(|e| format!("parent state: {e}"))?;

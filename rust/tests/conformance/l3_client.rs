@@ -14,8 +14,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use orpheus_launcher::p5_input::{
-    SC_A, SC_D, SC_E, SC_H, SC_LSHIFT, SC_Q, SC_W, VK_A, VK_D, VK_E, VK_H, VK_Q, VK_SHIFT, VK_W,
-    WindowInputGuard, hide_process_window,
+    SC_A, SC_D, SC_E, SC_H, SC_LSHIFT, SC_Q, SC_V, SC_W, VK_A, VK_D, VK_E, VK_H, VK_Q, VK_SHIFT,
+    VK_V, VK_W, WindowInputGuard, hide_process_window,
 };
 use orpheus_launcher::p5_sampler::{
     PeFingerprint, ProcessModuleInfo, ReadOnlyProcessSampler, find_process_module,
@@ -991,6 +991,84 @@ impl L3SoloSession {
             sum.aligned_o4.mean_err_cm,
             sum.aligned_o4.max_err_cm
         ))
+    }
+
+    pub fn probe_quick_melee(&mut self, hero_guid: u64, start_pos: [f32; 3]) -> L3Result {
+        if let Err(e) = self.ensure_hero(hero_guid) {
+            return L3Result::fail("SETUP_FAILED", format!("SETUP_FAILED: {e}"));
+        }
+        let debug_addr = self.sess().debug_addr;
+        let mut v_sent = false;
+        let mut w_sent = false;
+        let cands = self.active_trace_addrs();
+        let trace = match record_closed_loop_trace_with_opts(
+            self.sess(),
+            &cands,
+            start_pos,
+            None,
+            true,
+            1300,
+            |ms, g| {
+                tap_key_once(g, ms, 120, 220, VK_V, SC_V, &mut v_sent);
+                tap_key_once(g, ms, 450, 1000, VK_W, SC_W, &mut w_sent);
+            },
+        ) {
+            Ok(t) => t,
+            Err(e) => return L3Result::fail("SETUP_FAILED", format!("SETUP_FAILED trace: {e}")),
+        };
+        let alive = self.is_client_alive();
+        let faults = LockstepClient::get_rust_state(debug_addr)
+            .ok()
+            .and_then(|s| s.get("faults").cloned())
+            .unwrap_or(serde_json::Value::Null);
+        if !alive {
+            return L3Result::fail(
+                "CLIENT_USABILITY_FAIL",
+                format!("CLIENT_DEAD after quick melee faults={faults}"),
+            );
+        }
+        if let Err(e) = self.ensure_pred_after_trace() {
+            return L3Result::fail("SETUP_FAILED", format!("SETUP_FAILED: {e}"));
+        }
+        let sum = evaluate_trace_against_pred(
+            &trace,
+            &self.pred_addrs,
+            self.fp.time_date_stamp,
+            self.fp.size_of_image,
+        );
+        if sum.aligned_o4.matched_samples < MIN_MATCHED_SAMPLES {
+            return L3Result::fail(
+                "SETUP_FAILED",
+                format!(
+                    "SETUP_FAILED matched={} (<{MIN_MATCHED_SAMPLES}) faults={faults}",
+                    sum.aligned_o4.matched_samples
+                ),
+            );
+        }
+        if sum.server_xz < 1.5 || sum.client_xz < 1.5 {
+            return L3Result::fail(
+                "CLIENT_USABILITY_FAIL",
+                format!(
+                    "MELEE_LOCKED_INPUT srv_xz={:.2}m cli_xz={:.2}m matched={} mean={:.1}cm faults={faults}",
+                    sum.server_xz,
+                    sum.client_xz,
+                    sum.aligned_o4.matched_samples,
+                    sum.aligned_o4.mean_err_cm
+                ),
+            );
+        }
+        L3Result::pass(format!(
+            "melee_alive=true srv_xz={:.2}m cli_xz={:.2}m matched={} mean={:.1}cm max={:.1}cm faults={faults}",
+            sum.server_xz,
+            sum.client_xz,
+            sum.aligned_o4.matched_samples,
+            sum.aligned_o4.mean_err_cm,
+            sum.aligned_o4.max_err_cm
+        ))
+    }
+
+    pub fn debug_addr(&self) -> SocketAddrV4 {
+        self.sess().debug_addr
     }
 }
 

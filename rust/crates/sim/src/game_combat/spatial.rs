@@ -605,6 +605,20 @@ impl RoomSpatialFrame {
         )
     }
 
+    pub(crate) fn break_in_sphere(&self, centre: Vec3, radius: f64) {
+        if !centre.into_iter().all(f64::is_finite) || !radius.is_finite() || radius <= 0.0 {
+            return;
+        }
+        if let Some(breakables) = self.breakables.as_deref() {
+            for placement in self
+                .ground
+                .breakables_in_sphere(centre, radius, Some(breakables))
+            {
+                breakables.mark_broken(placement);
+            }
+        }
+    }
+
     pub(crate) fn hostile_contact_targets(
         &self,
         source: u32,
@@ -621,14 +635,7 @@ impl RoomSpatialFrame {
         {
             return None;
         }
-        if let Some(breakables) = self.breakables.as_deref() {
-            for placement in self
-                .ground
-                .breakables_in_sphere(centre, radius, Some(breakables))
-            {
-                breakables.mark_broken(placement);
-            }
-        }
+        self.break_in_sphere(centre, radius);
         let mut targets = Vec::new();
         for candidate in &self.candidates {
             if candidate.entity == source.entity
@@ -858,7 +865,13 @@ impl RoomSpatialFrame {
         category: u16,
     ) -> Option<Option<crate::script_expr::SpatialRayHit>> {
         self.ground
-            .checked_cast_ray(origin, direction, max_distance, category)
+            .checked_cast_ray_with_breakables(
+                origin,
+                direction,
+                max_distance,
+                category,
+                self.breakables.as_deref(),
+            )
             .map(|hit| {
                 hit.map(|hit| crate::script_expr::SpatialRayHit {
                     distance: hit.distance,

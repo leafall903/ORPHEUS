@@ -325,7 +325,20 @@ impl PatrolCollision {
         self.body.teleport(start);
         let delta = sub(standing_origin(to, self.lift), start);
         let mut clip = None;
-        let movement = if self.trace.is_some() {
+        let movement = if velocity_after_contacts.is_some() {
+            let _ = self
+                .body
+                .move_capsule_against(delta, dt as f32, actor_capsules);
+            let _ = self.body.break_contacted_breakables();
+            self.body.teleport(start);
+            if self.trace.is_some() {
+                self.body
+                    .move_capsule_against_traced(delta, dt as f32, actor_capsules, &mut clip)
+            } else {
+                self.body
+                    .move_capsule_against(delta, dt as f32, actor_capsules)
+            }
+        } else if self.trace.is_some() {
             self.body
                 .move_capsule_against_traced(delta, dt as f32, actor_capsules, &mut clip)
         } else {

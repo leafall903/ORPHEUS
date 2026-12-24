@@ -282,6 +282,7 @@ fn non_conflicting_actions_batch_up_to_16_per_delta_and_respect_late_join_floor(
         std::sync::Arc::new(ProjectedInstance {
             graph: 1,
             parent: None,
+            source_entity: None,
             start_ms: 0,
             states: Default::default(),
             variables: Default::default(),

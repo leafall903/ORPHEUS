@@ -623,7 +623,11 @@ impl RoomScriptWorld<'_> {
         let Some(generation) = frame.actor_identity(speaker) else {
             return;
         };
-        let tick = self.pose().and_then(|p| p.movement.frame).unwrap_or(0);
+        let tick = self
+            .pose()
+            .and_then(|p| p.movement.frame)
+            .filter(|&f| f > 0)
+            .unwrap_or_else(|| self.env().frame);
         let cooldown_key = (criterion, generation);
         if tick > 0
             && self.subject_comp().is_some_and(|sub| {

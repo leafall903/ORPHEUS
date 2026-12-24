@@ -30,7 +30,10 @@ impl IdentityReader {
 
     fn descriptor(reader: &mut BitReader<'_>) -> Descriptor {
         let graph = reader.bits(16).unwrap() as u32;
-        assert_eq!(reader.bits(2).unwrap(), 0);
+        if reader.bit().unwrap() {
+            let _source = reader.entity_id().unwrap();
+        }
+        assert!(!reader.bit().unwrap());
         let parent = reader.bit().unwrap().then(|| {
             (
                 u16::try_from(reader.w_var().unwrap()).unwrap(),

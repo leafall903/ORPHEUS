@@ -601,6 +601,8 @@ pub struct Instance {
     pub(super) scope: InstanceScope,
     /// Parent instance and raw state index, as carried on the wire.
     pub parent: Option<(u16, u16)>,
+    /// External caster/source entity when mounted onto another actor (Component 51 descriptor).
+    pub source_entity: Option<u32>,
     pub variables: Variables,
     pub states: IndexMap<u16, State>,
     pub(super) join_inputs: BTreeMap<u16, HashSet<(u16, String)>>,

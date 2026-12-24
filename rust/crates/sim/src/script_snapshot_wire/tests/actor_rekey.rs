@@ -27,6 +27,7 @@ fn baseline() -> ProjectedSnapshot {
         graph: VOLLEY_GRAPH,
         start_ms: 7,
         parent: None,
+        source_entity: None,
         variables: ProjectedVariables {
             values: Variables::from([
                 (SENDER_VARIABLE, Value::Entity(CREATOR)),

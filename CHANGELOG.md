@@ -4,6 +4,20 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+## v0.2.2 (2026-12-24)
+
+### Bug Fixes / 问题修复
+- **Quick Melee hit replication & breakable cone (`0x0043`):** Stopped projecting orphaned child instances parented to `StateKind::PhaseScriptList` (`STU_77E13026`, whose `Family::Hits` encodes `n = 0`) to prevent client/server state desync on hit; wired `STU_B5C87F3D` (`begin_spatial_query`) and `begin_physics_explosion` to break static map breakables via `break_breakables_in_sphere`, and made `RoomSpatialFrame::profiled_static_ray` respect `BreakableState`.
+- **Training bot voice spam (`StockBotScript`):** `ecs_queue_actor_voice_with_audience` now falls back to `self.env().frame` when `pose.movement.frame` is absent/zero so bots enforce the 90-tick voice cooldown; `StockBotScript::on_damage` suppresses bot-vs-bot pain criterion voice cues to human players.
+- **Breakable railings, Doomfist Seismic Slam (`E`), & Rocket Punch (`RMB`) wall-slam:** Added `BREAKABLE_CATEGORY` (`0x80`), `walkable_ground_with_breakables`, and `CharacterBody::break_contacted_breakables`; dashes and high-speed knockback now smash through breakable railings and re-solve movement cleanly. Capped `owner_select_landing` default reach to `15.0m` with `normal[1] >= 0.65` and `LandingSelection::Invalid` on miss; fixed `PlacementCast` to stop validating mid-air misses; stopped Seismic Slam horizontal drive upon reaching its target; lowered `STU_FBFF5DE7` wall-slam probe to `+0.8m` and step-over check to `+0.55m`.
+- **Winston Tesla Cannon (`Graph 282`) team VFX:** Propagated `source_entity` from `Vm::create` through `ProjectedInstance` and `script_wire::write_descriptor_with_source` (encoding the Component 51 `other_entity = 1` + `entity_id` descriptor bits), fixing hostile-recipient status beams/effects rendering with the target's enemy-team color. Updated test/conformance decoders and added round-trip unit test coverage.
+
+### 中文更新说明（v0.2.2）
+- **近战命中同步与破坏物破坏（`0x0043`）：** 过滤挂载在 `STU_77E13026`（`StateKind::PhaseScriptList`）下的孤儿子实例，避免命中时客户端状态脱同步；接入 `STU_B5C87F3D` 近战锥与 `begin_physics_explosion` 的 `break_breakables_in_sphere` 破坏逻辑，并修正 `profiled_static_ray` 尊重 `BreakableState`。
+- **训练机器人语音刷屏：** `ecs_queue_actor_voice_with_audience` 在 `pose.movement.frame` 为空时回退至 `self.env().frame` 恢复 90-tick 语音冷却；`StockBotScript::on_damage` 丢弃非玩家攻击者触发的语音提示，消除靶场机器人互射循环喊叫。
+- **可破坏栏杆、末日铁拳 `E` 距离与右键撞墙：** 新增 `BREAKABLE_CATEGORY`（`0x80`）、`walkable_ground_with_breakables` 和 `CharacterBody::break_contacted_breakables`，冲刺与高速击退可穿碎栏杆并重算位移；收窄 `owner_select_landing` 默认距离至 `15.0m`（无合法地面返回 `Invalid`）、修复 `PlacementCast` 误判空中未命中为有效、`E` 抵达目标后停止水平驱动，并将 `STU_FBFF5DE7` 撞墙探测/跨步高度调整至 `+0.8m` / `+0.55m`。
+- **温斯顿左键（`Graph 282`）敌方特效修复：** 在 `Vm::create` → `ProjectedInstance` → `write_descriptor_with_source` 中下发 Component 51 外部施法者实体 ID，修复附着在敌人身上的电弧与受击特效误用敌方配色的问题，并补充回环单元测试。
+
 ## v0.2.1 (2026-12-24)
 
 ### Bug Fixes / 问题修复

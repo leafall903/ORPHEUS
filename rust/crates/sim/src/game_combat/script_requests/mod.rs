@@ -1163,6 +1163,19 @@ impl RoomScriptRequests {
         }
     }
 
+    pub(in crate::game_combat) fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    pub(in crate::game_combat) fn drop_cues_since(&mut self, index: usize) {
+        let mut cursor = 0;
+        self.0.retain(|req| {
+            let keep = cursor < index || !matches!(req.effect, ScriptEffect::Cue(..));
+            cursor += 1;
+            keep
+        });
+    }
+
     pub fn take(&mut self) -> Vec<RoomScriptRequest> {
         std::mem::take(&mut self.0)
     }

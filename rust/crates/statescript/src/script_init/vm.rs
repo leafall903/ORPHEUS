@@ -188,6 +188,19 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 self.machine.node_scopes.insert(id, nodes);
             }
         }
+        let source_entity = if parent.is_none() {
+            match variables.get(&SCRIPT_SOURCE) {
+                Some(Value::Entity(source))
+                    if *source != self.machine.snapshot.entity
+                        && script_expr::valid_entity(*source) =>
+                {
+                    Some(*source)
+                }
+                _ => None,
+            }
+        } else {
+            None
+        };
         self.machine.snapshot_dirty = true;
         self.machine.snapshot.instances.insert(
             id,
@@ -199,6 +212,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .then(|| self.machine.frame.saturating_add(1)),
                 scope,
                 parent,
+                source_entity,
                 variables: if apply_schema {
                     Variables::new()
                 } else {

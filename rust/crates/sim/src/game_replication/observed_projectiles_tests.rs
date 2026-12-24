@@ -40,6 +40,7 @@ fn project(input: &Input, activation: u16) -> ProjectedSnapshot {
                 graph: input.graph,
                 start_ms,
                 parent: None,
+                source_entity: None,
                 variables: Default::default(),
                 states: BTreeMap::from([(
                     input.state,

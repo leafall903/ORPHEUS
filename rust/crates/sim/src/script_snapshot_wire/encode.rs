@@ -410,6 +410,7 @@ impl<'a> SnapshotEncoder<'a> {
             graph: graph.index,
             start_ms: 0,
             parent: None,
+            source_entity: None,
             variables: ProjectedVariables::default(),
             states: BTreeMap::new(),
             events: Vec::new(),
@@ -473,6 +474,7 @@ impl<'a> SnapshotEncoder<'a> {
         for (&id, instance) in &snapshot.instances {
             let graph = self.graph(id, instance.graph)?;
             let mut wire = Instance::new(id, Layout::try_from(graph)?, instance.parent);
+            wire.source_entity = instance.source_entity;
             wire.variables = instance.variables.values.clone();
             for (slot, (_, var)) in graph.presence_vars().enumerate() {
                 if let Some(value) = var.0.and_then(|var| wire.variables.swap_remove(&var)) {
@@ -809,7 +811,12 @@ impl<'a> SnapshotEncoder<'a> {
                 if instance.descriptor {
                     let graph = u16::try_from(current.graph)
                         .map_err(|_| WireError::GraphIndex(current.graph))?;
-                    script_wire::write_descriptor(&mut body, graph, current.parent)?;
+                    script_wire::write_descriptor_with_source(
+                        &mut body,
+                        graph,
+                        current.source_entity,
+                        current.parent,
+                    )?;
                 }
             }
         }

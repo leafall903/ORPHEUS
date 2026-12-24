@@ -31,11 +31,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         // `STU_B5C87F3D` (shared Quick Melee `0043:24` breakable cone) uses `m_C33731A1`
         // as an INPUT variable (damage = var[476] = 30), NOT an output array! Overwriting
         // `m_C33731A1` with `Value::Array` corrupted `var[476]` and crashed `0043:10`.
-        if node.class != "STU_B5C87F3D" {
-            if let Ok(Some(out_var)) = script_expr::lvalue(field(&node.fields, "m_C33731A1")) {
-                let val = Value::Array(targets.into_iter().map(Value::Entity).collect());
-                self.write(source_key(id, out_var), val)?;
-            }
+        if node.class == "STU_B5C87F3D" {
+            self.world.break_breakables_in_sphere(site, center, radius);
+        } else if let Ok(Some(out_var)) = script_expr::lvalue(field(&node.fields, "m_C33731A1")) {
+            let val = Value::Array(targets.into_iter().map(Value::Entity).collect());
+            self.write(source_key(id, out_var), val)?;
         }
         Ok(())
     }
@@ -48,6 +48,19 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Result<(), InitFault> {
         let id = key.instance;
         let site = self.site(id, node);
+        let radius_hint = self
+            .evaluate(id, node, field(&node.fields, "m_radius"), None)
+            .and_then(pool_number)
+            .filter(|r| r.is_finite() && *r > 0.0)
+            .unwrap_or(4.0)
+            .clamp(0.25, 40.0);
+        if let Some(c) = match self.evaluate(id, node, field(&node.fields, "m_position"), None) {
+            Some(Value::Vector(v)) if v.iter().all(|c| c.is_finite()) => Some(v),
+            Some(Value::Entity(e)) if script_expr::valid_entity(e) => self.world.position(e),
+            _ => self.world.position(site.entity),
+        } {
+            self.world.break_breakables_in_sphere(site, c, radius_hint);
+        }
         // Static room geometry has no dynamic rigid bodies. Actor knockback is
         // authored separately through ModifyHealth on the same landing.
         if self.world.has_dynamic_map_rigid_bodies(site) == Some(false) {
@@ -708,7 +721,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     let hlen = fwd[0].hypot(fwd[2]);
                     if hlen > 1e-4 {
                         let unit = [fwd[0] / hlen, 0.0, fwd[2] / hlen];
-                        let origin = [pos[0], pos[1] + 1.0, pos[2]];
+                        let origin = [pos[0], pos[1] + 0.8, pos[2]];
                         if let Some(Some(hit)) = self.world.spatial_ray_cast(
                             site,
                             self.machine.frame,
@@ -721,7 +734,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                                 let cos_inc =
                                     -(unit[0] * hit.normal[0] + unit[2] * hit.normal[2]) / nhlen;
                                 if cos_inc >= max_angle_deg.to_radians().cos() {
-                                    let upper_origin = [pos[0], pos[1] + 1.55, pos[2]];
+                                    // Low curbs (<= 0.55m) are stepped over; taller walls/obstacles
+                                    // trigger wall-slam.
+                                    let upper_origin = [pos[0], pos[1] + 0.55, pos[2]];
                                     let step_clear = self
                                         .world
                                         .spatial_ray_cast(
@@ -808,6 +823,10 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         _ => None,
                     };
                 let pos = self.world.position(site.entity);
+                let target_dist = target_pt
+                    .zip(pos)
+                    .map(|(dst, src)| (dst[0] - src[0]).hypot(dst[2] - src[2]));
+                let reached_target = target_dist.is_some_and(|d| d <= 0.75);
                 let dir = target_pt
                     .zip(pos)
                     .and_then(|(dst, src)| {
@@ -823,10 +842,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 let _ = self.world.apply_velocity_ops(
                     site,
                     self.machine.frame,
-                    &[crate::script_init::VelocityOp::SetHorizontalVector([
-                        dir[0] / hlen * 14.5,
-                        dir[2] / hlen * 14.5,
-                    ])],
+                    &[crate::script_init::VelocityOp::SetHorizontalVector(
+                        if reached_target {
+                            [0.0, 0.0]
+                        } else {
+                            [dir[0] / hlen * 14.5, dir[2] / hlen * 14.5]
+                        },
+                    )],
                 );
                 let started_ms = self
                     .state(key)
@@ -848,7 +870,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                             .flatten()
                             .is_some()
                     });
-                if (elapsed_ms >= 112 && grounded_now) || elapsed_ms >= 1400 {
+                if (elapsed_ms >= 112 && (grounded_now || reached_target)) || elapsed_ms >= 1400 {
                     let _ = self.world.apply_velocity_ops(
                         site,
                         self.machine.frame,

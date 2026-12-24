@@ -84,6 +84,7 @@ fn delayed_spray_reports_require_a_recent_owner_transmission() {
             graph: history["graph"].as_u64().unwrap() as u32,
             start_ms,
             parent: None,
+            source_entity: None,
             variables: Default::default(),
             states: BTreeMap::from([(
                 raw,

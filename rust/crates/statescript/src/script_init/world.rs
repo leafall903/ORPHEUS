@@ -260,6 +260,7 @@ pub trait World {
     fn apply_physics_explosion(&mut self, _site: Site, _request: PhysicsExplosion) -> bool {
         false
     }
+    fn break_breakables_in_sphere(&mut self, _site: Site, _center: [f64; 3], _radius: f64) {}
 
     fn summoner_beam_damage(&mut self, _site: Site, _target: u32, _amount: f64) -> bool {
         false

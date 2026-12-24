@@ -304,6 +304,30 @@ impl TriangleIndex {
         min_normal_y: f64,
         excluded_surface: u16,
     ) -> Option<GroundHit> {
+        self.walkable_ground_with_breakables(
+            x,
+            z,
+            top,
+            bottom,
+            category,
+            min_normal_y,
+            excluded_surface,
+            None,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn walkable_ground_with_breakables(
+        &self,
+        x: f64,
+        z: f64,
+        top: f64,
+        bottom: f64,
+        category: u16,
+        min_normal_y: f64,
+        excluded_surface: u16,
+        breakables: Option<&BreakableState>,
+    ) -> Option<GroundHit> {
         self.ground_filtered(
             x,
             z,
@@ -312,7 +336,7 @@ impl TriangleIndex {
             category,
             min_normal_y.max(RAY_EPSILON),
             excluded_surface,
-            None,
+            breakables,
         )
     }
 
