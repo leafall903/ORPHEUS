@@ -321,6 +321,7 @@ pub(in crate::script_init) fn is_owner_movement_sampler(node: &Node) -> bool {
     node.is_networked()
         && node.remote == -1
         && [
+            "m_entity",
             "m_A10CC74B",
             "m_0B1AA8CA",
             "m_4F8F2F3F",

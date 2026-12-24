@@ -1,0 +1,9 @@
+{
+  "schema": "orpheus.behavior.authored-barrier-absorption.v1",
+  "scope": "Rust prepared retail replay using synthetic normal inputs on a controlled room setup",
+  "two_hit_energy": 8.0,
+  "broken_barrier_peak": 40.0,
+  "cap_seed": 98.0,
+  "maximum_energy": 100.0,
+  "single_rocket_energy": 16.0
+}

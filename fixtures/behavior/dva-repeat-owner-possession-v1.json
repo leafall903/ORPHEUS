@@ -1,0 +1,6 @@
+{
+  "schema": "orpheus.behavior.dva-repeat-owner-possession.v1",
+  "cockpit_warmup": 110,
+  "max_phase": 280,
+  "aim": [4100, 2200]
+}

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "case_id": "remote-contact-deployment.synthetic.v1",
+  "description": "A landed device waits for secondary input. A separate armed trap catches one enemy.",
+  "input": {"remote_throw": 151, "secondary": 246, "trap_throw": 302, "enter": 415, "health": 200},
+  "expected": {"before_secondary": 200, "after_secondary": 80, "after_contact": 120, "root_active_at": 480}
+}

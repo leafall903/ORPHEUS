@@ -1,0 +1,39 @@
+{
+  "runtime": "1.74.0.0.104319",
+  "scope": "server-only event admission and ordered receiver delivery",
+  "health": {
+    "damage_contributor_credit": 15.0,
+    "damage_contributor_final_blow": false,
+    "pure_support_gets_effect": false,
+    "settled_before_lethal": 512,
+    "burst_pattern": "alternating one damage and one healing against a separate bot by the eventual shooter",
+    "expected": "ordinary callbacks stay in FIFO order; one lethal callback retains the original target",
+    "pellet_boundary": "a two-pellet salvo has the same one-event result on either side of the queue high-water mark",
+    "host_burst": {
+      "notice_count": 1001,
+      "first_update_delivered": 64,
+      "last_notice_is_lethal": true,
+      "old_life_pending_notices": "discard"
+    }
+  },
+  "combat_ui": {
+    "incoming_transient": 300,
+    "expected": "new transient notices cannot evict a queued elimination; admission after the victim ACK sends one notification"
+  },
+  "objective_speech": {
+    "timeline": "hybrid active, stage 0 to 1, then overtime within stage 1",
+    "expected_order": [
+      "point captured",
+      "escort objective",
+      "overtime"
+    ],
+    "unsent_lines_on_scope_change": "discard"
+  },
+  "terminal_summon": {
+    "initial_target_hp": 100,
+    "admitted_damage": 25,
+    "current_target_hp_after_tick": 75,
+    "replacement_target_hp_after_tick": 100,
+    "retires": 1
+  }
+}

@@ -1,0 +1,147 @@
+{
+  "schema_version": 1,
+  "tier": "tier4_core_world",
+  "description": "[LEGACY V1 SMOKE-ONLY CORPUS — NON-PASS] 28 full-game scenarios across Practice Range bots/headshots, H-key hero swap, railings/breakables/occlusion, voices (27500), animations/StateScript, entities (OP_CREATE/OP_DESTROY), and core movement/economy/lobby mechanics.",
+  "checks": [
+    {
+      "id": "pr_bot_headshot_zone_vs_bodyshot",
+      "category": "pr_bot",
+      "description": "Aiming Cassidy at Training Bot torso gives critical=false (~70 dmg); aiming at bot head sphere gives critical=true (~140 dmg) and headshot audio cue 27500."
+    },
+    {
+      "id": "pr_bot_non_crit_weapon_on_head",
+      "category": "pr_bot",
+      "description": "Firing non-crit weapon (e.g. Pharah rocket / Ana rifle) at Training Bot head gives critical=false."
+    },
+    {
+      "id": "pr_bot_kill_elim_feed_and_respawn",
+      "category": "pr_bot",
+      "description": "Killing a Training Bot emits Hit(killed=true, 25001), Elimination(25005), bot death voice(27500), and respawns the bot with full HP after ~3s."
+    },
+    {
+      "id": "pr_bot_patrol_movement",
+      "category": "pr_bot",
+      "description": "Moving Training Bots in Practice Range advance along their patrol route via world movement updates."
+    },
+    {
+      "id": "pr_bot_multikill_announcer_voice",
+      "category": "pr_bot",
+      "description": "Eliminating 2+ Training Bots within the multikill window triggers announcer multikill voice cue (27500)."
+    },
+    {
+      "id": "pr_friendly_bot_heal_feedback",
+      "category": "pr_bot",
+      "description": "Healing a damaged allied Training Bot in Practice Range emits HealConfirm(25002) and HealEvent(25003)."
+    },
+    {
+      "id": "pr_hero_swap_inside_spawn_room",
+      "category": "pr_hero_swap",
+      "description": "Opening hero select (H) inside spawn room and picking a new hero updates comp 44 possessed body, comp 51 max HP, and plays opening hero voice (27500)."
+    },
+    {
+      "id": "pr_hero_swap_blocked_outside_spawn_room",
+      "category": "pr_hero_swap",
+      "description": "Walking outside the spawn room and sending PICK_HERO fails closed: hero body and max HP remain unchanged."
+    },
+    {
+      "id": "pr_hero_swap_reenter_spawn_room_succeeds",
+      "category": "pr_hero_swap",
+      "description": "Walking back into the spawn room re-authorizes H-key hero swap and updates hero body."
+    },
+    {
+      "id": "pr_target_hero_console_swap",
+      "category": "pr_hero_swap",
+      "description": "Sending OPEN_TARGET_HERO -> PICK_TARGET_HERO -> CLOSE_TARGET_HERO swaps the Practice Range target hero dummy/bot."
+    },
+    {
+      "id": "world_shoot_through_railing_and_break",
+      "category": "railings_breakables",
+      "description": "Shooting through Practice Range railing/fence toward a Training Bot either penetrates or fractures the railing without permanently blocking shots."
+    },
+    {
+      "id": "world_solid_wall_blocks_hitscan_and_projectiles",
+      "category": "railings_breakables",
+      "description": "Shooting into a solid wall between player and bot produces 0 Hit(25001) notices on the occluded bot."
+    },
+    {
+      "id": "world_melee_breaks_breakable_prop",
+      "category": "railings_breakables",
+      "description": "Quick melee next to a Practice Range railing/breakable fractures the prop cleanly."
+    },
+    {
+      "id": "av_opening_and_ability_voice_lines",
+      "category": "voices_anims_entities",
+      "description": "Spawning, using abilities, casting ultimates, taking damage, and scoring headshots/kills emit real 27500 Voice messages with non-zero stimulus/line GUIDs."
+    },
+    {
+      "id": "av_communication_wheel_emote_animation",
+      "category": "voices_anims_entities",
+      "description": "Sending 21608 emote wheel action emits StateScript animation/camera chunks (and comp 65 emote slot)."
+    },
+    {
+      "id": "av_communication_wheel_voiceline_and_greeting",
+      "category": "voices_anims_entities",
+      "description": "Sending 21608 voiceline/greeting/need-healing triggers 27500 Voice broadcast."
+    },
+    {
+      "id": "av_communication_wheel_spray_entity",
+      "category": "voices_anims_entities",
+      "description": "Sending 21608 spray wheel action triggers spray StateScript/world placement."
+    },
+    {
+      "id": "av_weapon_fire_and_reload_animation_chunks",
+      "category": "voices_anims_entities",
+      "description": "Firing primary weapon until empty and pressing reload emits StateScript animation/ammo chunks and restores firing."
+    },
+    {
+      "id": "av_deployable_and_projectile_entities",
+      "category": "voices_anims_entities",
+      "description": "Casting deployables/projectiles (Torb turret, Junkrat trap/mine, Mei wall, Baptiste lamp) emits OP_CREATE with definition GUID + transform and OP_DESTROY on expiry."
+    },
+    {
+      "id": "world_movement_wasd_jump_crouch_slope",
+      "category": "full_game_mechanics",
+      "description": "WASD movement, jump (IN_AIR flag + Y gain), crouch, and walking up/down Practice Range ramps advance cleanly without floor clipping."
+    },
+    {
+      "id": "world_fall_damage_and_environmental_cliff_kill",
+      "category": "full_game_mechanics",
+      "description": "Walking off Practice Range cliff triggers lethal environmental kill (25004 Death) and respawns player in spawn room."
+    },
+    {
+      "id": "world_health_pack_pickup_respawn_and_sombra_hack",
+      "category": "full_game_mechanics",
+      "description": "Damaged hero picks up health pack (HP increases), pack enters cooldown, and Sombra Hack accelerates pack respawn."
+    },
+    {
+      "id": "world_spawn_room_passive_healing",
+      "category": "full_game_mechanics",
+      "description": "Damaged hero standing inside allied spawn room recovers HP automatically."
+    },
+    {
+      "id": "world_ultimate_charge_and_ult_station",
+      "category": "full_game_mechanics",
+      "description": "Dealing damage charges ultimate; stepping onto Practice Range ult station refills ultimate so Q casts immediately."
+    },
+    {
+      "id": "world_damage_falloff_and_armor_mitigation",
+      "category": "full_game_mechanics",
+      "description": "Armor pool mitigates incoming pellet/rifle damage (armor_or_shield flag on 25000) and long-range shots exhibit falloff."
+    },
+    {
+      "id": "world_quick_melee_and_animation_cancel",
+      "category": "full_game_mechanics",
+      "description": "Quick melee deals ~30 damage at close range and cancels reload cleanly."
+    },
+    {
+      "id": "world_player_headshot_and_death_respawn_loop",
+      "category": "full_game_mechanics",
+      "description": "PvP headshot deals critical damage, triggers 25004 Death + 25005 Elimination, and respawns victim at full HP."
+    },
+    {
+      "id": "world_custom_game_lobby_and_late_join_cleanup",
+      "category": "full_game_mechanics",
+      "description": "Multi-peer Custom Game lobby seats both players, replicates deployables on late join, and cleans up peer entities on disconnect."
+    }
+  ]
+}

@@ -1210,12 +1210,18 @@ impl Evaluator {
             }
             "STU_FDBB0B67" => {
                 let target = child(config, "m_entity");
+                if !matches!(
+                    self::class(target),
+                    Some("STU_B5A0CAF0" | "STUConfigVarDynamic")
+                ) {
+                    return Err(EvalError::UnsupportedConfig(class.into()));
+                }
                 let entity = match self.config(target, context, nested)? {
                     Value::Entity(entity) => entity,
                     Value::Null => 0,
                     _ => return Err(EvalError::UnsupportedConfig(class.into())),
                 };
-                if entity == 0 || entity & 0x1fff_ffff == 0x1fff_ffff {
+                if entity & 0x1fff_ffff == 0x1fff_ffff {
                     return Err(EvalError::UnsupportedConfig(class.into()));
                 }
                 let scale = context
@@ -1364,7 +1370,6 @@ impl Evaluator {
                 match class {
                     "STU_CC623180" => Value::Bool(true),  // IsHUDEnabled
                     "STU_98E9109B" => Value::Bool(false), // CustomGameLogicEnabled
-                    "STU_F9F1DB8A" => Value::Bool(false), // Spectator/team-color flag
                     "STU_5E75FF05" => Value::Integer(0),  // ReticleType
                     "STU_C76C63AF" => Value::Float(0.0),  // ReticleNumericSetting
                     // Every other unhandled native is a world the context cannot

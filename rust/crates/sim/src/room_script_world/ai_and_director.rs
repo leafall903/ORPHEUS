@@ -10,18 +10,7 @@ use crate::script_init::*;
 impl RoomScriptWorld<'_> {
     pub(super) fn ecs_assign_team(&mut self, site: Site, entity: u32, team: i8) -> bool {
         if self.owner_input().is_some() {
-            if !self.is_owner_site(site) || !crate::script_expr::valid_entity(entity) {
-                return false;
-            }
-            if let Some(frame) = self.env().spatial_frame.clone() {
-                if let Some(outbox) = self.requests_mut() {
-                    let _ =
-                        outbox
-                            .script_requests
-                            .queue_assign_team(&frame, site.entity, entity, team);
-                }
-            }
-            return true;
+            return self.is_owner_site(site) && crate::script_expr::valid_entity(entity);
         }
         if self
             .publication_subject()

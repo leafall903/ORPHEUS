@@ -340,11 +340,7 @@ impl WorldDelivery {
         let Some(message) = ClientGameMessage::read(message) else {
             return Ok(());
         };
-        let is_target_console = scene.map().hero_target_console.is_some_and(|c| {
-            message.entity == (crate::room_primitives::MAP_ENTITY_BIT | c.placeable)
-        });
         if message.entity != self.owner
-            && !is_target_console
             && !self
                 .body
                 .is_some_and(|body| body.id.entity == message.entity)
@@ -1062,24 +1058,7 @@ impl WorldDelivery {
             return Ok(());
         }
         for delivery in deliveries {
-            let update = match delivery {
-                ProjectileDelivery::Confirm {
-                    entity, definition, ..
-                } => {
-                    let (has_26, has_72) = self
-                        .body_script
-                        .as_ref()
-                        .and_then(|s| s.projectile_components.get(&definition).copied())
-                        .unwrap_or((false, false));
-                    crate::projectile_wire::confirmation_with_team(
-                        entity,
-                        definition,
-                        has_26.then_some(self.viewer_team),
-                        has_72.then_some(id.entity),
-                    )
-                }
-                other => other.update().map_err(invalid)?,
-            };
+            let update = delivery.update().map_err(invalid)?;
             let delivery = match delivery {
                 ProjectileDelivery::Confirm { token, .. } => {
                     self.projectile_destroys.remove(&update.entity);

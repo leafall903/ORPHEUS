@@ -693,9 +693,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             .and_then(pool_number)
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(0.0);
-        let filter = match field(&node.fields, "m_filter") {
-            f if !f.is_null() => f,
-            _ => field(&node.fields, "m_3D667CE3"),
+        let filter = {
+            let primary = field(&node.fields, "m_filter");
+            if !primary.is_null() {
+                primary
+            } else {
+                field(&node.fields, "m_3D667CE3")
+            }
         };
         let generic = self
             .world
@@ -1103,13 +1107,15 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             .and_then(pool_number)
             .filter(|r| r.is_finite() && *r > 0.0)
             .unwrap_or(0.0);
-        let filter = match field(&node.fields, "m_filter") {
-            f if !f.is_null() => f,
-            _ => field(&node.fields, "m_3D667CE3"),
+        let filter = {
+            let primary = field(&node.fields, "m_filter");
+            if !primary.is_null() {
+                primary
+            } else {
+                field(&node.fields, "m_3D667CE3")
+            }
         };
-        let visible = field(&node.fields, "m_32AFE9AA").as_u64() == Some(1)
-            && (field(&node.fields, "m_08285CD6").as_u64() != Some(0)
-                || !field(&node.fields, "m_3D667CE3").is_null());
+        let visible = field(&node.fields, "m_32AFE9AA").as_u64() == Some(1);
         let sight_origin_field = field(&node.fields, "m_D59188D5");
         let sight_origin = if !visible || sight_origin_field.is_null() {
             None
@@ -1161,7 +1167,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 end_offset,
                 local_space,
                 radius,
-                sight_origin,
                 visible,
                 filter,
             ) else {

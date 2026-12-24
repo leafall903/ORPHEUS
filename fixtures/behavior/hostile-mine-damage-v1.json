@@ -1,0 +1,46 @@
+{
+  "version": 1,
+  "health": 5.0,
+  "impacts": [
+    {
+      "source": 3,
+      "team": 0,
+      "ffa": true,
+      "amount": 12,
+      "dealt": 0,
+      "live": 1
+    },
+    {
+      "source": 4,
+      "team": 0,
+      "ffa": false,
+      "amount": 12,
+      "dealt": 0,
+      "live": 1
+    },
+    {
+      "source": 4,
+      "team": 1,
+      "ffa": false,
+      "amount": 2,
+      "dealt": 2,
+      "live": 1
+    },
+    {
+      "source": 4,
+      "team": 1,
+      "ffa": false,
+      "amount": 4,
+      "dealt": 3,
+      "live": 0
+    },
+    {
+      "source": 4,
+      "team": 1,
+      "ffa": false,
+      "amount": 4,
+      "dealt": null,
+      "live": 0
+    }
+  ]
+}

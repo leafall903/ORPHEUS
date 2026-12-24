@@ -1,0 +1,24 @@
+{
+  "schema_version": 1,
+  "case_id": "retained-body-egress.synthetic.v1",
+  "source": {
+    "basis": "Synthetic owner and independent observer transport schedules including one dropped create. Prepared test selects real D.Va and resolves authored fuse animation; timing and delivery policy are synthetic."
+  },
+  "evidence": "prepared-rust",
+  "input": {
+    "charge_after_frames": 82,
+    "cast_after_frames": 87,
+    "cast_frames": 3,
+    "sample_frames": 300
+  },
+  "expected": {
+    "first_observer_create_dropped": true,
+    "owned_and_observed_animation_acknowledged": true,
+    "prior_mech_wire_not_reused": true,
+    "boosted_actor_changes_position": true,
+    "supported_landing_before_burst": true,
+    "both_views_keep_fuse_on_landing": true,
+    "movement_drives_walk_cycle": false,
+    "pilot_fuse_voice_count": 2
+  }
+}

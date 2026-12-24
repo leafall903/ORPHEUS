@@ -1,0 +1,8 @@
+{
+  "case_id": "dva-missile-delivery.synthetic.v1",
+  "cast": 92,
+  "frames": 245,
+  "distance_m": 3,
+  "ability_mask": 16,
+  "launched": 18
+}

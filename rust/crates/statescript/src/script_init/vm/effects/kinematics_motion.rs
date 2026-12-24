@@ -117,27 +117,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         let id = key.instance;
         let site = self.site(id, node);
         let frame = self.machine.frame.saturating_add(1);
-        let lookback_secs = self
-            .evaluate(id, node, field(&node.fields, "m_6B5DA460"), Some(key))
-            .and_then(|v| match v {
-                Value::Float(f) if f.is_finite() && f > 0.1 => Some(f),
-                Value::Integer(i) if i > 0 => Some(i as f64),
-                _ => None,
-            })
-            .unwrap_or(3.0);
-        let duration_secs = self
-            .evaluate(id, node, field(&node.fields, "m_FAF3B2D3"), Some(key))
-            .and_then(|v| match v {
-                Value::Float(f) if f.is_finite() && f > 0.05 => Some(f),
-                Value::Integer(i) if i > 0 => Some(i as f64),
-                _ => None,
-            })
-            .unwrap_or(0.9);
-        let _ = self
-            .world
-            .execute_recall(site, frame, lookback_secs, duration_secs);
-        let duration_ms = (duration_secs * 1000.0).round().max(16.0) as u64;
-        self.post_after(id, duration_ms, Event::Timer(key.raw, 1))?;
+        if let Some(pos) = self.world.execute_recall(site, frame) {
+            if let Ok(Some(out_var)) = script_expr::lvalue(field(&node.fields, "m_6B5DA460")) {
+                self.write(source_key(id, out_var), Value::Vector(pos))?;
+            }
+        }
+        // Retail Tracer Recall completes rewind in ~0.9s (56 ticks) instead of stalling indefinitely.
+        self.post_after(id, 900, Event::Timer(key.raw, 1))?;
         Ok(())
     }
 }

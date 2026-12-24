@@ -1,0 +1,7 @@
+{
+ "schema_version":1, "case_id":"native-weapon-observer-v1", "target_build":104319,
+ "source":"Native seat primary fire into an acknowledging remote 104319 stream",
+ "evidence":"synthetic-reference", "client_acceptance":"pending",
+ "input":{"first_fire_frame":160,"last_fire_frame":240},
+ "expected":{"launch_batches":{"pharah":2,"junkrat":2,"zenyatta":4,"torbjorn":3,"orisa":16,"lucio":8,"genji":6,"echo":4,"hanzo":1,"soldier76":12,"cassidy":3}}
+}

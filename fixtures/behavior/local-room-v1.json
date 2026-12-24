@@ -1,0 +1,8 @@
+{
+  "expected_packs": 15,
+  "extra_placements": 9,
+  "sideways_scenery_center": [-18.42, 0.0, -41.42],
+  "defender_exit_center": [-3.54, 0.96, 19.75],
+  "mega_ticks": 930,
+  "damage": 100
+}

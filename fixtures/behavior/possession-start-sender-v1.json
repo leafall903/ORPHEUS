@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "case_id": "possession-start-sender.synthetic.v1",
+  "description": "Only the exact committed owned reservation receives its authored sender-only startup notification.",
+  "input": {
+    "target": 2684355842,
+    "other": 2684355856,
+    "topic": 162129586585376784,
+    "slot": 141
+  }
+}

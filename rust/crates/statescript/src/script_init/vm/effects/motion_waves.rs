@@ -633,21 +633,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .is_some_and(|value| truthy(&value))
         };
         if enabled {
-            let ready_field = field(&node.fields, "m_B02B1FD7");
-            let ready = if generic && ready_field.is_null() {
-                true
-            } else {
-                self.evaluate(key.instance, node, ready_field, None)
-                    .is_some_and(|value| truthy(&value))
-            };
-            if ready {
-                if let Some(StateKind::PlacementSelector { sampled, .. }) =
-                    self.state_mut(key).map(|state| &mut state.kind)
-                {
-                    *sampled = true;
-                }
-                let _ = self.sample_placement_selector(key, node, site)?;
-            }
             self.register_tick(key, self.machine.now_ms);
         }
         Ok(())
@@ -711,25 +696,21 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     self.write(source_key(key.instance, target), Value::Entity(0))?;
                 }
             }
-            for field_name in ["m_30710B76", "m_3E0AE839"] {
-                if let Some(target) = script_expr::lvalue(field(&node.fields, field_name))
-                    .ok()
-                    .flatten()
-                {
-                    self.write(source_key(key.instance, target), Value::Vector(point))?;
-                }
-            }
-        }
-        for field_name in ["m_C3240FFC", "m_2339572B", "m_E21062B4"] {
-            if let Some(target) = script_expr::lvalue(field(&node.fields, field_name))
+            if let Some(target) = script_expr::lvalue(field(&node.fields, "m_30710B76"))
                 .ok()
                 .flatten()
             {
-                self.write(
-                    source_key(key.instance, target),
-                    Value::Bool(point.is_some()),
-                )?;
+                self.write(source_key(key.instance, target), Value::Vector(point))?;
             }
+        }
+        if let Some(target) = script_expr::lvalue(field(&node.fields, "m_C3240FFC"))
+            .ok()
+            .flatten()
+        {
+            self.write(
+                source_key(key.instance, target),
+                Value::Bool(point.is_some()),
+            )?;
         }
         if point.is_some() {
             self.post(key.instance, Event::CheckTransitions(key.raw))?;
@@ -1140,20 +1121,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         false
                     } else {
                         let target_team = self.world.entity_team(site, entity);
-                        let team_ok = match (team_mode, hostile_flag) {
+                        match (team_mode, hostile_flag) {
                             (1, 0) => own_team.is_some() && target_team == own_team,
                             (2, _) | (_, 1) => own_team.is_none() || target_team != own_team,
                             _ => true,
-                        };
-                        team_ok
-                            && (condition.is_null() || {
-                                let previous = self.parameters.replace(Arc::new(Variables::from(
-                                    [(8, Value::Entity(entity))],
-                                )));
-                                let result = self.evaluate(id, node, condition, Some(key));
-                                self.parameters = previous;
-                                result.is_some_and(|value| truthy(&value))
-                            })
+                        }
                     }
                 }
                 Value::Entity(_) | Value::Null => false,

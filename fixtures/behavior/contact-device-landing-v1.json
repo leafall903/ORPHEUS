@@ -1,0 +1,7 @@
+{
+  "schema_version":1,
+  "case_id":"contact-device-landing.synthetic.v1",
+  "description":"A cast from the regression lane settles on the first floor. The owner effect uses a confirmed visual and is retired after detonation.",
+  "input":{"throw_frame":302,"sample_remote":240,"release_remote":246},
+  "expected":{"first_landing_frame_range":[320,345],"queued_owner_effects":1,"alias_streams_after_release":0}
+}

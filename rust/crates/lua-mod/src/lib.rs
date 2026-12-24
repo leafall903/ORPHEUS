@@ -147,7 +147,19 @@ impl Default for ModPlayerSnapshot {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+pub struct ModBotSeat {
+    pub hero: u64,
+    pub team: u8,
+    pub slot: u8,
+    pub difficulty: u64,
+    pub spawn: Option<[f64; 3]>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
 pub struct ModRoomContext {
+    pub lobby_bots: Vec<ModBotSeat>,
+    pub objective: Option<[f64; 3]>,
+    pub phase: Option<&'static str>,
     pub tick: u32,
     pub elapsed_secs: f64,
     pub map_guid: u64,
@@ -168,6 +180,9 @@ impl Default for ModRoomContext {
             map_guid: 0,
             mode_guid: 0,
             player_count: 0,
+            lobby_bots: Vec::new(),
+            objective: None,
+            phase: None,
             time_scale: 1.0,
             rules: ModRules::default(),
             sender_entity: None,
@@ -406,6 +421,11 @@ pub enum ModAction {
     },
     DespawnBot {
         entity: u32,
+    },
+    NavigateBot {
+        entity: u32,
+        destination: [f64; 3],
+        aim: [f64; 3],
     },
     SetBotAi {
         entity: u32,

@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "case_id": "possession-launch.synthetic.v1",
+  "description": "The owner animation begins before possession and the destination camera overlaps the cast while the original actor remains visible.",
+  "input": {"launch_wait_seconds": 1, "command_skew": [-9, -4, 0, 4, 9]},
+  "expected": {"animation_before_handoff": true, "minimum_commands": 7, "maximum_commands": 12, "camera_overlap": true, "parked_animation": true, "retire_temporary_body": true, "fire_after_return": true}
+}

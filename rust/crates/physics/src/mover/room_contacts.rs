@@ -234,14 +234,12 @@ impl Mover {
         let origin = self.capsule_origin(feet);
         if self.body.relocate_if_clear(origin, blockers)? {
             self.pose.position = feet;
-            self.pose.velocity = [0.0; 3];
             return Ok(());
         }
         let lifted = [feet[0], feet[1] + 0.35, feet[2]];
         let lifted_origin = self.capsule_origin(lifted);
         if self.body.relocate_if_clear(lifted_origin, blockers)? {
             self.pose.position = lifted;
-            self.pose.velocity = [0.0; 3];
         }
         Ok(())
     }

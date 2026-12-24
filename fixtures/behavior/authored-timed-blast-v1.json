@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "airborne_owner_ray_sample": 10,
+  "case_id": "authored-timed-blast",
+  "basis": "Real prepared actor projectile definition, default fuse and explicit owner shot. Validate combat and retirement, not client rendering.",
+  "automatic_ticks_after_landing": [
+    124,
+    126
+  ],
+  "owner_shot_ticks_after_landing": [
+    13,
+    17
+  ],
+  "max_ticks_to_retire": 20,
+  "min_follow_up_burn_damage": 80.0,
+  "final_health": 79.62,
+  "health_tolerance": 0.25
+}

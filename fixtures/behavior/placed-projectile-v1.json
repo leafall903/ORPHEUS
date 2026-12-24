@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "case_id": "placed-projectile.synthetic.v1",
+  "description": "Keep the confirmed prediction at the placement point until the device is triggered.",
+  "input": {"launch":100,"flight_limit":30,"land":108,"interval":4,"release":600,"point":[3,1,2]},
+  "expected":{"early_releases":0,"release_frame":600,"point":[3,1,2]}
+}

@@ -1,0 +1,8 @@
+{
+  "version": 1,
+  "case_id": "free-flight-landing-egress",
+  "basis": "Use real 104319 flight movement. End airborne, wait through the short server motion tail, and verify the authoritative landing plus a bounded settling interval are sent.",
+  "min_descent_frames": 20,
+  "min_landing_tail": 5,
+  "max_landing_tail": 36
+}

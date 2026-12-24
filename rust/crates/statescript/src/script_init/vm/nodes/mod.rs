@@ -399,12 +399,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     .filter(|d| d.is_finite() && *d > 0.0 && *d <= 32.0)
                 {
                     if let Some(frame) = self.machine.frame.checked_add(1) {
-                        let duration = self
-                            .evaluate(id, node, field(&node.fields, "m_162A28FA"), caller)
-                            .and_then(pool_number)
-                            .filter(|d| d.is_finite() && *d > 0.0 && *d <= 1.0)
-                            .unwrap_or(0.0);
-                        let _ = self.world.queue_blink(site, frame, distance, duration);
+                        let _ = self.world.queue_blink(site, frame, distance);
                     }
                 }
                 self.follow(id, node, "m_outPlug", caller, depth)?;

@@ -1,0 +1,63 @@
+{
+  "version": 2,
+  "entities": {
+    "0x0400000000004321": {
+      "weapons": [
+        {
+          "logical_button": 20,
+          "direct_range": 27.0,
+          "reference_origin": [
+            0.15,
+            1.1,
+            -0.2
+          ]
+        },
+        {
+          "logical_button": 29,
+          "direct_range": null,
+          "reference_origin": [
+            0,
+            2,
+            0
+          ]
+        },
+        {
+          "logical_button": 20,
+          "direct_range": 21.0,
+          "reference_origin": null
+        },
+        {
+          "logical_button": 20,
+          "direct_range": 999.0,
+          "reference_origin": [
+            0,
+            0,
+            0
+          ]
+        },
+        {
+          "logical_button": 20,
+          "direct_range": 25.0,
+          "reference_origin": [
+            1000,
+            0,
+            0
+          ]
+        }
+      ]
+    },
+    "0x02E0000000004321": {
+      "weapons": [
+        {
+          "logical_button": 20,
+          "direct_range": 30.0,
+          "reference_origin": [
+            0,
+            0,
+            0
+          ]
+        }
+      ]
+    }
+  }
+}

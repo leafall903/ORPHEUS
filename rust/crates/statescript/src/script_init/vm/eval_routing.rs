@@ -472,21 +472,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 }
                 return Ok(true);
             }
-            if input == "m_6647ED22" && target.class == "STU_43DB06B1" {
-                if self
-                    .state(key)
-                    .is_some_and(|state| state.active && !state.ending)
-                {
-                    self.confirm_placement_cast(key, target, depth + 1)?;
-                }
-                return Ok(true);
-            }
-            if input == "m_C721B06C"
-                && matches!(target.class.as_str(), "STU_6C7C71D8" | "STU_41484EE1")
-            {
-                self.confirm_placement_cast(key, target, depth + 1)?;
-                return Ok(true);
-            }
             let event = if input == ABORT_PLUG {
                 Event::Abort(raw)
             } else if let Some(input) = &self.observed_input {

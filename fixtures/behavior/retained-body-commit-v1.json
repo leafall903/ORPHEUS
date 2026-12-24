@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case_id": "retained-body-commit.synthetic.v1",
+  "description": "A requested body transfer whose destination startup rejects is not published and does not consume the live source runtime.",
+  "input": {
+    "cast_after_frames": 90,
+    "destination_startup_outcome": "reject"
+  },
+  "expected": {
+    "owner_identity_unchanged": true,
+    "source_runtime_still_attached": true,
+    "no_detached_actor_created": true,
+    "no_replacement_wire_identity_queued": true
+  }
+}

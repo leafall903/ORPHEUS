@@ -15,28 +15,7 @@ const HIDDEN_POSITION: [f32; 3] = [0.0, -1000.0, 0.0];
 const NO_BASELINE: u32 = u32::MAX;
 
 pub fn confirmation(entity: u32, definition: u64) -> EntityUpdate {
-    confirmation_with_team(entity, definition, None, None)
-}
-
-pub fn confirmation_with_team(
-    entity: u32,
-    definition: u64,
-    team: Option<u8>,
-    pet_owner: Option<u32>,
-) -> EntityUpdate {
-    let mut components = Vec::new();
-    if let Some(team) = team {
-        if let Ok(comp) = crate::match_scene::team_filter_component(team, 0) {
-            components.push(comp);
-        }
-    }
-    if let Some(owner) = pet_owner.filter(|&e| e == 0 || crate::script_expr::valid_entity(e)) {
-        components.push(crate::world::Component {
-            index: 72,
-            fields: vec![Some(crate::world::ComponentValue::Entity(owner))],
-        });
-    }
-    let mut create = Create::new(definition, components);
+    let mut create = Create::new(definition, Vec::new());
     create.position = HIDDEN_POSITION;
     EntityUpdate {
         entity,

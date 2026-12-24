@@ -1,31 +1,189 @@
+## S43 native weapon observers
+
+Check native incoming shots, repeated sounds and owner responsiveness in a full 6v6 room. Client acceptance pending.
+
+## S42 full ranked map pool
+
+Check full matches on Paris and Horizon Lunar Colony, including side swaps. Client acceptance pending.
+
+## S41 ranked opening sides
+
+Check attack-first spawn, defender return, new match rotation and 6v6 rosters in the native client. Client acceptance pending.
+
+## S40 ranked objective HUD
+
+Verify timer, metres and side swap on both teams in an original 104319 client. Client acceptance pending.
+
 # Restoration Roadmap (`rust`)
 
-- Verify authored overtime chase lifetimes across re-entry and late joins before retiring the compatibility clock.
+## S39 local deployment
 
-- Verify the native random index and sampling algorithm before switching live stage rotation. Verify tag selection and sphere creation from a running mode graph, then check body scripts, field contact and goal delivery.
+Verify trap visual continuity, wall deflection and blinking light in the 104319 client.
 
-- Verify the mounted arena receivers with two peers during natural scoring and replay.
+## S38 local presentation
 
-- Control overtime follow-up: verify point activity through the room, migrate fuse timing and settlement, and check live recapture presentation.
+Check first-person device handling, flashing light, wall alignment and trap visibility in the original 104319 client.
+
+## S37 local placement
+
+Verify placement, delayed secondary, replacement and detonation on the 104319 client. Audio and model visibility require a live run.
+
+## S36 client acceptance
+
+Verify wall orientation, air detonation, trap visibility and movement lock, and expiry sound and visuals on the 104319 client.
+
+## Local S29 possession return
+
+Check steering, camera, remote detonation and possession return after destruction on 104319.
+
+## Local S28 actor lifetimes
+
+Verify caster death before shield expiry and manually steer and detonate a tire with owner and remote views on 104319.
+
+## Local S27 competitive rotation
+
+Verify competitive handoffs on Escort, Hybrid and Assault, including zero-time unlocks and same-side repeat attacks. Check Control remains independent.
+
+## Local S26 Winston
+
+Check Tesla Cannon, melee, Jump Pack and barrier movement in a live 104319 client before closing OW-001 through OW-004.
+
+## Local S25 Winston
+
+Check Tesla Cannon, melee, Jump Pack and barrier movement in a live 104319 client before closing OW-001 through OW-004.
+
+## Local S24 Winston
+
+Check Tesla Cannon, melee, Jump Pack and barrier movement in a live 104319 client before closing OW-001 through OW-004.
+
+## Local S23 Winston
+
+Check Tesla Cannon, melee, Jump Pack and barrier movement in a live 104319 client before closing OW-001 through OW-004.
+
+## Local S22 ranked return
+
+- Verify that the client returns home after commendations and shows the account result in chat. Native animated SR presentation remains unresolved.
+
+## Local S21 overhead HUD
+
+- Check overhead names and enemy health contrast on a local client.
+
+## Local S20 native shell transition
+
+- Verify shell visibility and the pilot exit on a live client, including re-entry and respawn.
+
+## Local S19 bot navigation
+
+- Check long runs around spawn exits and corners with 11 bots, including under combat load.
+
+## Local S18 competitive post-match
+
+- Verify team pose, highlight camera, replay effects and SR screen with a native client. Check observer retirement.
+
+## Local S17 competitive handoff
+
+- Check second map load and final rank screen on the 104319 client.
+
+## Local S16 competitive results
+
+- Verify team swap handoff, final intro and updated party rating in client. Add time bank replay rounds.
+
+## Local S15 competitive assembly
+
+- Verify teammate portraits, generated player frames, and control before spawn doors open. Recheck swapping during assembly.
+
+## Local S14 competitive loading
+
+- Verify competitive loading, both team panels, role icons and repeat entry. Check unranked loading separately.
+
+## Local S13 competitive
+
+- Verify native role requests, flex, multi-select and cancellation, open queue and the versus presentation on the original client.
+
+## Local S12 competitive
+
+- Verify native role requests, fallback choices and cancellation, open queue and the versus presentation on the original client.
+
+## Local S11 AI
+
+- Check weapon and ability response under full custom-room load. Compare action confirmation tails, stalled owner streams, movement gaps and bot survival after deaths.
+
+## Local S10 AI
+
+- Compare the longest consecutive omitted-movement sequence and owner correction delays against S9 in a custom match with 11 manually added bots. Check reliable traffic and skill effects after recovery.
+
+## Local S9 AI
+
+- Verify close-range world cadence under 11 native bots. Compare standard and proximity cadence on the same custom map and distinguish missed acknowledgements from motion omissions.
+
+## Local AI S8
+
+- Check spawn staging, repeated wall contact, difficulty and close-range stutter across custom maps. Compare acknowledged datagrams and simulation timings near a live player.
+
+## Local OW-024 S7
+
+- Verify impact, drag and release on selectable practice partners in the original client. Recheck held fire and partner replacement.
+
+## Local AI516-ANA1
+
+- Independently confirm model animation, effects and kill-feed rendering on the original client. Headless StateScript and wire checks remain separate from graphical acceptance.
+
+## Local AI516-SLEEP1
+
+- Compare original-client sleep poses for ordinary players, selected Practice Range heroes and alternate bodies. Keep original-client acceptance distinct from server state and wire verification.
+
+## Local feedback follow-up
+
+- Use an isolated original-client session when one is available to validate actual on-screen feedback/killfeed/audio, Practice Range hint/ribbon display and D.Va camera/audio.
+- Confirm the goal/reset semantics and native mode integration before activating stock map sound cues. Do not infer original feedback from a neighboring effect or from synthetic props.
+
+## Local event ACK follow-up
+
+- If an isolated native client is available, verify kill UI and audio with a delayed packet and with the hard retirement fallback. The replay establishes reliable/world ordering only.
+- Confirm original map prop event registrations and named feedback before extending map interactions.
+
+## Local broad audit follow-up
+
+- Manually verify the original client displays the death/kill HUD after delayed mode and reliable ACK across the bot retirement grace. Do not lengthen corpse retention without showing a live regression.
+- Confirm real map wiring for reset/goal prop cue kinds before assigning effects. Do not change the paused RANGE4 hero target console.
+
+## Local room event follow-up
+
+- Preserve the released RANGE4 training console while independently testing the room health batch and pending combat notification paths.
+- Validate original client elimination popups and audio in a manual session; separately identify stock map registrations and typed feedback for reset/goal prop cues before presenting them.
+
+## Local AI516-RANGE4
+
+Check the local H prompt on approach and its removal when leaving. Test one H tap, bottom bar only, confirm a new dummy, cancel and reopen, then return to spawn to verify ordinary H. Check Esc in the original client. A server send or delivery acknowledgement alone cannot confirm rendering.
+
+## Local AI516-RANGE3
+
+Verify on the original client that a single H shows only the training bar, that H again and Esc release input, and that confirming a new target sends 1213. Check that spawn-room H still selects the player.
+
+## Local AI516-RANGE2
+
+Manual acceptance pending. Approach the training target console, tap and release H, leave the picker open for several seconds, cancel, reopen and confirm a new target. Check that the owner keeps the same body, and verify normal H selection back at spawn.
+
+## Local AI5.14 acceptance
+
+Compare live-client throw prediction with room trajectories. Check companion entry, exit and retirement from both owner and observer views.
+
+## Local Native Squad 5.0.0 follow-up
+
+Check in-client targeting, duplicate and return transitions, ultimate durations, remote visibility of caster-local target tags, elimination chat, and pack visuals. Compare the local scene overlay with remaining vehicle and building reports. Verify login with VPN on and off separately from loopback diagnostics.
+
+## Local Native Squad follow-up
+
+Validate the native controller path with real clients, review multi-stage and targeted ultimates, alternate weapons, mech transitions and named armour pools. Test longer matches and scripted rounds. Continue preserving strict engine table lookup outside opted-in local seats.
 
 Target build: **Overwatch 1 retail 1.74.0.0.104319**.
 - For Rust verification & Python parity status, see [STATE.md](STATE.md).
 - For workspace architecture, crate boundaries, and `#60`–`#65` tracking, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md).
 - For active tasks, see [GitHub Issues](https://github.com/leafall903/ORPHEUS/issues).
 
-- Check later Control rounds and default rotation against authored room events before retiring the remaining stage inputs. Verify definition allocation, model attachments, and dynamic contacts together before accepting natural goal scoring.
-
 ---
 
 ## Project Milestones
-
-- Check the assembly indicator, camera and voice after team changes and same-room reconnects on the original client.
-
-- Verify first assembly after a team switch and a reconnect with the original client. Check the selection panel, camera and voice timing.
-
-- Verify Control respawn placement on a second submap with both teams. Body-owned deadlines and nonzero camera transitions remain open.
-
-- Verify the delayed respawn voice in the original client with a second listener. Check that a repeated selection and a skin change remain silent.
 
 | Milestone | Exit Criteria | Current `rust` Status |
 | --- | --- | --- |
@@ -41,43 +199,17 @@ Target build: **Overwatch 1 retail 1.74.0.0.104319**.
 
 ## Original-Client Acceptance Gates
 
-- [ ] Verify in the 104319 client that selectable targets show damage and knockback, regain their overhead health bar after respawn and can be selected again without leaving a duplicate.
-
 - [ ] Create a custom room from the Game Browser and verify the King's Row preview and host slot. Leave and create another room.
-- [ ] Log in to the original 104319 client without a configured Anniversary event, then verify all 24 Arcade presets in custom settings and save Lúcioball.
-- [ ] Start the candidate with --debug-port and --gm-events, publish Archives from /gm, then relog with an existing and a fresh 104319 account and check the Arcade mission and challenge cards.
 - [ ] Use both retail clients to create public rooms, join in both directions, move into an occupied team with a free seat, and load the same match. Check a live team change and return or restart from the L menu.
 - [ ] On King's Row, trade nonlethal hits between the two retail clients. Check that movement, aim, firing, reload and abilities stay responsive after the first hit in both directions.
 - [ ] In the original 104319 client, rename the room and both teams, move the host between teams and spectators, and save a different preset and a change within that preset. Verify the room preview and available slots.
 - [ ] Start the default King's Row Hybrid room in the original client, confirm hero selection and spawn, then repeat with a saved map and preset.
 - [ ] Run retail Escort as both teams and join after a checkpoint. Check assemble reselection, setup possession and headings, live L-menu team changes, cart pitch on slopes, waypoints, gate movement, audio, and the result presentation.
-- [ ] Run the automatic arrival and dwell Playtest for King's Row and Dorado, then check those transitions in the original client. Connect the automatic branch's route selector, completion and presentation to the authored graph.
-- [ ] Verify checkpoint broadcasts, addressed activation, and withdrawal in the prepared route tracking receivers. Connect the location-based voice path, its downstream effects, and the initial route publication. Verify effects, gate collision, and animation in the original client.
-- [ ] Run the Hybrid unlock and first automatic segment overtime Playtests. Verify the full fuse during both waits, waypoint release and late-viewer state in the original King's Row client. Connect the native mode's overtime graph to the objective inputs.
 - [ ] Run a retail custom Assault round as both teams. Check the locked A waypoint during setup, segment animation and sound, the A/B transition, room doors and boundaries, overtime audio, and the result camera.
-- [ ] Run a retail custom Control match as both teams. Check spawn rooms, the two opening clocks, overtime, the current point before and after submap rotation, late entry, native HUD owner progress and goal, both teams' wins and percentages, music, and result presentation.
+- [ ] Run a retail custom Control match as both teams. Check spawn rooms, the two opening clocks, overtime, round rollover, late entry, and native HUD, music, and result presentation.
 - [ ] Verify the overtime banner, fuse, and music for both teams and a late viewer in the timed modes and Control. Check a last-second touch, the burning fuse, renewed contact, and the exit on objective completion or expiry.
-- [ ] Check centre and edge riders on the Dorado cart in the original client during starts, slopes and rollback. Prepared-room results are recorded in [STATE.md](STATE.md#moving-platform-support).
-- [ ] In retail Dorado, keep an attacker by the cart while a defender leaves, returns within one second, and leaves again. Check postponed movement and the cart state for a viewer joining during the wait.
-- [ ] Run the unattended cart Playtest. Check the wait, rollback, attacker return, and rollback floor in retail Dorado and King's Row. Verify the authored animation feedback before wiring the reverse presentation states.
-- [ ] Run a retail custom Hybrid round on King's Row as both teams. Check the selected objective at A and after the handoff, the payload HUD, delayed unlock and late entry, checkpoint indicators after switching teams, and the result camera. Check the gate impact and debris on Eichenwalde and the shared capture volumes on Blizzard World.
-- [ ] Check the authored point A capture effect and announcer on both teams in retail Hybrid, including a viewer who joins after playback.
-- [ ] Verify both team-specific battle-opening lines in retail Escort, Hybrid, and Assault. Join after battle starts and check that the opening line stays silent.
-- [ ] Verify the delayed battle-opening actor voice on both teams in the retail client and check its recipient scope against 104319 evidence.
-- [ ] Verify authored point completion credit in the prepared Hybrid and Assault rooms, including distinct participants at Assault points A and B. Verify the capture credit display with the original client.
-- [ ] Verify delayed point guidance on both teams in prepared King's Row and Hanamura rooms, then check the original client at point A, point B, and on late join.
-- [ ] Check the spawn-room restriction signs after the first payload checkpoint on both Eichenwalde variants in the original client. Include a team switch and a late defender.
-- [ ] Check the locked cart before A on King's Row and the unlock clip at the handoff timer boundary. Join during the animation and check the remaining playback.
-- [ ] Check payload healing for nearby attackers and opposing players on the original client, including the cart's healing presentation.
-- [ ] Check the placed cart effects at the unlock timer boundary on both King's Row variants and at Escort battle start on Dorado and Gibraltar. Join after the effect starts and check the current presentation.
-- [ ] Check the placed cart progress presentation below and above 90% of the full route on both King's Row and Hollywood variants, Dorado, and Havana, including late join and rollback.
-- [ ] In retail Dorado Escort and King's Row Hybrid, hear the cart activation line once for each team at battle start or handoff. Join after activation and check that the earlier line stays silent.
-- [ ] Run the prepared cart checkpoint feedback replay, then check the effect and announcer timing in retail Escort and Hybrid on both teams and after a late join.
-- [ ] In retail Dorado Escort and King's Row Hybrid, verify near-goal music on entry and withdrawal on exit. Re-enter and verify the four-second announcer wait and late joins. Bind the shortened competitive goal through the authored cart preparation path.
-- [ ] Verify the final 30-second music in retail Escort, Hybrid at point A, and Assault. Check expiry, a late join, and the mix with near-goal music in Escort.
-- [ ] Check the signs in Eichenwalde's last attacker spawn from each side, and the intro theme across H close and reopen in Practice Range and a custom match.
-- [ ] In Paris Assault, break the riverside fence, walk through the gap in both directions, and join with a second 104319 client after the break. Check the fracture and collision on both clients. In Hanamura, compare weapon hits and breakage on the arcade cabinets.
-- [ ] Compare ray-query and movement behavior at the ray-only breakable in retail Kanezaka Deathmatch once the expanded runtime coverage passes Playtest.
+- [ ] Run a retail custom Hybrid round on King's Row as both teams. Check the A-to-payload HUD handoff, delayed unlock and late entry, checkpoint indicators after switching teams, and the result camera. Check the gate impact and debris on Eichenwalde and the shared capture volumes on Blizzard World.
+- [ ] Check the locked cart before A on King's Row, the signs in Eichenwalde's last attacker spawn from each side, and the intro theme across H close and reopen in Practice Range and a custom match.
 
 ### 1. Practice Range & Stock Soldier: 76
 - [ ] Verify stock weapon attachment, ammo HUD, Sprint, Helix Rockets, and Biotic Field in live client `104319`.
@@ -90,13 +222,9 @@ Target build: **Overwatch 1 retail 1.74.0.0.104319**.
 - [ ] Compare effective weapon damage across authored falloff thresholds. Cassidy's alternate fire already has a [room settlement regression](../fixtures/behavior/cassidy-fan-falloff-v1.json) with a 200 HP target and six controlled torso contacts.
 - [ ] Verify directional hit reactions and human and nonhuman impact effects from authored body data. Verify the communication wheel, emotes and voice lines, and spawn voice cues in the original client.
 - [ ] Compare the Practice Range multikill expiry and elimination eligibility against the authored graph. Verify emplaced-weapon elimination audio once the original Torbjörn turret is usable.
-- [ ] Verify in the 104319 client that selectable targets show damage and knockback, regain their overhead health bar after respawn and can be selected again without leaving a duplicate.
 - [ ] Resolve bot overhead health bars (#7), kill feed localized names (#8), headshot SFX (#9), and Practice Range boundary death (#13).
 
 ### 2. Junkenstein's Revenge (Normal Cassidy, Card `0x3C`)
-
-- [ ] **Custom room start:** Verify ordinary and Endless presets, saved difficulty,
-  and both defenders' countdown and return to the custom room on 104319.
 
 *Headless offline replays already pass Natural Deadeye Victory, Early/Late Defeat, Team Score, Boss Speech, Combat Roll, Flashbang E-input, and all 15 Boss damage/retirement cases. All items below require live 104319 client acceptance before checking off:*
 
@@ -114,32 +242,25 @@ Target build: **Overwatch 1 retail 1.74.0.0.104319**.
 - [x] **Three-Layer Modding (`orpheus-workshop` + `orpheus-lua-mod` ABI v3) & Unified `orpheus` CLI.** Native Layer 2 OW1 Workshop engine (rules, variables, Arrays, HUD Text, Chase Variable Over Time / At Rate), stacked Layer 3 sandboxed Lua 5.4 Super-Mods (ABI v3 with bilingual EN/ZH skin name lookup, golden weapons, one-key ultimate, atomic `reload`), and single unified `orpheus` CLI (`play`/`serve`/`host`/`join`/`proton`/`doctor`/`check-runtime`/`script-query`/`test-affected`).
 - [ ] **Phase 3A rays and facing.** The [static ray expression](STATESCRIPT_DEVELOPMENT.md#read-the-nearest-static-ray-hit) queries the room's geometry. The [actor ray expression](STATESCRIPT_DEVELOPMENT.md#find-the-first-actor-along-a-ray) uses frozen room capsules and static occlusion. [Facing claims](STATESCRIPT_DEVELOPMENT.md#control-a-bodys-facing-for-a-state) apply a direction for the lifetime of an authored state. The observation state routes each successful ray sample into authored graph logic, even when multiple observations share an output. A graph can also declare instance values for owner snapshots and clear a derived target indicator when sampling is unavailable. [Held input declarations](STATESCRIPT_DEVELOPMENT.md#start-and-stop-states-with-held-input) register automatically, own their branch state lifetimes, and honor release and death admission. [Inspector ray samples](STATESCRIPT_DEVELOPMENT.md#inspect-statescript-ray-samples) show the source site, sampled frame, and ray outcome. Original ability mappings and client zoom acceptance remain open.
 - [ ] **Research & Replay:** Generate deterministic replays covering random seeds, loss schedules, and multi-client sessions.
-- [ ] **Additional character bodies.** A fresh 104319 pack and prepared tests passed for acknowledged Practice Range possession and tutorial ray contacts. Check movement and hit feedback in the original client.
-- [ ] **Subtitle settings.** The fresh 104319 runtime and encrypted login checks passed. Confirm the four-option selector and a saved subtitle preference in the original client's sound settings.
-- [ ] **Spawn-room healing and hero selection.** Prepared 104319 rooms exercise authored membership in Practice Range, Control, Assault, Hybrid and Escort, including health, picker retries, Control submap rotation and late entry. Check treatment and picker feedback in the original client.
-- [ ] Verify the standard timed-mode live score through the authored publisher in prepared Escort, Hybrid, and Assault rooms. Check both teams, objective transitions, reliable retry, and late joins. Check the original-client HUD separately.
-- [ ] Verify the standard timed objective HUD goal before battle, during progress, after a point switch or cart handoff, and on late join. Check the original-client HUD separately.
-- [ ] **Control respawn candidates.** Verify the authored mode publication on entry, submap rotation, reliable retry and late join. Connect the directed selector reply to the controller and verify body replacement in a separate slice.
-- [ ] **Timed respawn selection.** The candidate room now consumes the authored directed reply at the existing ordinary-death deadline. Verify the prepared body replacement path, then connect authored body timing and controller receipt, including nonzero transitions. Original-client acceptance is pending.
-- [ ] **Control round number.** Verify the authored wait boundary, reliable retry, final round, and late join in a prepared match. Check round presentation in the original client.
-- [ ] **Control stage HUD.** Verify registered submap names, labels and lock display through opening, rotation and the final round in a prepared match. Check both teams and a late spectator in the original client.
-- [ ] **Control point ownership.** Verify the scoped point activation, both ownership changes, withdrawal at results, reliable retry, and late join in prepared rooms. Check owner HUD and capture effects in the original client.
-- [ ] **Control phase HUD.** Verify the authored instance and shared phase values, mode publisher, and receiver flags through acknowledged frames from waiting to results. Check the locked point, retry and spectator entry, then confirm the phase HUD in the original client.
-- [ ] **Control body phase.** Verify activation and withdrawal on live bodies of both teams, the baseline for a new body during battle, and the corresponding mode stream.
-- [ ] **Control round-ended registration.** Verify the ordinary and final result sources on both teams and newly spawned bodies, withdrawal during the next setup, reliable retry and spectator entry. Check the original client's round-result presentation separately.
-- [ ] **Control scoreboard permission.** Verify the authored publisher transitions and withdrawal in prepared Playtest, then check Tab behavior for playing teams and late observers in the original client.
-- [ ] **Timed body phase.** Verify the three phase providers, the preparation section guard, withdrawal, and the reliable mode stream in prepared Escort, Hybrid, and Assault rooms. Confirm the original client's body presentation separately.
-- [ ] **Timed final body registration.** Prepared Playtest passed for both teams and bodies created during results, the reliable delta and retry, and the late-join full frame. Check the original client's result presentation.
-- [ ] **Ordinary health-pack StateScript.** Placement identity, coordinates and startup bindings are derived together. The candidate mounts the authored pickup receiver through `RoomScriptWorld` and uses its VM snapshots for reliable placement deltas. Verify contact, health, cooldown, loss and late join in prepared rooms, then check effects in the original client.
-- [ ] **Placed map voice.** Fresh 104319 derivation and the Paris speaker create passed. Verify the scoped assembly publisher, proximity, authored voice timing, and reliable delivery in a normal Paris Assault room. Check playback and presentation in the original client.
-- [ ] **Payload checkpoint baselines.** Validate fresh 104319 objective bindings, first-frame bytes, retry and late join in prepared Escort and Hybrid rooms. Check checkpoint presentation in the original client.
-- [ ] **Payload target tracking.** Prepared 104319 replays passed target selection, eligibility, release timing, room activation and withdrawal, reliable retry, and late join. The normal room integrates the mounted player command with the placement and ruleset multipliers after the Hybrid unlock and automatic segment. Playtest passed range subscription, waypoint arrivals from both rail branches, waypoint dwell, and forward animation. The authored cart settlement animation and body credit delivery are queued for Playtest. Waypoint gate-tag delivery to the cart is queued for Playtest. The cart's gate provider and the receiving door graph, automatic segment selection, final result flow, and original-client cart presentation remain open.
-- [ ] **Timed objective HUD.** Registration, current objective selection, cart HUD progress, and authored capture presenter placement bindings passed prepared Playtest in Escort, Hybrid, and Assault. Verify the authored point reset at room preparation, then connect the point activation and live progress producer. Check the original client through an objective switch and late join.
-- [ ] **Timed capture outlines.** Prepared Assault and Hybrid setups passed the placed outline VM lock, acknowledged first frame, retry, and late-join checks. Connect the battle provider and completion effects and verify rendering in the original client.
-- [ ] **Navigation & Collision ([#63](https://github.com/leafall903/ORPHEUS/issues/63)):** Shared map-agnostic static navigation queries (`walkable_ground`, `capsule_clearance`, `walk_edge`, `find_path`, `valid_spawns`, `snap_spawn_points` in `orpheus_collision::navigation`) landed and were verified across Practice Range (`0688`), King's Row (`00D4`), Temple of Anubis (`005B`), Hanamura (`0165`), and Kanezaka (`0CD3`). Prepared Paris Assault covers movement and weapon queries against fixed server-spawned scenery. Original-client acceptance and wider player and NPC contact coverage remain open.
+- [ ] **Navigation & Collision ([#63](https://github.com/leafall903/ORPHEUS/issues/63)):** Shared map-agnostic static navigation queries (`walkable_ground`, `capsule_clearance`, `walk_edge`, `find_path`, `valid_spawns`, `snap_spawn_points` in `orpheus_collision::navigation`) landed and were verified across Practice Range (`0688`), King's Row (`00D4`), Temple of Anubis (`005B`), Hanamura (`0165`), and Kanezaka (`0CD3`). Shared player and NPC contact behavior still requires prepared and original-client verification.
 - [x] **ECS & Script Boundary ([#65](https://github.com/leafall903/ORPHEUS/issues/65), [#120](https://github.com/leafall903/ORPHEUS/pull/120)):** Player bodies, bots, projectiles, deployed mines, active status scripts, health packs, `RoomPet`, `RoomDeployable`, and Junkenstein gate/encounter state all live natively inside `RoomSimulation`'s single `bevy_ecs::World` backed by `RoomScriptWorld` (zero dual-track world hosts or actor-flavor enum wrappers), running on dedicated per-room OS threads (`orpheus-room-<id>`).
 - [x] **Workspace Modularity & Automated Quality Gates ([#60](https://github.com/leafall903/ORPHEUS/issues/60), [#64](https://github.com/leafall903/ORPHEUS/issues/64)):** 18-crate acyclic workspace (including `orpheus-sim`, `orpheus-lobby`, `orpheus-inspector`, `orpheus-workshop`, `orpheus-lua-mod`, `orpheus-relay`, `orpheus-assets`), pure-Rust v3 104319 CASC auto-derivation (793 StateScript graphs, 272 entity definitions, `pve_voice_174.json`, `npc_combat_profiles_174.json`, `.003` `entity_mirror_components`), zero `*partN.rs` files, zero production `.unwrap()`, `#![forbid(unsafe_code)]` outside `launcher`/`relay`, and 13 automated guardrails in `rust/tests/code_quality_gates.rs`.
 - [ ] **Phase 3B displacement and 3D movement.** The [authored displacement action](STATESCRIPT_DEVELOPMENT.md#schedule-collision-checked-displacement) schedules a bounded sweep through static geometry and eligible actor capsules for players and NPCs. A moved player pose opens an owner correction window. Regular player input and NPC steering in rooms with physical geometry share that actor contact path. Shared regression and original-client movement acceptance remain open.
 - [ ] **Map boundary deaths.** [Authored lethal volumes and respawn settings](STATESCRIPT_DEVELOPMENT.md#declare-map-lethal-volumes) use the room's health and body replacement paths. Verified Practice Range regions, mode timing, and original-client acceptance remain open. [#13](https://github.com/leafall903/ORPHEUS/issues/13)
 
 - [ ] **3D Inspector & Reliability ([#62](https://github.com/leafall903/ORPHEUS/issues/62), [#84](https://github.com/leafall903/ORPHEUS/issues/84), [#121](https://github.com/leafall903/ORPHEUS/issues/121)):** Bounded read-only raycast, contact-normal, AI route/spawn, and StateScript VM overlays ([#62](https://github.com/leafall903/ORPHEUS/issues/62)) and opt-in `--debug-control` local room pause/single-step controls ([#84](https://github.com/leafall903/ORPHEUS/issues/84)) landed in the `--features inspector` web viewer; the crash in [#121](https://github.com/leafall903/ORPHEUS/issues/121) passed the maintainer's original-client retest and is closed. Recycled body-ID notice protection ([#12](https://github.com/leafall903/ORPHEUS/issues/12)) and the Quick Melee owner StateScript fix ([#156](https://github.com/leafall903/ORPHEUS/pull/156)) are also in place.
+
+
+## PELLET1
+
+Compare close-range client impact visuals against authoritative actor endpoints and independent off-axis pellets.
+
+
+## CONTACT1
+
+Validate local client rendering for short-range side hits, including cases with a wall immediately behind the target.
+
+
+## CONTACT2
+
+Verify the client renders side hits and the attached volley, including first-person sound, under local latency. Audit long-lived body lease renewal before the shorter wide-pattern windows expire.

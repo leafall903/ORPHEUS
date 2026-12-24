@@ -1,0 +1,8 @@
+{
+  "schema_version": 1,
+  "case_id": "driven-flight.synthetic.v1",
+  "source": {"basis": "Synthetic steep climb clear of spawn obstacles, then reverse pitch during a single forced-forward cast."},
+  "evidence": "prepared-rust",
+  "input": {"pitch": [-11200, 3900]},
+  "expected": {"climb": true, "dive": true, "gravity_restored": true, "level_distance_over_four_ticks": 0.5, "steering_ignores_wasd": true}
+}

@@ -1,0 +1,7 @@
+{
+ "schema_version":1, "case_id":"ranked-full-pool-v1", "target_build":104319,
+ "source":"104319 competitive historical map eligibility and current role/open presets",
+ "evidence":"synthetic-reference", "client_acceptance":"pending",
+ "input":{"modes":["Assault","Escort","Hybrid","Control"]},
+ "expected":{"by_mode":[5,6,5,5],"distinct_base_maps":21}
+}

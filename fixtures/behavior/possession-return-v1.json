@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "case_id": "possession-return.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "cases": [
+    {
+      "tick": 352,
+      "processed": 355,
+      "next_input": 356,
+      "expect_resumed_frame": 355,
+      "post_return_fire": true
+    },
+    {
+      "tick": 360,
+      "processed": 355,
+      "next_input": 356,
+      "expect_resumed_frame": 355,
+      "post_return_fire": true
+    },
+    {
+      "tick": 347,
+      "processed": 355,
+      "next_input": 356,
+      "expect_resumed_frame": 355,
+      "post_return_fire": true
+    },
+    {
+      "tick": 365,
+      "processed": 355,
+      "next_input": 356,
+      "expect_resumed_frame": 355,
+      "post_return_fire": true
+    }
+  ]
+}

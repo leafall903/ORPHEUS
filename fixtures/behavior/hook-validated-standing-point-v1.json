@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "evidence": "synthetic-rust using prepared retail 104319 graph",
+  "input": [
+    {
+      "case": "direct wall lip",
+      "elevation_rad": 0.28752032353680884,
+      "direct_hit": true,
+      "solids": [
+        [
+          [
+            -30,
+            -1,
+            -20
+          ],
+          [
+            30,
+            0,
+            14
+          ]
+        ],
+        [
+          [
+            -30,
+            0,
+            14
+          ],
+          [
+            30,
+            6,
+            18
+          ]
+        ]
+      ],
+      "side": 1.0
+    },
+    {
+      "case": "center-miss aim assist",
+      "elevation_rad": 0.2290380669576551,
+      "direct_hit": false,
+      "solids": [
+        [
+          [
+            -30,
+            5.2,
+            18.5
+          ],
+          [
+            30,
+            5.7,
+            19.25
+          ]
+        ],
+        [
+          [
+            -30,
+            0,
+            19.2
+          ],
+          [
+            30,
+            6,
+            23
+          ]
+        ]
+      ],
+      "side": -1.0
+    }
+  ],
+  "expected": {
+    "preserve_rope_anchor": true,
+    "pull_speed": 20,
+    "rope_length": 20,
+    "with_narrow_support": "pull to the validated lateral spot on the supported side",
+    "with_wide_support": "pull to the clear center"
+  }
+}

@@ -49,7 +49,7 @@ pub fn write_report(report: &ThreeWayReport) -> Result<PathBuf, String> {
 
 pub fn render_markdown(report: &ThreeWayReport) -> String {
     let mut out = String::new();
-    out.push_str("# ORPHEUS Behavioral Conformance Report\n\n");
+    out.push_str("# ORPHEUS 3-Way Behavioral Conformance Report\n\n");
     out.push_str(&format!("Generated: `{}`\n\n", report.generated_at));
 
     out.push_str("## Summary Matrix\n\n");
@@ -131,9 +131,9 @@ pub fn render_markdown(report: &ThreeWayReport) -> String {
         }
     }
 
-    out.push_str("## Case Matrix\n\n");
-    out.push_str("| Tier | Category | Case ID | Oracle | Current Rust | Evidence |\n");
-    out.push_str("| --- | --- | --- | --- | --- | --- |\n");
+    out.push_str("## Side-by-Side Case Matrix\n\n");
+    out.push_str("| Tier | Category | Case ID | Oracle | Current Rust | Memcpy Rust | Python ZXYM12.11 | Evidence |\n");
+    out.push_str("| --- | --- | --- | --- | --- | --- | --- | --- |\n");
     for ((tier, cat, id), entries) in &rows {
         let find = |kind: ServerKind| -> (&str, String) {
             entries
@@ -147,8 +147,11 @@ pub fn render_markdown(report: &ThreeWayReport) -> String {
             .find_map(|(_, _, src, _)| src.as_ref().map(OracleSource::tag))
             .unwrap_or_else(|| "-".to_owned());
         let (v1, e1) = find(ServerKind::CurrentRust);
+        let (v2, e2) = find(ServerKind::MemcpyRust);
+        let (v3, e3) = find(ServerKind::PythonZxym);
+        let merged_ev = format!("CR:[{e1}] MC:[{e2}] PY:[{e3}]");
         out.push_str(&format!(
-            "| `{tier}` | `{cat}` | `{id}` | `{oracle_tag}` | **{v1}** | {e1} |\n"
+            "| `{tier}` | `{cat}` | `{id}` | `{oracle_tag}` | **{v1}** | **{v2}** | **{v3}** | {merged_ev} |\n"
         ));
     }
 
@@ -158,29 +161,59 @@ pub fn render_markdown(report: &ThreeWayReport) -> String {
 pub fn sample_report_for_unit_test() -> ThreeWayReport {
     ThreeWayReport {
         generated_at: "unit-test".to_owned(),
-        results: vec![ServerSuiteResult {
-            server: ServerKind::CurrentRust,
-            outcomes: vec![
-                CaseOutcome {
+        results: vec![
+            ServerSuiteResult {
+                server: ServerKind::CurrentRust,
+                outcomes: vec![
+                    CaseOutcome {
+                        id: "pr_bot_headshot_zone_vs_bodyshot".to_owned(),
+                        tier: "tier4_core_world".to_owned(),
+                        category: "pr_bot".to_owned(),
+                        oracle: Some(OracleSource::O2Metamorphic {
+                            relation: "head_vs_body_ratio".to_owned(),
+                        }),
+                        verdict: Verdict::Pass,
+                        evidence: "body=70 crit=false; head=140 crit=true".to_owned(),
+                    },
+                    CaseOutcome {
+                        id: "hero_reaper".to_owned(),
+                        tier: "tier1_heroes_32_smoke".to_owned(),
+                        category: "damage".to_owned(),
+                        oracle: None,
+                        verdict: Verdict::SmokeOnly,
+                        evidence: "chunks=4 voices=1 creates=0 proj=0".to_owned(),
+                    },
+                ],
+                startup_error: None,
+            },
+            ServerSuiteResult {
+                server: ServerKind::MemcpyRust,
+                outcomes: vec![CaseOutcome {
                     id: "pr_bot_headshot_zone_vs_bodyshot".to_owned(),
-                    tier: "v2_core_world".to_owned(),
+                    tier: "tier4_core_world".to_owned(),
+                    category: "pr_bot".to_owned(),
+                    oracle: Some(OracleSource::O2Metamorphic {
+                        relation: "head_vs_body_ratio".to_owned(),
+                    }),
+                    verdict: Verdict::Divergence(DivergenceSeverity::Medium),
+                    evidence: "crit ok, voice missing".to_owned(),
+                }],
+                startup_error: None,
+            },
+            ServerSuiteResult {
+                server: ServerKind::PythonZxym,
+                outcomes: vec![CaseOutcome {
+                    id: "pr_bot_headshot_zone_vs_bodyshot".to_owned(),
+                    tier: "tier4_core_world".to_owned(),
                     category: "pr_bot".to_owned(),
                     oracle: Some(OracleSource::O2Metamorphic {
                         relation: "head_vs_body_ratio".to_owned(),
                     }),
                     verdict: Verdict::Pass,
                     evidence: "body=70 crit=false; head=140 crit=true".to_owned(),
-                },
-                CaseOutcome {
-                    id: "hero_reaper".to_owned(),
-                    tier: "v2_heroes_32_slots".to_owned(),
-                    category: "damage".to_owned(),
-                    oracle: None,
-                    verdict: Verdict::SmokeOnly,
-                    evidence: "chunks=4 voices=1 creates=0 proj=0".to_owned(),
-                },
-            ],
-            startup_error: None,
-        }],
+                }],
+                startup_error: None,
+            },
+        ],
     }
 }

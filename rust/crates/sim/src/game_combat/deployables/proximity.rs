@@ -14,7 +14,6 @@ pub(super) struct Proximity {
     pub(super) damage_radius: f64,
     pub(super) hit: crate::game_hitscan::HitDefinition,
     pub(super) impulse: Option<crate::script_init::Knockback>,
-    pub(super) status_effect: Option<(u64, u32)>,
 }
 
 pub(super) struct Inputs<'a> {
@@ -280,28 +279,6 @@ impl Proximity {
                         modify.field("m_modifyHealth")?,
                         &mut |v| values.eval(v),
                     );
-                    let status_effect = life.links("m_subgraphPlug").find_map(|(pos, input)| {
-                        if input != "m_beginPlug" {
-                            return None;
-                        }
-                        let aura = graph.node(pos?).filter(|n| n.class == "STU_431F3FCC")?;
-                        let effect = aura
-                            .field("m_A76A8CF6")
-                            .and_then(|f| f.get("m_A76A8CF6"))
-                            .and_then(asset_guid)?;
-                        let secs = aura
-                            .links("m_subgraphPlug")
-                            .find_map(|(sp, si)| {
-                                if si != "m_beginPlug" {
-                                    return None;
-                                }
-                                let sub = graph.node(sp?)?;
-                                sub.field("m_3B671E99").and_then(|v| values.number(v))
-                            })
-                            .filter(|&s| s.is_finite() && s > 0.0)
-                            .unwrap_or(3.0);
-                        Some((effect, seconds_to_ticks(secs)?))
-                    });
                     profile = Some(Self {
                         arm_ticks,
                         inhibit,
@@ -311,7 +288,6 @@ impl Proximity {
                         damage_radius,
                         hit,
                         impulse,
-                        status_effect,
                     });
                 }
             }

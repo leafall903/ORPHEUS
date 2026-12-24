@@ -1,13 +1,12 @@
 # Repository branches
 
-The default development branch is `main` (renamed from `rust`). Fresh clones check out the native Rust server workspace, and new pull requests should target `main`.
+GitHub's default branch is `rust`. Fresh clones check out the native Rust server workspace, and GitHub suggests `rust` as the base for new pull requests.
 
-| Ref | Purpose | Clone / Checkout command |
+| Branch | Purpose | Clone command |
 | --- | --- | --- |
-| `main` | Native Rust server, Web 3D Scene Viewer, and Lua 5.4 Workshop/Mod workspace. Target for active development and pull requests. | `git clone --branch main https://github.com/leafall903/ORPHEUS.git` |
-| `archive/python` (tag) | Archived Python reference server with legacy launchers, extractors, and reference tests. | `git checkout archive/python` |
-| `archive/*` (tags) | Backup tags created for all retired feature and legacy branches prior to cleanup. | `git tag -l 'archive/*'` |
+| `rust` | Native Rust server, Web 3D Scene Viewer, and Lua 5.4 Workshop/Mod workspace. Target for active development and pull requests. | `git clone --branch rust https://github.com/leafall903/ORPHEUS.git` |
+| `python` | Archived Python reference server with legacy launchers, extractors, and reference tests. | `git clone --branch python https://github.com/leafall903/ORPHEUS.git` |
 
-To update an existing clone's remote default pointer after switching the GitHub default branch to `main`, run `git remote set-head origin -a`. This preserves the upstreams configured for existing local branches.
+To update an existing clone's remote default pointer, run `git remote set-head origin -a`. This preserves the upstreams configured for existing local branches.
 
-Run `git ls-remote --symref origin HEAD refs/heads/main` to verify the remote default branch. See [docs/STATE.md](STATE.md) for current gameplay and original-client evidence.
+Run `git ls-remote --symref origin HEAD refs/heads/python refs/heads/rust` to verify the remote default and both named branches. See the [feature status](../README.md#current-status) for current gameplay and original-client evidence.

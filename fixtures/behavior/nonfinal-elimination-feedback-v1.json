@@ -1,0 +1,21 @@
+{
+  "runtime": "1.74.0.0.104319",
+  "scope": "prepared owner feedback across a settled direct-damage contribution and a final blow",
+  "input": {
+    "target_index": 5,
+    "contributor_damage": 40.0,
+    "final_blow_damage": 500.0
+  },
+  "wire": {
+    "graph": 455,
+    "action_positions": [
+      127,
+      128
+    ]
+  },
+  "expected": {
+    "contributor_one_shot": 1,
+    "final_blow_one_shot": 1,
+    "pure_support_new_effect": false
+  }
+}

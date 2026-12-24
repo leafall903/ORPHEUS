@@ -1,0 +1,28 @@
+{
+  "schema_version": 1,
+  "case_id": "practice-target-equipment-v1",
+  "evidence": "prepared-retail-104319-headless",
+  "expected": {
+    "tracer_weapon": 22,
+    "reaper_weapon": 25,
+    "body_hint": 31,
+    "body_open_stack": 17,
+    "body_open_flag": 25456,
+    "suppress_player_picker": 7265,
+    "picker_active": 30,
+    "picker_inactive_map_states": [30, 31, 32, 33]
+  },
+  "checks": [
+    "localized Tracer from typed first target",
+    "nearby controller permits H with prompt 31 alone, including after full refresh",
+    "controller/body/console routing",
+    "enable H but keep ordinary hero selection locked at the console",
+    "acknowledge the local body flag before showing the controller bar, then restore prompt on cancel",
+    "eleven true H requests alternate after delivery, with the player unchanged",
+    "player close or player selection dismisses the bar, incomplete target reply is ignored",
+    "explicit cancel and walk-away release the picker",
+    "reject far/wrong/unopened/cancelled/same selection",
+    "observer equipment after fresh identity",
+    "player remains Soldier"
+  ]
+}

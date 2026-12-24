@@ -8,12 +8,13 @@ use orpheus_launcher::p5_input::{
 use orpheus_launcher::p5_sampler::{PeFingerprint, read_pe_fingerprint};
 use serde::{Deserialize, Serialize};
 
+use crate::h32_wire_runner::H32ThreeWaySuite;
 use crate::p5_calibration::{
     ActiveSession, TraceSummary, calibrate_feet_candidates, evaluate_trace_against_pred,
     record_closed_loop_trace, record_closed_loop_trace_with_opts, separate_predicted_mover_with_ms,
     swap_hero_and_wait,
 };
-use crate::v2_cases::{HeroRosterEntry, load_all_v2_cases, load_hero_roster_from_v2};
+use crate::schema::{HeroSpec, load_all_corpora};
 
 const CASSIDY_GUID: &str = "0x02E0000000000042";
 const HANZO_GUID: &str = "0x02E0000000000005";
@@ -84,7 +85,7 @@ fn summarize_slot(slot: &str, sum: &TraceSummary) -> SlotPredictionMetrics {
 
 fn probe_single_hero_live(
     sess: &mut ActiveSession,
-    hero: &HeroRosterEntry,
+    hero: &HeroSpec,
     idx_in_batch: usize,
     fp: &PeFingerprint,
 ) -> Result<HeroLiveP5Summary, String> {
@@ -374,8 +375,7 @@ pub fn run_live_p5_full_32_heroes_prediction_scan() -> Result<PathBuf, String> {
         return Err(format!("Overwatch.exe not found at {}", exe_path.display()));
     }
     let fp = read_pe_fingerprint(&exe_path).map_err(|e| format!("read PE: {e}"))?;
-    let v2_files = load_all_v2_cases()?;
-    let hero_roster = load_hero_roster_from_v2(&v2_files)?;
+    let corpora = load_all_corpora()?;
 
     let out_dir = PathBuf::from(
         r"C:\Users\dongl\.gemini\antigravity\brain\e45f5f04-724e-40e6-8070-9f3acfb3359b",
@@ -422,7 +422,9 @@ pub fn run_live_p5_full_32_heroes_prediction_scan() -> Result<PathBuf, String> {
             pos
         }
     };
-    let selected_heroes: Vec<&HeroRosterEntry> = hero_roster
+    let selected_heroes: Vec<&HeroSpec> = corpora
+        .tier1
+        .heroes
         .iter()
         .filter(|h| {
             filter_ids
@@ -572,14 +574,29 @@ fn render_p5_full32_report(suite: &P5Full32Suite) -> String {
 }
 
 pub fn write_unified_diff_report(out_dir: &Path, p5: &P5Full32Suite) -> Result<PathBuf, String> {
+    let h32_path = out_dir.join("scratch").join("h32_three_way_results.json");
+    let h32_opt: Option<H32ThreeWaySuite> = fs::read_to_string(&h32_path)
+        .ok()
+        .and_then(|s| serde_json::from_str(&s).ok());
+
     let mut md = String::from(
         "# ORPHEUS 104319 Full 32-Hero Unified Conformance & Prediction Difference Report\n\n",
     );
     md.push_str(&format!(
-        "- Retail Client P5 Coverage: `{}/{}` heroes scanned against live `Overwatch.exe (104319)`\n\n",
+        "- Retail Client P5 Coverage: `{}/{}` heroes scanned against live `Overwatch.exe (104319)`\n",
         p5.heroes.iter().filter(|h| h.error.is_none()).count(),
         p5.heroes.len()
     ));
+    if let Some(h32) = &h32_opt {
+        md.push_str(&format!(
+            "- Headless 3-Way Wire Coverage: `{}` V2 cases (`heroes_32_slots_v2.json`) across `Current Rust`, `Memcpy Rust`, `Python ZXYM12.11`\n\n",
+            h32.total_v2_cases
+        ));
+    } else {
+        md.push_str(
+            "- Headless 3-Way Wire Coverage: `scratch/h32_three_way_results.json` not found\n\n",
+        );
+    }
 
     md.push_str(
         "## 1. Top Retail `104319` Client-vs-Server Prediction Divergences (All 32 Heroes)\n\n",
@@ -612,6 +629,74 @@ pub fn write_unified_diff_report(out_dir: &Path, p5: &P5Full32Suite) -> Result<P
                 h.hero_id,
                 h.error.as_deref().unwrap_or("unknown"),
             ));
+        }
+    }
+
+    if let Some(h32) = &h32_opt {
+        md.push_str("\n## 2. Headless 3-Way (`Current Rust` vs `Memcpy Rust` vs `Python`) Discrepancies\n\n");
+        md.push_str("| Hero | Check / Slot | Current Rust | Memcpy Rust | Python ZXYM12.11 | Issue |\n| --- | --- | --- | --- | --- | --- |\n");
+        let cur = h32.servers.first();
+        let mem = h32.servers.get(1);
+        let py = h32.servers.get(2);
+        for (idx, p5_h) in p5.heroes.iter().enumerate() {
+            let ch = cur.and_then(|s| s.heroes.get(idx));
+            let mh = mem.and_then(|s| s.heroes.get(idx));
+            let ph = py.and_then(|s| s.heroes.get(idx));
+            if let (Some(c), Some(m)) = (ch, mh) {
+                if !c.hp_ok || !m.hp_ok || !ph.is_some_and(|p| p.hp_ok) {
+                    md.push_str(&format!(
+                        "| `{}` | Spawn HP (`{:.0}`) | `{:?}` | `{:?}` | `{:?}` | HP mismatch |\n",
+                        p5_h.hero_id,
+                        c.expected_hp,
+                        c.spawn_hp,
+                        m.spawn_hp,
+                        ph.and_then(|p| p.spawn_hp),
+                    ));
+                }
+                if (c.bot_hits == 0) != (m.bot_hits == 0) || (c.bot_hits == 0 && m.bot_hits == 0) {
+                    md.push_str(&format!(
+                        "| `{}` | Bot Primary | hits={} crits={} | hits={} crits={} | N/A | {} |\n",
+                        p5_h.hero_id,
+                        c.bot_hits,
+                        c.bot_crits,
+                        m.bot_hits,
+                        m.bot_crits,
+                        if c.bot_hits == 0 && m.bot_hits == 0 {
+                            "0 hits on both"
+                        } else {
+                            "Current vs Memcpy hit diff"
+                        }
+                    ));
+                }
+                for (si, cs) in c.slots.iter().enumerate() {
+                    let ms = m.slots.get(si);
+                    let m_dxz = ms.map_or(0.0, |x| x.dxz);
+                    let m_dy = ms.map_or(0.0, |x| x.dy);
+                    let m_chunks = ms.map_or(0, |x| x.chunks);
+                    if cs.chunks == 0
+                        || m_chunks == 0
+                        || (cs.dxz - m_dxz).abs() > 0.75
+                        || (cs.dy - m_dy).abs() > 0.40
+                        || cs.created != ms.map_or(0, |x| x.created)
+                    {
+                        md.push_str(&format!(
+                            "| `{}` | `{}` | ch={} xz={:.2} dy={:.2} ent={} | ch={} xz={:.2} dy={:.2} ent={} | ch={} xz={:.2} | Wire diff |\n",
+                            p5_h.hero_id,
+                            cs.slot,
+                            cs.chunks,
+                            cs.dxz,
+                            cs.dy,
+                            cs.created,
+                            m_chunks,
+                            m_dxz,
+                            m_dy,
+                            ms.map_or(0, |x| x.created),
+                            ph.and_then(|p| p.slots.get(si)).map_or(0, |x| x.chunks),
+                            ph.and_then(|p| p.slots.get(si)).map_or(0.0, |x| x.dxz),
+                        ));
+                    }
+                }
+            }
         }
     }
 

@@ -126,7 +126,7 @@ pub trait World {
     }
 
     /// Queue a horizontal swept blink along current movement throttle (or facing).
-    fn queue_blink(&mut self, _site: Site, _frame: u32, _distance: f64, _dur: f64) -> bool {
+    fn queue_blink(&mut self, _site: Site, _frame: u32, _distance: f64) -> bool {
         false
     }
 
@@ -229,13 +229,7 @@ pub trait World {
         false
     }
 
-    fn execute_recall(
-        &mut self,
-        _site: Site,
-        _frame: u32,
-        _lookback: f64,
-        _dur: f64,
-    ) -> Option<[f64; 3]> {
+    fn execute_recall(&mut self, _site: Site, _frame: u32) -> Option<[f64; 3]> {
         None
     }
 
@@ -394,6 +388,7 @@ pub trait World {
     fn entity_alive(&self, _site: Site, _entity: u32) -> bool {
         false
     }
+
     fn tracked_targets(
         &mut self,
         _site: Site,
@@ -404,6 +399,7 @@ pub trait World {
     ) -> Option<Vec<u32>> {
         None
     }
+
     #[allow(clippy::too_many_arguments)]
     fn swept_tracked_targets(
         &mut self,
@@ -413,7 +409,6 @@ pub trait World {
         _end_offset: Option<[f64; 3]>,
         _local_space: bool,
         radius: f64,
-        _sight_origin: Option<[f64; 3]>,
         _visible: bool,
         filter: &Json,
     ) -> Option<Vec<TrackedTarget>> {
@@ -424,14 +419,17 @@ pub trait World {
                 .collect(),
         )
     }
+
     fn admits_profiled_radius_targets(&self, _site: Site) -> bool {
         false
     }
+
     /// True when a static placement has a captured actor sample for this evaluation frame.
     /// False defers the query and None means this host does not supply placement samples.
     fn placed_radius_sample(&self, _site: Site, _sample_ms: u64) -> Option<bool> {
         None
     }
+
     /// State of a host-provided frozen entity sample. None selects the ordinary array path.
     fn entity_array_sample(&self, _site: Site, _sample_ms: u64) -> Option<bool> {
         None

@@ -317,7 +317,6 @@ impl RoomSimulation {
                 } else {
                     if !player.mover.is_stunned() {
                         player.mover.set_move_request(runtime.move_request());
-                        player.mover.set_owner_move(runtime.owner_move());
                     }
                     for (frame, change, _server_only) in velocity_changes {
                         player.mover.queue_status_velocity_change(frame, change);
@@ -377,9 +376,8 @@ impl RoomSimulation {
                 });
                 let diagnostics = snapshot.map(|s| s.diagnostics.len());
                 crate::owner_trace::playtest(format_args!(
-                    "entity-play event=result entity={wire:08x} ok={} err={:?} graphs={graphs:?} diagnostics={diagnostics:?}",
-                    outcome.is_ok(),
-                    outcome.as_ref().err()
+                    "entity-play event=result entity={wire:08x} ok={} graphs={graphs:?} diagnostics={diagnostics:?}",
+                    outcome.is_ok()
                 ));
             }
             if let Some(mut pet) = self

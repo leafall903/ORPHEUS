@@ -640,11 +640,8 @@ impl State {
                     // inside a server-driven motion camera window (`STU_4773DA56`
                     // / `server_only STU_316CFEF2` + bounded tail), eliminating
                     // 20.8 Hz (`48 ms`) stepping during server-driven dashes.
-                    let reliable_only = drain
-                        || (!send_world
-                            && !peer.world.has_high_rate_motion(
-                                room.world.as_ref().map(|w| w.scene.simulation()),
-                            ));
+                    let reliable_only =
+                        drain || (!send_world && !peer.world.has_server_camera_motion());
                     if !reliable_only {
                         let simulation = room.world.as_ref().map(|world| world.scene.simulation());
                         peer.flush_combat(&schemas, room_now, simulation)?;

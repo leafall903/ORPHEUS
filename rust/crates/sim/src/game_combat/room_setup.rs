@@ -893,9 +893,8 @@ impl RoomSimulation {
         #[cfg(not(feature = "lua-mods"))]
         let has_mods = false;
         let has_workshop = self.has_workshop_program();
-        let has_practice_target = self.services().practice_target_bot.is_some();
         let mut teleports: Vec<(BodyId, u32, Vec3, u32)> = Vec::new();
-        if has_props || has_mods || has_workshop || has_practice_target {
+        if has_props || has_mods || has_workshop {
             let tp_candidates: Vec<(BodyId, u8, u32, Vec3)> = self
                 .actors_index()
                 .players_by_wire

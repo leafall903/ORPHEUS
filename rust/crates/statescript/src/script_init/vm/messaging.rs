@@ -317,7 +317,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 };
                 if target == site.entity {
                     self.start_loaded_script(site, &request)?;
-                    let _ = self.world.play_script(site, target, request);
                 } else if !self.world.play_script(site, target, request) {
                     self.report(site, Issue::UnsupportedField("PlayScript target component"));
                     return Ok(false);
@@ -349,7 +348,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         };
                         if target == site.entity {
                             self.start_loaded_script(site, &request)?;
-                            let _ = self.world.play_script(site, target, request);
                         } else {
                             let _ = self.world.play_script(site, target, request);
                         }

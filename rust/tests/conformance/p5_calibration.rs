@@ -928,7 +928,7 @@ pub(crate) fn teleport_and_clear(
     let deadline = Instant::now() + Duration::from_secs(12);
     let cur_p = loop {
         if let Some((_, pos, _, _)) = read_first_player_actor_full(debug_addr) {
-            if dist3(pos, tgt) < 0.55 {
+            if dist3(pos, tgt) < 2.0 {
                 break pos;
             }
         }
@@ -939,7 +939,6 @@ pub(crate) fn teleport_and_clear(
         }
         std::thread::sleep(Duration::from_millis(80));
     };
-    std::thread::sleep(Duration::from_millis(40));
     clear_mod_to_noop(debug_addr, lua_path)?;
     std::thread::sleep(Duration::from_millis(450));
     let actual_pos = read_first_player_actor_full(debug_addr)
@@ -1044,31 +1043,26 @@ pub(crate) fn separate_predicted_mover_with_ms(
     cands: &[u64],
     pause_ms: u64,
 ) -> Result<SeparatedMover, String> {
-    let attempts = [pause_ms, pause_ms.max(320), pause_ms.max(400)];
-    let mut last_err = String::new();
-    for (idx, ms) in attempts.into_iter().enumerate() {
-        match separate_predicted_mover_once(sampler, pid, debug_addr, lockstep, lua_path, cands, ms)
-        {
-            Ok(res) => return Ok(res),
-            Err(err) if err.starts_with("G2_PRED_EMPTY") && idx + 1 < attempts.len() => {
-                eprintln!(
-                    "[P5] retrying G2_PRED separation ({}/3) after: {err}",
-                    idx + 2
-                );
-                let _ = hide_process_window(pid);
-                std::thread::sleep(Duration::from_millis(400));
-                {
-                    let mut guard = WindowInputGuard::new(pid);
-                    let _ = guard.press_key(VK_W, SC_W);
-                    std::thread::sleep(Duration::from_millis(200));
-                    let _ = guard.release_key(VK_W, SC_W);
-                }
-                last_err = err;
-            }
-            Err(err) => return Err(err),
+    match separate_predicted_mover_once(
+        sampler, pid, debug_addr, lockstep, lua_path, cands, pause_ms,
+    ) {
+        Ok(res) => Ok(res),
+        Err(err) if err.starts_with("G2_PRED_EMPTY") => {
+            eprintln!("[P5] retrying G2_PRED separation after: {err}");
+            std::thread::sleep(Duration::from_millis(600));
+            let _ = hide_process_window(pid);
+            separate_predicted_mover_once(
+                sampler,
+                pid,
+                debug_addr,
+                lockstep,
+                lua_path,
+                cands,
+                pause_ms.max(320),
+            )
         }
+        Err(err) => Err(err),
     }
-    Err(last_err)
 }
 
 fn separate_predicted_mover_once(
@@ -1101,8 +1095,6 @@ fn separate_predicted_mover_once(
 
     let mut max_paused_xz = vec![0.0_f32; probe.len()];
     let mut best_paused_pos = base_c.clone();
-    let mut last_paused_pos = base_c.clone();
-    let mut update_counts = vec![0u32; probe.len()];
     let mut sane_reads = vec![true; probe.len()];
     let mut vel_offset = None;
 
@@ -1127,10 +1119,6 @@ fn separate_predicted_mover_once(
                     if !is_sane_world_pos(cur, base_s, 15.0) {
                         sane_reads[i] = false;
                         continue;
-                    }
-                    if dist3(last_paused_pos[i], cur) > 1e-4 {
-                        update_counts[i] += 1;
-                        last_paused_pos[i] = cur;
                     }
                     let d = dist_xz(base_c[i], cur);
                     if d > max_paused_xz[i] {
@@ -1194,9 +1182,6 @@ fn separate_predicted_mover_once(
     let mut pred_addrs = Vec::new();
     let mut repl_addrs = Vec::new();
     let mut best_open_xz = 0.0_f32;
-    // Filter out 64-frame prediction ring-buffer slots (update <=1x per pause)
-    // by preferring live movers that update continuously (>=5 transitions).
-    let mut live_pred_addrs = Vec::new();
     for (i, &addr) in probe.iter().enumerate() {
         if !sane_reads[i] {
             continue;
@@ -1207,17 +1192,11 @@ fn separate_predicted_mover_once(
         let dz = best_paused_pos[i][2] - base_c[i][2];
         let dir_ok = (dx * fwd_x + dz * fwd_z) > 0.25 && dy.abs() < 1.5;
         if (0.35..=12.0).contains(&d) && dir_ok {
-            if update_counts[i] >= 5 {
-                live_pred_addrs.push(addr);
-            }
             pred_addrs.push(addr);
             best_open_xz = best_open_xz.max(d);
         } else if d < 0.10 {
             repl_addrs.push(addr);
         }
-    }
-    if !live_pred_addrs.is_empty() {
-        pred_addrs = live_pred_addrs;
     }
     if pred_addrs.is_empty() {
         for (i, &addr) in probe.iter().enumerate() {
@@ -1389,16 +1368,13 @@ pub(crate) struct MultiCandTrace {
     pub(crate) server_start: [f32; 3],
     pub(crate) server_end: [f32; 3],
     pub(crate) server_peak_dy: f32,
-    pub(crate) server_peak_xz: f32,
 }
 
 pub(crate) struct TraceSummary {
     pub(crate) best_addr: u64,
     pub(crate) client_xz: f32,
-    pub(crate) client_peak_xz: f32,
     pub(crate) client_peak_dy: f32,
     pub(crate) server_xz: f32,
-    pub(crate) server_peak_xz: f32,
     pub(crate) server_peak_dy: f32,
     pub(crate) raw_o4: O4CalibrationResult,
     pub(crate) best_lag_ticks: i32,
@@ -1432,31 +1408,19 @@ pub(crate) fn record_closed_loop_trace_with_opts(
         reset_cooldowns,
     )?;
     let addrs: Vec<u64> = cands.to_vec();
-    let required_settled = addrs.len().div_ceil(2);
-    let mut settled_streak = 0u8;
-    for _ in 0..22 {
-        let settled_count = addrs
-            .iter()
-            .filter(|&&addr| {
-                sess.sampler
-                    .read_vec3(addr)
-                    .is_ok_and(|cp| dist3(cp, s0) <= 0.55)
-            })
-            .count();
-        if !addrs.is_empty() && settled_count >= required_settled {
-            settled_streak += 1;
-            if settled_streak >= 2 {
-                break;
-            }
-        } else {
-            settled_streak = 0;
+    for _ in 0..8 {
+        if addrs.iter().any(|&addr| {
+            sess.sampler
+                .read_vec3(addr)
+                .is_ok_and(|cp| dist3(cp, s0) <= 0.55)
+        }) {
+            break;
         }
-        std::thread::sleep(Duration::from_millis(40));
+        std::thread::sleep(Duration::from_millis(50));
     }
     let mut client_samples: Vec<Vec<(u32, [f32; 3])>> = vec![Vec::new(); addrs.len()];
     let mut server_samples: Vec<(u32, [f32; 3])> = Vec::new();
     let mut server_peak_dy = 0.0_f32;
-    let mut server_peak_xz = 0.0_f32;
 
     let t0 = Instant::now();
     {
@@ -1467,7 +1431,6 @@ pub(crate) fn record_closed_loop_trace_with_opts(
             on_ms(elapsed_ms, &mut guard);
             if let Some((_, sp, _, _)) = read_first_player_actor_full(sess.debug_addr) {
                 server_peak_dy = server_peak_dy.max(sp[1] - s0[1]);
-                server_peak_xz = server_peak_xz.max(dist_xz(s0, sp));
                 server_samples.push((tick, sp));
             }
             for (i, &addr) in addrs.iter().enumerate() {
@@ -1489,7 +1452,6 @@ pub(crate) fn record_closed_loop_trace_with_opts(
         .map(|(_, p, _, _)| p)
         .unwrap_or(s0);
     server_peak_dy = server_peak_dy.max(server_end[1] - s0[1]);
-    server_peak_xz = server_peak_xz.max(dist_xz(s0, server_end));
     Ok(MultiCandTrace {
         addrs,
         client_samples,
@@ -1497,7 +1459,6 @@ pub(crate) fn record_closed_loop_trace_with_opts(
         server_start: s0,
         server_end,
         server_peak_dy,
-        server_peak_xz,
     })
 }
 
@@ -1507,7 +1468,7 @@ pub(crate) fn evaluate_trace_against_pred(
     fp_stamp: u32,
     fp_size: u32,
 ) -> TraceSummary {
-    let mut best_addr = pred_addrs.first().copied().unwrap_or(0);
+    let mut best_addr = pred_addrs[0];
     let mut best_idx = 0usize;
     let mut found = false;
     let mut best_score = f64::INFINITY;
@@ -1546,7 +1507,6 @@ pub(crate) fn evaluate_trace_against_pred(
         }
         let mut local_best_lag = 0i32;
         let mut local_best_o4 = raw_o4.clone();
-        let mut local_best_score = raw_o4.mean_err_cm + 0.1 * raw_o4.max_err_cm;
         for lag in -8..=8i32 {
             let shifted: Vec<(u32, [f32; 3])> = trace.client_samples[i]
                 .iter()
@@ -1556,15 +1516,13 @@ pub(crate) fn evaluate_trace_against_pred(
                 })
                 .collect();
             let o4 = eval_o4_samples(&shifted, &trace.server_samples, fp_stamp, fp_size);
-            let score = o4.mean_err_cm + 0.1 * o4.max_err_cm;
-            if o4.matched_samples >= 10 && score < local_best_score {
-                local_best_score = score;
+            if o4.matched_samples >= 10 && o4.mean_err_cm < local_best_o4.mean_err_cm {
                 local_best_lag = lag;
                 local_best_o4 = o4;
             }
         }
-        if local_best_score < best_score {
-            best_score = local_best_score;
+        if local_best_o4.mean_err_cm < best_score {
+            best_score = local_best_o4.mean_err_cm;
             best_addr = addr;
             best_idx = i;
             found = true;
@@ -1574,31 +1532,25 @@ pub(crate) fn evaluate_trace_against_pred(
         }
     }
 
-    let (client_xz, client_peak_xz, client_peak_dy) = if found {
+    let (client_xz, client_peak_dy) = if found {
         let samples = &trace.client_samples[best_idx];
         if let (Some(&(_, c0)), Some(&(_, c1))) = (samples.first(), samples.last()) {
             let peak_dy = samples
                 .iter()
                 .map(|&(_, p)| p[1] - c0[1])
                 .fold(0.0_f32, f32::max);
-            let peak_xz = samples
-                .iter()
-                .map(|&(_, p)| dist_xz(c0, p))
-                .fold(0.0_f32, f32::max);
-            (dist_xz(c0, c1), peak_xz, peak_dy)
+            (dist_xz(c0, c1), peak_dy)
         } else {
-            (0.0, 0.0, 0.0)
+            (0.0, 0.0)
         }
     } else {
-        (0.0, 0.0, 0.0)
+        (0.0, 0.0)
     };
     TraceSummary {
         best_addr,
         client_xz,
-        client_peak_xz,
         client_peak_dy,
         server_xz: dist_xz(trace.server_start, trace.server_end),
-        server_peak_xz: trace.server_peak_xz,
         server_peak_dy: trace.server_peak_dy,
         raw_o4: best_raw,
         best_lag_ticks: best_lag,
@@ -1645,7 +1597,7 @@ pub(crate) fn run_open_loop_window(
     Ok((dist_xz(start_c, end_c), max_xz, peak_dy))
 }
 
-pub(crate) fn eval_o4_samples(
+fn eval_o4_samples(
     client_samples: &[(u32, [f32; 3])],
     server_samples: &[(u32, [f32; 3])],
     fp_stamp: u32,

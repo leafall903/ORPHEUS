@@ -66,9 +66,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 field(&node.fields, "m_3D667CE3")
             }
         };
-        let visible = field(&node.fields, "m_32AFE9AA").as_u64() == Some(1)
-            && (field(&node.fields, "m_08285CD6").as_u64() != Some(0)
-                || !field(&node.fields, "m_3D667CE3").is_null());
+        let visible = field(&node.fields, "m_32AFE9AA").as_u64() == Some(1);
         let angle_field = field(&node.fields, "m_A30B383E");
         if !angle_field.is_null() {
             let Some(angle) = self
@@ -90,9 +88,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         let candidates: Option<Vec<crate::script_init::TrackedTarget>> = if visible {
             self.world
-                .swept_tracked_targets(
-                    site, origin, offset, None, false, radius, None, true, filter,
-                )
+                .swept_tracked_targets(site, origin, offset, None, false, radius, true, filter)
                 .or_else(|| {
                     self.world
                         .tracked_targets(site, origin, offset, radius, filter)

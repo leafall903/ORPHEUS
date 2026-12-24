@@ -179,14 +179,11 @@ impl RoomScriptWorld<'_> {
         let reach = 35.0;
         let vm_frame = pose.movement.frame.unwrap_or(0);
         let probe = match frame.ray_cast(site, vm_frame, origin, dir, reach).flatten() {
-            Some(hit) => {
-                let backoff = if hit.normal[1] < 0.5 { 0.95 } else { 0.35 };
-                [
-                    hit.point[0] + hit.normal[0] * backoff,
-                    hit.point[1] + hit.normal[1] * backoff,
-                    hit.point[2] + hit.normal[2] * backoff,
-                ]
-            }
+            Some(hit) => [
+                hit.point[0] + hit.normal[0] * 0.35,
+                hit.point[1] + hit.normal[1] * 0.35,
+                hit.point[2] + hit.normal[2] * 0.35,
+            ],
             None => crate::static_ray::along(origin, dir, reach),
         };
         let down_origin = [probe[0], probe[1] + 1.5, probe[2]];
@@ -645,7 +642,7 @@ impl RoomScriptWorld<'_> {
         };
         let graphs = std::sync::Arc::clone(&self.env().graphs);
         let frame = self.env().spatial_frame.clone();
-        if valid_entity(target) {
+        if target != entity && valid_entity(target) {
             if let Some(ticks) =
                 crate::game_combat::extract_play_script_stun_ticks(&graphs, &request)
             {
@@ -653,8 +650,6 @@ impl RoomScriptWorld<'_> {
                     let _ = outbox.script_requests.queue_stun(frame, target, ticks);
                 }
             }
-        }
-        if target != entity && valid_entity(target) {
             if graphs.graph(request.graph).is_some() && !graphs.is_client_only_graph(request.graph)
             {
                 if let Some(outbox) = self.requests_mut() {
@@ -756,18 +751,6 @@ impl RoomScriptWorld<'_> {
                 }
             }
             EntityRelation::CreatorBody => self.spatial_frame()?.actor_creator(entity),
-            EntityRelation::Participant => {
-                if !valid_entity(entity) {
-                    Some(0)
-                } else if let Some(frame) = self.spatial_frame() {
-                    frame
-                        .actor_creator(entity)
-                        .or_else(|| frame.actor_owner(entity))
-                        .or(Some(entity))
-                } else {
-                    Some(entity)
-                }
-            }
             EntityRelation::PossessedBody if !valid_entity(entity) => Some(0),
             EntityRelation::ControllerBodyField if entity == sub.controller => Some(sub.entity),
             EntityRelation::ControllerBodyField

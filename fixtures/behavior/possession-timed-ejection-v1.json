@@ -1,0 +1,17 @@
+{
+  "schema": 1,
+  "scenario": "Timed possession exit: grounded Q, Q during rising boost, forced defeat, no exit",
+  "input": {
+    "pilot_animation_raw": 27
+  },
+  "expected": {
+    "minimum_up_speed": 1.0,
+    "minimum_rise": 0.25,
+    "minimum_shell_rise": 0.04,
+    "no_launch_tolerance": 0.03
+  },
+  "notes": [
+    "Animation identity is a pinned 104319 test observation, not a production registration.",
+    "Kinetic bounds test upward motion and separation, not undocumented stock eject speed."
+  ]
+}

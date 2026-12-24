@@ -660,7 +660,7 @@ pub fn run_stage_c_breadth_and_stress() -> Result<PathBuf, String> {
     md.push_str(&format!(
         "Oracle Sources: `{}` | `O5(o5_static_table.json)`\n\n",
         OracleSource::O1DataTable {
-            source_ref: "heroes_32_slots_v2".to_owned()
+            source_ref: "tier1_heroes_32_v1".to_owned()
         }
         .tag()
     ));

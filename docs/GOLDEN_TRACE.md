@@ -53,12 +53,3 @@ SHA-256 without a line terminator: `43509cdb3d72c38a4625c41276426c777d728ad1771d
 Only invented inputs and expected values belong in public fixtures. Store prepared traces, detailed per-entity observations and diffs under owner-controlled local storage (the private runner's golden directory or a maintainer's machine). Do not include profiles, keys, addresses, raw packets, memory dumps, or the Python journal's private stored-state graph. Keep private paths and game-derived values out of public logs and artifacts. A public check may report scope, revision, count, result and an approved manifest fingerprint.
 
 Before using a Soldier trace as a migration gate, require two identical independent Python recordings on the same platform and two identical Rust runs from the same inputs. Test that the comparator catches a changed field, an extra effect, swapped ordering, a reused identity, a missing final tick and a different manifest/platform. Preserve the selected reference and a tagged client verification report. A first differing tick provides a debugging lead for [#72](https://github.com/leafall903/ORPHEUS/issues/72) or [#121](https://github.com/leafall903/ORPHEUS/issues/121) only if their relevant behavior is inside the declared scope. A stable trace or a single clean client session cannot close either issue.
-
-## Pure-Data Client Prediction Golden Traces (Implemented)
-
-To protect live `104319` client-prediction parity in headless GitHub Actions CI without committing copyrighted game assets or running `Overwatch.exe` in the cloud, `fixtures/conformance/golden_traces/*.json` stores compact pure-data traces:
-
-- **Contents:** Case ID, hero name, input timeline, expected displacement/thresholds, and recorded client-prediction trajectory coordinates (`tick`, `x`, `y`, `z`, `flags`). No binaries, dumps, keys, account IDs, or copyrighted assets.
-- **Export:** Set `ORPHEUS_EXPORT_GOLDEN_TRACE_DIR=<dir>` when running a local `#[ignore]` live conformance suite via `rust/tests/conformance/live_harness.rs`.
-- **Offline CI replay:** `golden_trace_offline_client_prediction_regression` (inside `cargo test --locked --test conformance`, and required by `.github/workflows/public-checks.yml`) loads every JSON trace, validates schema/bounds, and replays the trajectory assertions offline.
-- **Automated guardrail:** `golden_traces_are_pure_data_and_valid` in `rust/tests/code_quality_gates.rs` enforces UTF-8 (no BOM), valid JSON schema, non-empty samples, and finite numeric bounds for every file under `fixtures/conformance/golden_traces/`.

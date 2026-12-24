@@ -1,0 +1,10 @@
+{
+  "case_id": "sticky-projectile.synthetic.v1",
+  "initial_target_feet_xz": [0.0, 3.0],
+  "moved_target_feet_xz": [2.0, 4.0],
+  "initial_contact": [0.0, 1.0, 2.5],
+  "moved_contact": [2.0, 1.0, 3.5],
+  "fuse_seconds": 1.0,
+  "initial_damage": 40.0,
+  "blast_damage": 80.0
+}

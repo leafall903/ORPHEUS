@@ -138,9 +138,15 @@ impl RoomSimulation {
                             state
                                 .mover
                                 .force_scripted_motion(tick, ScriptedMotion::Teleport(reloc));
-                            if let Some(runtime) = state.runtime.as_mut() {
-                                runtime.clear_recall_history();
-                            }
+                        }
+                        if let Some(mut pose) = self
+                            .world
+                            .get_mut::<crate::room_script_world::components::ScriptPoseComponent>(
+                                ecs_entity,
+                            )
+                        {
+                            pose.recall_history.clear();
+                            pose.recall_rewind = None;
                         }
                     } else if let Some(&ecs_entity) = self.actors_index().by_wire.get(&entity) {
                         if let Some(mut state) = self.world.get_mut::<BotState>(ecs_entity) {

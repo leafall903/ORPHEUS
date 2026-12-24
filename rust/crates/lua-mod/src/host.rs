@@ -858,6 +858,23 @@ pub(super) fn marshal_context(lua: &Lua, ctx: &ModRoomContext) -> mlua::Result<T
         bots.raw_set(idx + 1, marshal_player(lua, b)?)?;
     }
     tbl.raw_set("bots", bots)?;
+    let seats = lua.create_table()?;
+    for (idx, seat) in ctx.lobby_bots.iter().enumerate() {
+        let row = lua.create_table()?;
+        row.raw_set("hero", seat.hero as i64)?;
+        row.raw_set("team", seat.team)?;
+        row.raw_set("slot", seat.slot)?;
+        row.raw_set("difficulty", seat.difficulty as i64)?;
+        if let Some(position) = seat.spawn {
+            row.raw_set("spawn", make_vec3(lua, position)?)?;
+        }
+        seats.raw_set(idx + 1, row)?;
+    }
+    tbl.raw_set("lobby_bots", seats)?;
+    if let Some(goal) = ctx.objective {
+        tbl.raw_set("objective", make_vec3(lua, goal)?)?;
+    }
+    tbl.raw_set("phase", ctx.phase)?;
     Ok(tbl)
 }
 
@@ -1138,6 +1155,11 @@ pub(super) fn parse_single_action(table: &Table) -> Result<ModAction, ModScriptE
         }
         "despawn_bot" => Ok(ModAction::DespawnBot {
             entity: parse_u32_field(table, "entity")?,
+        }),
+        "navigate_bot" => Ok(ModAction::NavigateBot {
+            entity: parse_u32_field(table, "entity")?,
+            destination: parse_vec3_field(table, "destination")?,
+            aim: parse_vec3_field(table, "aim")?,
         }),
         "set_bot_ai" => Ok(ModAction::SetBotAi {
             entity: parse_u32_field(table, "entity")?,

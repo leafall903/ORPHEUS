@@ -5,181 +5,7 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 
 use crate::anchors::AnchorCatalog;
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct HeroRosterEntry {
-    pub id: String,
-    pub name: String,
-    pub hero_guid: String,
-    pub slots: Vec<String>,
-}
-
-pub fn load_hero_roster_from_v2(files: &[V2CaseFile]) -> Result<Vec<HeroRosterEntry>, String> {
-    let h32 = files
-        .iter()
-        .find(|f| f.wave == "HEROES_32")
-        .ok_or_else(|| "missing HEROES_32 wave in fixtures/conformance/v2/cases/".to_owned())?;
-    let mut by_guid: BTreeMap<String, HeroRosterEntry> = BTreeMap::new();
-    for case in &h32.cases {
-        let Some(hero_guid) = case.hero.as_deref() else {
-            continue;
-        };
-        let key = hero_guid.to_ascii_uppercase();
-        let entry = by_guid.entry(key).or_insert_with(|| {
-            let slug = case
-                .id
-                .strip_prefix("H32-")
-                .and_then(|s| s.split('-').next())
-                .unwrap_or("unknown")
-                .to_ascii_lowercase();
-            HeroRosterEntry {
-                id: slug,
-                name: case.hero_name.clone().unwrap_or_default(),
-                hero_guid: hero_guid.to_owned(),
-                slots: Vec::new(),
-            }
-        });
-        if let Some(slot) = &case.slot {
-            if !entry.slots.iter().any(|s| s == slot) {
-                entry.slots.push(slot.clone());
-            }
-        }
-    }
-    Ok(by_guid.into_values().collect())
-}
-
-pub fn slot_to_wire_button(slot: &str) -> Option<u32> {
-    match slot {
-        "primary" => Some(0x0001),
-        "secondary" => Some(0x0002),
-        "ability1" | "shift" => Some(0x0008),
-        "ability2" | "e" => Some(0x0010),
-        "ultimate" | "q" => Some(0x0020),
-        "jump" => Some(0x0004),
-        "crouch" => Some(0x0040),
-        "reload" => Some(0x0080),
-        "melee" => Some(0x0800),
-        "interact" => Some(0x0400),
-        _ => None,
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CoveringCase {
-    pub hero_name: &'static str,
-    pub hero_guid: u64,
-    pub ability_order_idx: usize,
-    pub yaw_perturb_deg: i16,
-    pub timing_ticks: u32,
-}
-
-pub fn fnv1a_64(master_seed: u64, round: u32, case_id: &str) -> u64 {
-    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ master_seed;
-    for b in round.to_le_bytes() {
-        h ^= u64::from(b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    for b in case_id.as_bytes() {
-        h ^= u64::from(*b);
-        h = h.wrapping_mul(0x0100_0000_01b3);
-    }
-    h
-}
-
-pub fn generate_pairwise_covering_array() -> Vec<CoveringCase> {
-    let heroes = [
-        ("Cassidy", 0x02E0_0000_0000_0042_u64),
-        ("Tracer", 0x02E0_0000_0000_0003_u64),
-        ("Doomfist", 0x02E0_0000_0000_012F_u64),
-        ("Ana", 0x02E0_0000_0000_013B_u64),
-        ("WreckingBall", 0x02E0_0000_0000_01CA_u64),
-        ("Genji", 0x02E0_0000_0000_0029_u64),
-    ];
-    let orders = [0usize, 1, 2];
-    let yaws = [-15i16, 0, 15];
-    let timings = [4u32, 8, 12];
-
-    let mut all_candidates = Vec::new();
-    for (hi, &(hname, hguid)) in heroes.iter().enumerate() {
-        for &ord in &orders {
-            for &yaw in &yaws {
-                for &tim in &timings {
-                    all_candidates.push((hi, ord, yaw, tim, hname, hguid));
-                }
-            }
-        }
-    }
-
-    let mut uncovered: BTreeSet<(usize, usize, usize, usize)> = BTreeSet::new();
-    for hi in 0..heroes.len() {
-        for oi in 0..orders.len() {
-            uncovered.insert((0, hi, 1, oi));
-        }
-        for yi in 0..yaws.len() {
-            uncovered.insert((0, hi, 2, yi));
-        }
-        for ti in 0..timings.len() {
-            uncovered.insert((0, hi, 3, ti));
-        }
-    }
-    for oi in 0..orders.len() {
-        for yi in 0..yaws.len() {
-            uncovered.insert((1, oi, 2, yi));
-        }
-        for ti in 0..timings.len() {
-            uncovered.insert((1, oi, 3, ti));
-        }
-    }
-    for yi in 0..yaws.len() {
-        for ti in 0..timings.len() {
-            uncovered.insert((2, yi, 3, ti));
-        }
-    }
-
-    let mut selected = Vec::new();
-    while !uncovered.is_empty() {
-        let mut best_idx = 0usize;
-        let mut best_gain = 0usize;
-        for (idx, &(hi, ord, yaw, tim, _, _)) in all_candidates.iter().enumerate() {
-            let yi = yaws.iter().position(|&y| y == yaw).unwrap_or(0);
-            let ti = timings.iter().position(|&t| t == tim).unwrap_or(0);
-            let pairs = [
-                (0, hi, 1, ord),
-                (0, hi, 2, yi),
-                (0, hi, 3, ti),
-                (1, ord, 2, yi),
-                (1, ord, 3, ti),
-                (2, yi, 3, ti),
-            ];
-            let gain = pairs.iter().filter(|p| uncovered.contains(p)).count();
-            if gain > best_gain {
-                best_gain = gain;
-                best_idx = idx;
-            }
-        }
-        let (hi, ord, yaw, tim, hname, hguid) = all_candidates[best_idx];
-        let yi = yaws.iter().position(|&y| y == yaw).unwrap_or(0);
-        let ti = timings.iter().position(|&t| t == tim).unwrap_or(0);
-        for p in [
-            (0, hi, 1, ord),
-            (0, hi, 2, yi),
-            (0, hi, 3, ti),
-            (1, ord, 2, yi),
-            (1, ord, 3, ti),
-            (2, yi, 3, ti),
-        ] {
-            uncovered.remove(&p);
-        }
-        selected.push(CoveringCase {
-            hero_name: hname,
-            hero_guid: hguid,
-            ability_order_idx: ord,
-            yaw_perturb_deg: yaw,
-            timing_ticks: tim,
-        });
-    }
-    selected
-}
+use crate::schema::HeroSpec;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -303,7 +129,7 @@ fn is_valid_capability(cap: &str) -> (bool, bool) {
 
 pub fn validate_v2_cases(
     files: &[V2CaseFile],
-    heroes: &[HeroRosterEntry],
+    tier1_heroes: &[HeroSpec],
 ) -> Result<CoverageSummary, String> {
     let mut all_cases: Vec<&V2Case> = Vec::new();
     let mut by_id: BTreeMap<&str, &V2Case> = BTreeMap::new();
@@ -411,7 +237,7 @@ pub fn validate_v2_cases(
     }
 
     // 3. Verify 32 heroes x every declared slot has >= 1 Positive and >= 1 CounterProof
-    for hero in heroes {
+    for hero in tier1_heroes {
         let key = hero.hero_guid.to_ascii_uppercase();
         let Some(slots) = summary.by_hero_slots.get(&key) else {
             return Err(format!(
@@ -419,12 +245,12 @@ pub fn validate_v2_cases(
                 hero.id, hero.hero_guid
             ));
         };
-        for slot in &hero.slots {
-            let (pos, neg) = slots.get(slot).copied().unwrap_or((0, 0));
+        for probe in &hero.ability_probes {
+            let (pos, neg) = slots.get(&probe.slot).copied().unwrap_or((0, 0));
             if pos == 0 || neg == 0 {
                 return Err(format!(
-                    "hero {} ({}) slot '{slot}' has pos={pos}, counter_proof={neg}; both must be >= 1",
-                    hero.id, hero.hero_guid
+                    "hero {} ({}) slot '{}' has pos={pos}, counter_proof={neg}; both must be >= 1",
+                    hero.id, hero.hero_guid, probe.slot
                 ));
             }
         }
@@ -543,10 +369,128 @@ pub fn render_v2_catalog_markdown(
     out
 }
 
-pub fn write_generated_v2_catalog() -> Result<(), String> {
+pub fn generate_heroes_32_slots_case_file(heroes: &[HeroSpec]) -> V2CaseFile {
+    let mut cases = Vec::new();
+    for hero in heroes {
+        let hero_tag = hero.id.to_ascii_uppercase().replace('-', "_");
+        for probe in &hero.ability_probes {
+            let slot_tag = probe.slot.to_ascii_uppercase();
+            let pos_id = format!("H32-{hero_tag}-{slot_tag}-POS");
+            let neg_id = format!("H32-{hero_tag}-{slot_tag}-NEG");
+
+            let observes = match probe.kind.as_str() {
+                "heal_ally" | "heal_self" | "aoe_heal" => vec![
+                    "cap.heal_25002".to_owned(),
+                    "cap.heal_event_25003".to_owned(),
+                    "cap.pool_c51".to_owned(),
+                    "cap.script_chunk_count".to_owned(),
+                ],
+                "barrier" | "deployable" | "turret" => vec![
+                    "cap.entity_lifecycle".to_owned(),
+                    "cap.teambit_c26".to_owned(),
+                    "cap.script_chunk_count".to_owned(),
+                ],
+                _ => vec![
+                    "cap.move_pose".to_owned(),
+                    "cap.hit_25001".to_owned(),
+                    "cap.damage_25000".to_owned(),
+                    "cap.script_chunk_count".to_owned(),
+                ],
+            };
+
+            cases.push(V2Case {
+                id: pos_id.clone(),
+                family: format!("hero_slot_{}", probe.slot),
+                hero: Some(hero.hero_guid.clone()),
+                hero_name: Some(hero.name.clone()),
+                slot: Some(probe.slot.clone()),
+                polarity: CasePolarity::Positive,
+                layer: "L3_COMBAT_STATE".to_owned(),
+                depends_on: vec!["W1-SPAWN-PR-01".to_owned()],
+                setup: vec!["1P_SOLO".to_owned(), "2P_DUAL".to_owned()],
+                terrain: None,
+                legal_ascent: None,
+                tape: serde_json::json!({
+                    "hero_guid": hero.hero_guid,
+                    "slot": probe.slot,
+                    "label": probe.label,
+                    "kind": probe.kind,
+                    "mode": "positive_valid_target"
+                }),
+                random: None,
+                observes: observes.clone(),
+                assertions: vec![V2Assertion {
+                    id: format!("A-{pos_id}"),
+                    oracle: "O1".to_owned(),
+                    basis: format!(
+                        "104319 StateScript slot '{}' ({}) for {} ({}) + 3-way parity",
+                        probe.slot, probe.label, hero.name, hero.hero_guid
+                    ),
+                    check: format!(
+                        "valid cast of {} ({}) emits expected StateScript chunk and wire effect without crash",
+                        probe.label, probe.slot
+                    ),
+                }],
+                known_bug: None,
+            });
+
+            cases.push(V2Case {
+                id: neg_id.clone(),
+                family: format!("hero_slot_{}", probe.slot),
+                hero: Some(hero.hero_guid.clone()),
+                hero_name: Some(hero.name.clone()),
+                slot: Some(probe.slot.clone()),
+                polarity: CasePolarity::CounterProof,
+                layer: "L3_COMBAT_STATE".to_owned(),
+                depends_on: vec![pos_id],
+                setup: vec!["1P_SOLO".to_owned()],
+                terrain: None,
+                legal_ascent: None,
+                tape: serde_json::json!({
+                    "hero_guid": hero.hero_guid,
+                    "slot": probe.slot,
+                    "label": probe.label,
+                    "kind": probe.kind,
+                    "mode": "counter_proof_cooldown_or_miss"
+                }),
+                random: None,
+                observes,
+                assertions: vec![V2Assertion {
+                    id: format!("A-{neg_id}"),
+                    oracle: "O6".to_owned(),
+                    basis: format!(
+                        "Negative counter-proof boundary for {} ({}) slot '{}': cooldown/miss/invalid target must not trigger positive effect",
+                        hero.name, hero.hero_guid, probe.slot
+                    ),
+                    check: format!(
+                        "recasting {} during cooldown or aiming off-target produces zero false positive hit/heal/spawn",
+                        probe.label
+                    ),
+                }],
+                known_bug: None,
+            });
+        }
+    }
+    V2CaseFile {
+        schema_version: 2,
+        wave: "HEROES_32".to_owned(),
+        description: "All 32 Overwatch 1.74 heroes x every declared ability slot (positive + counter-proof pairs).".to_owned(),
+        cases,
+    }
+}
+
+pub fn write_generated_hero_slot_cases_and_catalog(heroes: &[HeroSpec]) -> Result<(), String> {
+    let dir = v2_cases_dir();
+    fs::create_dir_all(&dir).map_err(|e| format!("create {}: {e}", dir.display()))?;
+    let hero_file = generate_heroes_32_slots_case_file(heroes);
+    let hero_path = dir.join("heroes_32_slots_v2.json");
+    let mut hero_json = serde_json::to_string_pretty(&hero_file)
+        .map_err(|e| format!("serialize {}: {e}", hero_path.display()))?;
+    hero_json.push('\n');
+    fs::write(&hero_path, hero_json).map_err(|e| format!("write {}: {e}", hero_path.display()))?;
+
     let files = load_all_v2_cases()?;
-    let heroes = load_hero_roster_from_v2(&files)?;
-    let summary = validate_v2_cases(&files, &heroes)?;
+    let summary = validate_v2_cases(&files, heroes)?;
     let anchors = crate::anchors::load_anchor_catalog(&crate::anchors::default_anchors_path())?;
     crate::anchors::validate_anchor_catalog(&anchors)?;
     let md = render_v2_catalog_markdown(&files, &anchors, &summary);

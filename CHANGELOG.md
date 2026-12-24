@@ -1,236 +1,348 @@
+## S43 native weapon observers
+
+Send native local-seat predicted projectiles to remote viewers. Send shot-only cues for hitscan and definition-less fire. Client acceptance pending.
+
+## S42 full ranked map pool
+
+Restore Paris and Horizon Lunar Colony to both 6v6 ranked pools. Keep seasonal substitutions. Client acceptance pending.
+
+## S41 ranked opening sides
+
+Alternate ranked attack/defence starts. Use the assigned team for bot allocation and series scoring. Client acceptance pending.
+
+## S40 ranked objective HUD
+
+Publish ranked objective records on Escort, Hybrid and Assault. Preserve earlier points when sides change. Client acceptance pending.
+
 # Changelog
+
+## S39 local deployment
+
+Stop contact traps on the first walkable surface. Send the placed remote effect to the owner projectile as well as the room actor.
+
+## S38 local presentation
+
+Bind a placed remote projectile to its throwing script. Project the persistent effects and expose contact-device flight and the cosmetic ground model to the owner.
+
+## S37 local placement
+
+Keep the owner projectile at its placement point. Detonation sends a positioned impact before cleanup. Replacement cancels the old visual.
+
+## Local S36 projectile deployment
+
+Separate landing and manual detonation, handle single-target contact traps and report the terminal position of timed explosive rounds.
+
+## Local S31 possession camera
+
+Overlap the owned launch camera with the opening animation. Continue the parked actor through an observer stream until control returns.
+
+## Local S30 possession startup
+
+Keep the original owner stream through the scripted launch wait and discard pending launches on death.
+
+## Local S29 possession return
+
+Align parked body timers to processed commands, resume acknowledged actor streams without reusing sequence numbers, and reconcile possession movement.
+
+## Local S28 actor lifetimes
+
+Keep known retired caster variables unset, omit player identity on possessed pet templates, and retry incomplete observer snapshots without ending the room.
+
+## Local S27 competitive rotation
+
+Use competitive hybrid timers and room-clock time banks. Preserve the team roster through attack rotations and settle once after a chase, draw or decisive hold.
+
+## Local S26 Winston
+
+Respect launch velocity by excluding curve-only states from slam steering. Remove the extra landing correction. Send field owner component on initial and live creates. Trace field creation and initial scene script delivery.
+
+## Local S25 Winston
+
+Resolve radial blast tracking even without victims. Reconcile landing after vertical impulse. Project strict field receiver cosmetics to observers.
+
+## Local S24 Winston
+
+Exclude graphless field receivers from movement blockers without changing shot interception. Trace sampled input, radial distance and contact queries in inspector captures.
+
+## Local S23 Winston
+
+Bind the current ModifyHealth recipient to expression parameter 92 while computing the amount and restore the previous scope. Raise actor-centered radial visibility rays by 0.12 m to avoid floor self-occlusion, retaining the original distance check. Add Winston range and PvP regression cases.
+
+## Local S22 ranked return
+
+- Project the saved rank to the participant. End only a settled series after presenter cleanup is acknowledged, with a match-specific timeout.
+
+## Local S21 overhead HUD
+
+- Use distinct local roster identities for custom bots and refresh current vitals after binding.
+
+## Local S20 native shell transition
+
+- On native shell loss activate pilot launch and authored exit animation without a surviving shell.
+
+## Local S19 bot navigation
+
+- Share a sparse navigation graph per map, bound A* and stagger local collision probes. Temporarily penalize recently obstructed cells.
+
+## Local S18 competitive post-match
+
+- Keep missing self eye queries from aborting observer delivery. Drive competitive post-match screens from the local graph manager and project recorded actor poses during the highlight.
+
+## Local S17 competitive handoff
+
+- Drain the defender seat before replaying the competitive queue and roster for the attacker leg. Handle late sends after FIN.
+
+## Local S16 competitive results
+
+- Emit the native match component and result intro, rotate teams on attack maps, persist local ratings, refresh ranked cards and party.
+
+## Local S15 competitive assembly
+
+- Publish friendly squad selections after participant acknowledgment, generate local bot identities and earned borders, and spawn the confirmed ranked hero at setup.
+
+## Local S14 competitive loading
+
+- Send the ranked instance type in 53001, use the participant role byte in 53002, enable card caching and clear the roster on exit.
+
+## Local S13 competitive
+
+- Use 20700 role selection and 44103 ready. Start cancellable local search, then assign eleven native pilots to ranked 6v6 maps. No external picker.
+
+## Local S12 competitive
+
+- Honor competitive queue roles and ratings, ask the local launcher for missing roles, send ranked match settings and roster before transfer.
+
+## Local S11 AI
+
+- Prioritize eligible owner body deltas over queued observer records during squad matches. Allow one dedicated attempt after contention, retain movement recovery, and skip stale input on defeated native pilots until respawn.
+
+## Local S10 AI
+
+- When movement records are squeezed out of a native squad frame, schedule one fresh movement send and retain pending messages for the next ordinary frame.
+
+## Local S9 AI
+
+- Custom squad combat uses less aggressive tracking, retries routes after sustained lack of progress and schedules extra world updates during close encounters. Inspector captures sequence gaps and movement selection.
+
+## Local AI S8
+
+- Stage custom squad bots during setup, stagger path planning, retry stalled routes, limit tracking turns and add pauses between attack bursts. Record delivery and room timings in inspector traces.
+
+## Local OW-024 S7
+
+- Project authored recipient animations on the selectable Practice Range target. Keep movement and release under room control.
+
+## Local CAREER1-P0
+
+- Complete empty cast phases that hand off to a timed attack or a branch closing the ground switch. This restores Fire Strike and Earthshatter follow-up input.
+- Use the authored progress duration to end the lead-in to Recall, allowing the rewind and its normal weapon release to run.
+
+## Local CONTACT2 Career
+
+- Route career profile requests on the social request channel so the lobby can return profile details and the player summary.
+
+## Local AI516-ANA1
+
+- Restore original sleep pose on the ordinary damageable Practice Range bot host, with current published possessor/known-controller reads scoped to the actual actor.
+- Resolve the original allegiance predicate from authoritative room teams. The wrapped status authored for Ana's grenade now selects anti-heal for opponents and healing amplification for allies, including the correct two projected effects.
+- Stop publishing the stock robot's original death event on a successful heal. Preserve authoritative vitals, native healing notifications and true elimination/assist delivery.
+
+## Local AI516-SLEEP1
+
+- Run authored sleep presentation on a passive Practice Range hero without giving it player controls or AI. Preserve immutable weapon and equipment presentation.
+- Preserve the original early-wake animation for the current living body after settled damage releases movement; natural sleep, death retirement, login and hero-selection behavior are unchanged.
+
+## Local AI516-FEEDBACK1
+
+- Send the authored nonfinal elimination effect for a current, living player who was awarded contribution damage. Keep the original reliable popup, final-blow effect and pure-support handling unchanged.
+
+## Local AI516-EVENT-ACK
+
+- Keep a bounded additional wait for a stock-bot elimination that has not yet entered reliable delivery. Existing reliable ACK barriers, ordinary updates and independent bots retain their previous behavior.
+
+## Local AI516-EVENT-PASS2
+
+- Hold the final open pellet volley across a room health queue flush, so the capacity boundary cannot split one adjacent volley into two notifications.
+- Pace authenticated health notifications by receiver and actual VM update, preserving FIFO, terminal health and body-life scoping while retaining the ordinary script loop guard.
+- Preserve the unsent hybrid objective speech follow-up when a new same-stage announcement arrives, while superseding stale queued lines on phase, stage or team changes.
+- Deliver requests already admitted from a summon before it retires, without restoring its targetability or bypassing source and target generation checks.
+
+## Local AI516-EVENT-QUEUE
+
+- Dispatch the full room health batch before accepting another settled change, so a lethal hit is not discarded. Keep combat script notifications in settlement order and only coalesce adjacent pellets from the same volley and tag set.
+- Protect pending death and elimination notices from later transient feedback while keeping per-client queue limits and the existing identity checks.
+
+## Local AI516-RANGE4
+
+- Project the training station prompt on the local body. Use its open flag and stack binding to drive the target bar after body acknowledgement. Suppress the regular player picker on approach, while retaining H input and clearing the override on departure.
+
+## Local AI516-RANGE3
+
+- Keep the standard player screen locked at the Practice Range console. Reconcile each H request and mount the training target bar on the local controller after binding its current body. A second H, an explicit close or leaving the console releases the bar.
+
+## Local AI516-RANGE2
+
+- Let the Practice Range target station accept H without the ordinary outside-spawn close reply. Delay the target presenter until H and keep the close branch inactive. Incomplete replies no longer count as a cancel. Release the nearby controller permission on exit.
+
+
+## Local AI516-RANGE1
+
+- Restore the Practice Range's asset-authored default target regardless of catalog language. Restore the local console proximity/picker state and accept target selections only while the current player owns the nearby picker. Do not route the normal hero menu to the dummy.
+- Publish the target's authored equipped observer state after the target and its controller possession are delivered. It is one frozen visual snapshot, not an autonomous hero runtime, and is reset when the target generation changes.
+
+## Local AI516-DVA11
+
+- Restore the authored pilot exit animation and an independent upward launch for the live timed possession exit. The conservative jump-speed fallback is derived from the destination mover and swept through ordinary collision. No launch for forced defeat, spawn or Call Mech. The released shell keeps its existing velocity, fuse, and damage. The updated launcher enables the repair; a comparison entry disables only this change.
+
+## Local AI516-DVA10
+
+- Give the owner of the authored locally predicted dual-muzzle burst a reversible exact-contact synchronization path. Use one advertised alias per shot, a hidden confirmation, and the measured terminal point with no additional launch event. Preserve peer projectiles, damage, and the existing sound effects.
+
+## Local AI516-DVA9
+
+- Add a reversible owner-only isolation of the short parallel remech registration, preserving the authored montage and completion gameplay. The isolated states and any corresponding projected timers are omitted together. This is a local presentation workaround, not a verified change to original-client camera rendering.
+
+## Local AI516-DVA8
+
+- Add an optional owner-view isolation for the post-possession client-only mount animation. Preserve the server boarding states, control transfer and observer projection. Compare against the original owner animation with the same binary.
+
+## Local AI516-DVA7
+
+- Deliver the reserved replacement body's authored sender notification at startup, retaining the original controller body as the validated event source. Ordinary room routing, login, boost movement and detached fuse behavior are unchanged.
+
+### DVA6 verification continuation
+
+- Keep an acknowledged boarding preview through exact replacement-possession acknowledgement or a bounded deadline. Never delay authoritative control for a missing preview. A movement-boundary replay checks the first and last driven frames and normal movement after expiry.
+
+## Local Standalone AI5.16 + D.Va, revision 6
+
+Forced flight uses the current view vector without WASD steering. A detached actor follows its release velocity while its VM maintains thrust, then falls and slows on contact.
+Boarding creates a local unpossessed body at the reserved position and retires it at handoff. Headless coverage includes lost preview creation, mouse turns under opposite movement inputs, level launch and vertical release. Client rendering is unverified.
+
+## Local Standalone AI5.16 + D.Va, revision 5
+
+Detached actors use gravity, independent wall and ceiling checks, swept feet, air ticks, and skin-specific effect anchors.
+The owner projection excludes MoveTo destinations computed from unpublished possessable spawns.
+Prepared tests check actual supporting geometry, fuse and burst ordering and the full pre-possession movement window.
+Client animation blending and camera rendering remain unverified.
+
+## Local Standalone AI5.16 + D.Va, revision 4
+
+Detached actors translate using room physics without locomotion input. Driven flight animation is excluded from the detached observer stream so the fuse remains visible in the animation state list. Their voice criteria use the live owner for generation checks.
+The owner view omits linked aim directed at a possessable spawn reservation before body creation.
+Client animation blending, first-person rendering and audible language variants remain unverified.
+
+## Local Standalone AI5.16 + D.Va, revision 3
+
+Detached bodies now carry hero identity, skin and a movement stream for stationary and airborne casts.
+Explicit zero flight with forced forward input uses pitch for climb and dive instead of the jump/crouch hover loop.
+The optional ORPHEUS_ISOLATE_FLIGHT_LINKS=1 probe omits driven-flight type-2 scale links from owner projection only.
+Prepared tests cover pitch, gravity reset, create identity, fuse delivery and retirement. Rendering and field of view require client verification.
+
+## Local Standalone AI5.16 + D.Va, revision 2
+
+- Preserve the authored detached-body visual action with a declared unset optional target, without writing a reserved variable ID on the wire.
+- Preserve the authored destination and view pitch for permanent replacement without moving the launch origin of a temporary controlled body. Defer detaching the source runtime until destination startup and generation checks have passed.
+- Add positive and negative replay coverage for burst delivery, pose, rollback and successive acknowledged body generations. Client visual/audio acceptance is independent.
+
+## Local Standalone AI5.16 + D.Va
+
+- Backport the retained-body Self-Destruct timeline, active animation replication, damage settlement, and Pilot-to-MEKA return from AI5.18. Preserve ordinary charge gain and use the authored faction, obstruction, and proximity checks.
+- Keep the AI5.16 login, lobby, transport, and launcher sources and options unchanged. No original-client login or visual acceptance is claimed.
+
+## Local Standalone AI5.16
+
+- Keep freeze, stun and sleep as separate deadlines on live actors. Taking damage while asleep does not clear other holds from the mover.
+- Preserve the timed-blast burn and dart damage when both affect one body. The effects retain their own duration and attribution.
+- Revalidate a committed delayed switch at expiry so a withdrawn condition cannot fire after a skipped frame. Preserve the authored undecided startup policy.
+- Allow a validated owner-to-pet script to use its current caster's scale without giving unrelated expressions access to foreign actors.
+
+## Local Standalone AI5.15
+
+- Determine damage-induced defeat from the remaining damageable pools, not only white health. Partial damage keeps shield-only, armor-only and temporary-pool-only units alive.
+- Keep the sleep and stun lifetimes independent when room scripts apply or selectively clear them, including the player and bot motion controls.
+- Keep an active ability's cooldown binding intact when a script resets its remaining time. Its next activation uses the authored cooldown normally.
+
+## Local Native Squad 5.14
+
+Resolve owner rays against airborne timed charges before the landing handoff. Preserve autonomous companion creation when a secondary spawn flag is set without evidence of control transfer.
+
+## Local Native Squad 5.13
+
+- Bind authored native fire-control rows, muzzle origin and range for compatible stationary weapon actors. Advance their actual weapon script, settle each emitted shot against the first live opposing barrier or its selected enemy, and reject terrain-blocked targets.
+- Decode the typed Hero-to-primary-entity script field and the existing scoped sighting selector for owned room actors without bypassing script readiness.
+- Relay actual absorbed ray and projectile damage, including the lethal capped amount, into the authored sphere script. Deliver only that real child actor’s authored reply to its current living owner, before retiring a lethally damaged sphere.
+
+## Local Native Squad 5.12
+
+- Derive the authored ray-only barrier sphere from its dynamic model shape, and attach the ally barrier to the entity selected by its script. The real projectile sphere is separate from mover contact. Absorbed-hit energy remains a distinct event path.
+
+## Local Native Squad 5.11
+
+- Allow the authored grouped Cryo-Freeze entry to finish its handoff and retain only the real damage immunity phase.
+- Preserve the original body and script identity through a linked two-body possession, so RIP-Tire can detach, steer, explode and restore the original actor and position.
+- Interpret the explicit authored deployed-volley heal/damage selector before applying magnitude. Autonomous turret acquisition remains separate.
+- Derive a compact convex hurt volume directly from the mounted mine model and the authored health pool. Hit and explosion candidates use the room weapon queries; hostile destruction retires the mine without triggering poison.
+
+## Local Native Squad 5.10
+
+- Advance chained placement previews separately from their authored confirmation. Ice Wall no longer creates overlapping pillars at the caster before confirmation. Confirmed pillars are spaced at the aim point, block weapon rays, and expire through their authored lifecycle. A representative prepared 104319 case verifies three spaced pillars; clear placement of all five and original-client visuals remain unverified.
+- Apply the authored temporary target tag received via a typed singleton remote binding. The real Zarya self-barrier now keeps its health state and retires without the status graph fault; sphere protection, energy gain and ally targeting require separate replays.
+
+## Local Native Squad 5.9
+
+- Respect the live damage-immune phase granted by authored states. A prepared Transcendence replay applies damage before, twice during, and after the phase.
+- Give allied damage and healing the authored amplification when the committed shot path crosses a no-health modifier panel. The ray and projectile path checks stop at earlier blockers and do not amplify unrelated beams or direct room effects.
+- Keep the declared impact actor when its optional extra graph is explicitly empty. Prepared Torbjörn Shift creates the authored turret; independent autonomous targeting is not covered by this correction.
+- Add a normal-owner 32-hero observations lane with idle controls. It distinguishes settled effects from launches and state changes, not parity.
+
+## Local Native Squad 5.8
+
+- Keep authored manual placement in preview until the confirmation inlet is used. Preserve automatic placement for graphs that do not declare that inlet.
+- Respect the friendly-other participant selector without routing its cleanup back to the caster.
+- Extract ray-only actor bounds locally from authored 104319 metadata. Damageable panels absorb hostile weapon rays from either side, do not absorb allied rays, and do not block player movement. Non-damageable panel profiles are kept separate; they do not grant amplification in this release.
+
+## Local Genji gameplay fixes
+
+- Deliver a confirmed elimination to authored listeners whose declared parameters are available, allowing the existing Swift Strike reset to run.
+- Publish accepted wall-climb motion through the authored movement sampler so the existing climb animation is projected for owner and observers.
+
+## Local Native Squad 5.5
+
+- Send owner position corrections while authored free-flight vertical control is active, and keep the normal correction tail after it ends.
+- Correct mover-override transitions on the frame in which the capsule profile commits, including wall-adjacent nudges. Replace a stale, unsent pose recorded before that transition without rewriting a pose already sent to the client.
+
+## Local Native Squad 5.4
+
+- Publish authoritative sticky projectile positions while their attachment fuse runs. Send snapshots to the firing client after predicted creation acknowledgement and to the observer after launch acknowledgement. Supersede stale snapshots, and preserve the separate timed detonation.
+- Exercise Echo primary fire, Sticky Bombs and Focusing Beam on the ordinary player input path, on the ground, with the authored Flight mover active in the air, and after Flight has ended.
+
+## Local Native Squad 5.3
+
+- Resolve controller aliases returned by native target tracking for Duplicate. Accept regular hero bodies, select the copied hero's authored runtime, and keep the controller-scoped expiry across the body transfer. Return to the original hero on expiry or defeat of the copy.
+- Cover Nano Boost healing and damage modifiers, Transcendence allied healing, Amplification Matrix actor creation, and Duplicate's two return paths in a prepared 104319 simulation.
+
+## Local Native Squad 5.2
+
+- Derive local scenery eligibility from both authored horizontal axes and the instance's scale instead of assuming its longest axis is Z. King's Row has one additional authored movement collider; keep the existing eight, avoid replacing any indexed base model, and verify the defender exit remains open.
+
+## Local Native Squad 5.1
+
+- Keep each health pack's last sent state with its active objective stream. Re-entering a room republishes pack baselines, and a respawn is synchronized even if an observer missed the pickup transition.
+
+## Local Native Squad 5.0.0 · 2026-12-17
+
+Correct optional target masks, player and controller queries, team-aware tracking, named health and status inputs. Publish room pack readiness and chat eliminations. Add a separate local scenery builder and opt-in TCP round-trip checks for the local launcher. Prepared-only mode preflights an explicit pack without re-deriving it.
+
+## Local Native Squad 4.0.0 · 2026-12-17
+
+Custom PvP can run the lobby computer seats as local input owners. Each selects the lobby hero and uses the existing body runtime, movement, weapons, cooldowns and player respawn. Forward the scalar parameter to the recipient aura script and expose player names, ownership and target candidates to room queries.
 
 This log records tested changes and their acceptance status. Entries are grouped by date until a version is explicitly released.
 
 ## Unreleased
 
-## v0.2.0 (2026-12-24)
-
-### Core Engine & Retail `104319` Client Alignment (`G1–G8`, Waves 1–5)
-- **Contact-body & corner stalling (`G1`):** Separated enemy/bot soft and cap constraints from wall plane clipping so large-radius heroes (`r=0.7m`) no longer stall against bot+wall corners; restricted rising-blocker lift to real ice-wall pillars while preserving hemisphere and ceiling checks.
-- **Movement reconciliation & wire encoding (`G2–G3`):** Fixed `ch3 +28` (`speed_scale`) so locally predicted `STU_316CFEF2` speed modifiers are not double-applied, and removed the `ACK_LEAD=2` / `frame <= tick` deadlock that permanently dropped `ch3` corrections when `input_lead > 2`.
-- **Shared StateScript & motion primitives (`G4–G7`):** Fixed `STU_D32169F6` from authored forward to entity UP (`[0,1,0]` / surface normal), read surface-normal/radius offsets on `STUStatescriptStateMoveTo`, aligned knockback impulse & ground-friction timing, added Modifier Slot `27` (WASD disable), fixed batched scripted-motion framing, and cleared residual velocity / recall history on Lua `Teleport`.
-- **Projectiles, Wrecking Ball & D.Va (`G8`):** Persistent sticky-wall mines no longer unconditionally stop their controller on wall attach; refined Wrecking Ball tether tangential momentum and `BallRoll` wall-impact angles; wired `pet_owner()` so D.Va's mech delivers `Component 72` ownership cleanly and isolated `temporary_control` frame ordering.
-
-### Hero Gameplay & Practice Range Parity (30/31 Live L3 Conformance PASS)
-- **UI & Practice Range (`ui_and_mobility`):** Guarded outdoor `H`-key hero-select so it cannot open/freeze outside spawn rooms, fixed 2F spawn-room hero-select coverage, fixed outdoor hero-swap target behavior, and aligned training-bot hit audio.
-- **Mobility & Knockback (`ui_and_mobility`):** Fixed Doomfist ground Seismic Slam (`B1-DF-SLAM-GND-01` PASS: `mean=3.3cm, max=79.1cm`) and Rocket Punch knockback/contact (`B1-DF-PUNCH-KB-01` PASS: `3.09m/3.09m`, issues `#232` & `#217`); added Reinhardt Charge `A`/`D` steering and pin; fixed Junkrat Frag indirect splash damage, Concussion Mine wall-sticking without tumbling, Steel Trap, and RIP-Tire detonation/camera.
-- **Barriers, Walls & Absorbs (`barriers_and_absorbs` — 11/11 PASS):** Fixed Reinhardt, Orisa (decoupled from Ana Biotic Grenade), Sigma, Winston, Brigitte, and Symmetra barriers; Mei Ice Wall `E` preview and 5-pillar spawn; D.Va Defense Matrix; Genji Deflect ownership flip; Sigma Kinetic Grasp; and Zarya bubbles.
-- **CC, Cleanse & Sustain (`cc_cleanse_and_sustain` — 7/8 L3 PASS, 8/8 L1/L2 PASS):** Fixed Mei primary slow-to-freeze (`1.3s`), Cryo-Freeze `LShift`, Blizzard team VFX and freeze, Sombra Translocator/Hack, Moira Fade, Reaper Wraith, Ana Sleep Dart / Biotic Grenade / DoT, and Tracer Blink / Recall / Pulse Bomb.
-  - *Known remaining gap (honestly tracked):* `B3-MEI-CC-01` L3 Cryo-Freeze client-side `STUContactSetComponent` pushout (`mean=9.7cm, max=120.5cm`); L1+L2 assertions pass without loosening any threshold.
-
-### Two-Tier Conformance Suite, Golden Traces & Repository Cleanup
-- **Test tiering & Golden Traces:** Split conformance into (1) headless GitHub CI tests (`golden_trace_offline_client_prediction_regression`, protocol/V2 coverage) and (2) local `#[ignore]` live-client L3 suites under `rust/tests/conformance/suites/` backed by the reusable `rust/tests/conformance/live_harness.rs` API. Added 6 pure-data Golden Trace fixtures in `fixtures/conformance/golden_traces/` (zero copyright assets).
-- **Guardrails & CI:** Added `--all-targets --no-run` compile checks in `.github/workflows/public-checks.yml`, required `golden_trace_offline_client_prediction_regression`, and added `no_legacy_batch_or_three_way_conformance_remains` and `golden_traces_are_pure_data_and_valid` to `code_quality_gates` (now **16/16**).
-- **Cleanup & branch transition:** Removed 10 obsolete 3-way / `tier*_v1` conformance files, merged `feat/memcpy-unified` with 7/7 CI green, archived 11 obsolete remote branches as `archive/<branch>` tags before deleting them, and transitioned the default branch from `rust` to `main`.
-
----
-
-### 中文更新说明（v0.2.0）
-- **核心引擎与 `104319` 客户端预测对齐（`G1–G8`，Wave 1–5）：** 修复大体型英雄贴墙+机器人夹角卡死、`ch3 +28` 移速双算、`ACK_LEAD=2` 回正死锁、`STU_D32169F6` 上向量、`MoveTo` 表面偏移、击退冲量/地面摩擦时序、Modifier Slot `27`、Teleport 残留清除、黏墙投射物不误停控制器，以及破坏球绳索切向动量/撞墙角度和 D.Va 机甲 `Component 72` 归属。
-- **英雄技能与靶场实机对齐（30/31 项 L3 实机 PASS）：**
-  - **界面与靶场：** 禁止重生室外按 `H` 打开/卡死换人界面，修复重生室二楼换人区域、室外换人靶子与机器人受击音效。
-  - **位移与击退：** 修复末日铁拳地面 `E`（`mean=3.3cm, max=79.1cm`）与右键击退/判定（`3.09m/3.09m`，关联 `#232`、`#217`）；补齐大锤冲锋 `A`/`D` 微调转向与撞墙；修复狂鼠左键溅射伤害、地雷黏墙不翻滚、夹子与轮胎引爆/视角。
-  - **屏障、冰墙与吸收（11/11 PASS）：** 修复大锤/奥丽莎（解除与安娜生物手雷错误绑定）/西格玛/温斯顿/布丽吉塔/秩序之光屏障、小美冰墙 `E` 预览与 5 根冰柱生成、D.Va 矩阵、源氏反弹归属翻转、西格玛动能俘获与查莉娅护盾。
-  - **控制、净化与续航（7/8 L3 PASS，8/8 L1/L2 PASS）：** 修复小美左键减速至 `1.3s` 冻结、`LShift` 冰箱、暴风雪敌我特效与冻结、黑影信标/黑客、莫伊拉消散、死神幽灵、安娜睡针/禁疗/持续伤害、猎空闪回/脉冲炸弹。仅 `B3-MEI-CC-01` 的 L3 冰箱客户端碰撞推开（`mean=9.7cm, max=120.5cm`）如实保留待后续修复，未放宽任何断言阈值。
-- **双层测试架构、Golden Trace 与仓库清理：** 拆分云端无客户端 CI 与本地 `#[ignore]` 实机测试（`live_harness.rs` + `rust/tests/conformance/suites/`），新增 6 份纯数据 Golden Trace 离线回归样本；清理 10 个废弃三端/`tier*_v1` 文件；`code_quality_gates` 扩充至 **16/16**；合并 `feat/memcpy-unified`（CI 7/7 绿），11 个历史远端分支打 `archive/<分支>` 标签备份后清理，主分支切换为 `main`。
-
-## v0.1.8 (Historical Notes)
-
-- Fix missed Rocket Punch contacts on selectable Practice Range targets. Keep observer health in sync with settled damage and preserve the selected hero's health pools and identity across respawns.
-
-- **fix(npc): admit authored velocity operations on every live scene enemy, not only in Junkenstein mode (issue #217):** Doomfist Uppercut (hero graph `0x0DD8`) plays the knockback status graph `0x0E7D` on each Practice Range training bot, but the NPC pair host gated every `STU_FF3471E9` velocity operation behind Junkenstein mode. On the strict scene-enemy VM the graph's velocity node fell through to `UnsupportedAction("STU_FF3471E9")`, `commit_status_change` aborted the whole status attach, and the knockback never applied — the console spammed one failure line per bot per attempt and Uppercut/Rocket Punch failed to launch or displace training bots. The combat consumer already drains `control_records.velocity_changes` for every scene enemy each tick regardless of the room mode, so the admission is now mode-independent at the subject's own site; the vertical-impulse and scalar-edit velocity shapes gained matching NPC pair paths so all four `STU_FF3471E9` entry points behave uniformly. Pinned by the Rust-only fixture `fixtures/behavior/npc-status-velocity-admission-v1.json` and the updated `shared_flashbang_velocity_action_contract` (non-Junkenstein admission).
-- **Graphless projectile controllers:** a native projectile controller whose
-  entity record binds no loadable root graph (an empty binding list, or
-  bindings whose graph data the pack does not carry) is created scriptless
-  instead of mounting an idle VM, so the deployable idle sweep — which reads
-  a snapshot with no active state as a completed script — no longer retires
-  the controller mid-flight; the thrown mine lands and deploys again. Records
-  with a resolvable root mount their VM exactly as before, and explicit
-  retirement, death, maximum lifetime, completed-script cleanup and orphan
-  sweeps are unchanged. The regression was reproduced on the original 104319
-  client five times in five throws on the pre-fix build; two synthetic cases
-  in the mine presentation suite pin the new rule and its exception, and the
-  prepared Venom Mine lanes cover flight, impact, arrow, replacement and
-  detonation on the pack. Original-client acceptance of the fixed build is
-  pending.
-
-- **Owner drive completion:** an accepted same-frame move result now retains ordinary drive retirement even when a fresh jump is pressed; a cancelled scope still discards its stale result. Synthetic tests cover the ordering; exact-frame original-client acceptance is pending.
-
-- **Owner movement reconciliation:** mounted mobility blocker classes contribute their state sites once at
-  graph mount (no kit-wide static veto) and eligibility is recomputed from the VM's active state indices on every
-  completed posed step, so an aim-down-sights or other camera-only state no longer blanks the owner correction
-  channel while an actually active movement drive still does. A pinned synthetic fixture covers the eligibility
-  phases and the prepared Practice Range movement probe covers the live ADS channel. Original-client walking,
-  scoped motion and hit alignment on Widowmaker and Ana were accepted on the candidate.
-
-- **Airborne jump cancellation:** a player jump that cancels an active airborne fixed-target drive on its
-  processed command now keeps the drive's measured velocity exactly once (no withdrawal subtraction, no added
-  impulse) instead of dropping the body dead, while natural drive completion still retires normally; a held
-  jump, a command gap, or an earlier retirement never consume the release. Synthetic unit fixture and prepared
-  hook lanes cover both paths; original-client hook cancellation without rollback was accepted on the candidate.
-
-- **Localized roster budget:** the shared match-roster builder now checks the real framed datagram size and,
-  only on overflow, projects every bot display name to the largest common UTF-8-boundary byte ceiling that fits,
-  so a localized full roster is delivered bounded (identical for validation, the initial send and every retry)
-  instead of rejecting the owner body creation at the lobby screen. A synthetic fixture pins the fitting
-  pass-through and the projected sizes; original-client entry and spawn in a Russian Practice Range were accepted.
-
-- **Authored summoned-entity owners:** preserve the authored owner independently of the creating body through pet creation, component 72 and late-join snapshots, including explicit zero and creator transfers. Synthetic tests cover creation and relation cases; a prepared Reinhardt barrier diagnostic exercised its owner selector and receiver. The mapping to component 72 follows donor inference. A local 104319 client playtest on the uncommitted candidate still found the barrier invisible; barrier interception was not verified in the client.
-
-- **Generic player state completion:** restore the earlier structural compatibility for untimed parent-owned states with an authored finish/end continuation; states without a continuation remain parent-controlled. Synthetic cases and a prepared 104319 ability-sequence diagnostic cover the fallback. In a local 104319 client playtest on the uncommitted candidate, Reinhardt's Fire Strike was visible but distorted, Charge moved and stunned but did not pin and no impact damage was observed, and subsequent abilities were reported blocked after contact. Earthshatter damaged and stunned without its wave or target animations. Native semantics and complete original-client acceptance remain open.
-
-- **Scripted entity combat modifiers:** provision a modifier registry for scripted pets and deployables without replacing an existing registry. In a prepared 104319 Practice Range test, an owner burst dealt 72 damage without a placement and 144 through it; the same test without the registry yielded 72 in both cases. A local 104319 client playtest reported increased damage through the Matrix; healing and attribution remain unverified.
-
-- **Revealed pet poses:** publish an unattached summoned entity's movement pose after its authored hide state releases, and withhold movement while hidden. A local 104319 client showed the Baptiste Matrix using a diagnostic implementation of this transition; damage amplification remains unverified. A prepared headless cast and a synthetic transition fixture cover the production implementation.
-
-- **Summoned-character script delivery:** queue script plays targeting a pet created by the immediately preceding room request, initialize its script component when needed, and project its eligible script instances to peers. Synthetic tests cover queue ordering, capacity and pet projection; a headless Baptiste Matrix probe on a prepared 104319 Practice Range delivered the panel create and script records. Original-client appearance and amplification remain unverified.
-
-- **Placement confirm routing:** ported the donor's general placement-confirm bridge: the `m_6647ED22` input now re-samples an active `STU_4C96470A` placement selector, marks it confirmed, routes the authored valid/invalid branch, and delivers the shared placement-probe game message to listening entries. The Baptiste Matrix panel create was observed headlessly on a prepared 104319 Practice Range; original-client acceptance remains open.
-
-- **Persistent message receiver replication:** project active receivers through the shared message codec, preserving peer-mapped sender identity for owner payloads. Covered by synthetic owner and observer projection tests; a local 104319 client entered and moved in Practice Range after the fix, while nonzero sender behavior remains unverified in the client.
-
-- **Authored projectile field derivation (reveal):** `orpheus-assets` now derives `projectile_fields` reveal profiles structurally from `persistent_projectiles` source graphs (donor `runtime_projectile_fields.py` parity without its hardcoded definition allowlist): a profile is emitted only on a complete, unambiguous node match whose values pass the consumer catalog validation, and the key is attached only when non-empty. On the current retail 104319 closure the arrow definitions sit outside the persistence-gated `persistent_projectiles` selection, so the derivation emits nothing yet; travel profiles remain out of scope pending proven damage-graph and variable anchors. Covered by synthetic derivation tests including a `GraphStore` round-trip; original-client acceptance remains open.
-
-- **Scripted projectile pull:** route owner activation, advance pull targets with delay and crowd-control immunity, and separate pull retention from queued termination. Reclaiming a connection's flights or clearing the room now retires the associated scripted controller actor instead of orphaning it. Covered by synthetic lifecycle, impact and cleanup tests; authored 104319 and original-client acceptance remain open.
-
-- Record receiver extraction skips for every definition sharing a model, and preserve practice-barrier ownership when filtering overlapping spawn-room visuals. Covered by synthetic tests; original-client acceptance remains open.
-
-- **Raycast receiver extraction hardening:** receiver-model parsing matches the proven legacy `.00C` container semantics (clamped totals, walk stops on malformed chunks instead of failing the derivation), honors signed STU bone identifiers (including the high bit), and matches donor prism-cap winding for capsule/sphere shapes. All receiver STU input (`.003` definitions, `.098` policies and the `.00C` `MSTU` chunk) decodes through the new `orpheus_stu::read_bounded` API with cumulative budgets; per-model failures degrade to recorded `skipped` metadata entries rather than aborting the derivation. Verified on a live retail 104319 install: the Baptiste Amplification Matrix definition extracts with the donor control values (resource `000000000051.098`, default flags 0, the `010B` query override, four model triangles), 25 receiver definitions imported and 3 skipped as receiver-less models; original-client acceptance remains open.
-
-- **Spawn-room visual delivery:** static `SpawnRoomVisual` rows now reach the observer: scene preparation drops rows that belong to another mode or are claimed by an objective barrier (the barrier keeps owning that placement), a kept visual replaces its base map placement, and the custom-mode presenter queues a placement per viewer team (retracting it on team switches), then the visibility snapshot once the placement is acknowledged and no objective view exists. Verified with synthetic scene-preparation and delivery tests; original-client acceptance remains open.
-
-- **Temporary control cycle (RIP-Tire parity):** the first headless coverage of the temporary-control path: a controlled pet advances under owner command frames while the parked owner body stays in place without movement buttons, control exposes a script projection for delivery, clearing the lease returns possession to the original body, and pet-inflicted lethal damage attributes the elimination to the owner's original body wire with its loadout (never the pet wire). Covers the settlement-level attribution only; the authored detonation VM semantics, the target's death-feed handler, and control-camera receipts have no equivalents yet. Verified with synthetic tests; original-client acceptance remains open.
-
-- **Collision fall-height fallback:** When a map has no configured fall height, derive a fallback from nonempty movement collision geometry without overriding authored heights. Verified with synthetic room preparation; original-client acceptance remains open.
-
-- **Stage 1 `memcpy-fixes` integration (`orpheus-assets`, `orpheus-collision`, `orpheus-statescript`):** Ported verified donor data, expression, VM, and spatial primitives onto the refactored multi-crate `rust` tree, including model hardpoint `reference_frames`/`local_rotation` export, `RaycastReceiver` metadata, radian trig opcodes, zero-default direction limits, priority-only stack watches, entity relation/friendship/anchor selectors, scalar `PlayScript` parameter preservation, hero gameplay resource selectors, `TrackRay` reference origins, foreign target body generation tracking, dynamic view target profiles with native filter masks, target subscript recipient aura/attachment, timed `ModifyHealth` period spread, authored entity & persistent message lifecycles, timed `MoveTo` latching, wall-climb airborne budget/contact feedback/wall-pose states, zero motion curve guards, `CharacterBody` probe helpers, cooldown reset link retention, root teleport expiry, animation hold lifecycle, button condition recheck, and `CreateEntity` selector resolution.
-
 - **fix(movement): stop pinning the input ACK at a stale sent correction inside an open impulse window (issue #217):** After consecutive server-driven movement abilities (Doomfist Uppercut edge bounce into Rocket Punch), a command gap inside a still-open impulse correction window left `CorrectionHistory::command_ack` capped at the last *sent* correction frame. The original client had already applied that correction, so every later packet rewound it to the stale bounce pose — the reported coordinate rollback with total hit-registration loss until the snap resynchronised both sides. The replay point now only holds at the last sent correction while a newer usable pose is still waiting to go out; in-flight protection remains the delivery layer's arrival-tracked pending correction. Pinned by the Rust-only fixture `fixtures/behavior/owner-impulse-window-gap-ack-v1.json`.
-
-### Venom Mine deployed-actor presentation on the authored ECS route
-
-- **Authored idle and startup message, no hand-built frames:** The deployed mine's actor presentation now composes from the regular data route: the definition's entity record names the idle graph, the volley on-spawn script carries the producer `STUStatescriptActionSendGameMessage` for the ability readiness message addressed through a renumbered dynamic variable, and the room seeds only the creator body wire into that variable at create. The message travels the authorable room message outbox and the per-viewer scene stream like every other reliable payload. Placement, orientation, flight, poison, cooldown, replacement and cleanup remain the single gameplay authority; the route never re-applies gameplay.
-- **Frozen shared baseline and per-viewer identity:** The room projects the actor's idle snapshot once at deploy and never advances the host afterwards; every viewer receives the same baseline. Owner and observer projections re-key entity references to the mine identity the viewer actually acknowledged (own predicted projectile wire or the observed-batch wire); an actor the viewer cannot see yet collapses to zero like any other unvisible reference. Retirement removes the viewer's stream and acknowledgement so a later identity on the same wire restarts cleanly.
-- **Synthetic contract:** New Rust-only behavior fixture `venom-mine-ecs-presentation-v1` pins one-producer-per-deploy, the frozen baseline, pre-acknowledgement collapse, per-viewer re-key, replacement, retirement and graceful degradation to plain gameplay for a definition without an entity record. A definition's records remain the only mine-specific data; no hero, graph, node or topic constants in production code.
-- **Review follow-ups:** The entity-definition literal separates an authored null (zero asset) from malformed authoring (explicit evaluator error); the hero-definition lookup refuses to pick one answer when several body records declare the same hero; a refused startup relay is reported once through the structured logger instead of vanishing; and the observer clean-frame fast path returns with an explicit actor-identity invalidation, so a change in the viewer's acknowledged actor table forces a reprojection even when the snapshot revision has not moved. Focused evaluator, hero-lookup and observer-lifecycle tests cover each.
-
-- First assembly now resets scripted spawn doors to their placed pose and collision state in Assault, Escort and Hybrid rooms.
-
-- Control movement and slow-motion presentation now share the mounted mode state and its authored scale. The mode’s scripted waits now schedule slow-motion release, round number changes and the next setup.
-
-- The overtime HUD now shows the current fuse value for active players and late joiners without rounding up to the next quarter second.
-
-- Directed room messages now reach the bound scripts of live rigid entities. Retiring a target invalidates pending deliveries.
-
-- Room scripts can now find preplaced and newly created rigid entities by their current tags and retire them without leaving stale targets.
-
-- Preserve mode scope and orientation for tagged map placements. Room scripts can query static anchors by a single target tag.
-
-- Add room support for creating and retiring scripted rigid spheres and querying their pose. Keep corpse retirement on its existing path.
-
-- Mount passive map effect receivers for the selected mode and deliver its broadcasts on the next room frame.
-
-- Resolve recipient groups for placed effects using the sampled player bodies and authored target predicates.
-
-- Derive model sphere metadata, placed area trackers and reachable broadcast effects from the installed game data.
-
-- Keep the running Control overtime fuse when the authored ownership and score checks remain active across a recapture.
-
-- Pass custom Control stage settings to the authored selector at room startup. Read the selected point from the same mode instance.
-
-- Honor explicit case values in indexed StateScript switches. Preserve named attachment positions for area checks, both scripted physics effect scalars, and the evaluated heading on definition creation requests.
-
-- Keep the custom objective assembly indicator in sync with the mode message when players close the picker or change teams.
-
-- Clear a prior controller selection on the first assembly broadcast in custom objective rooms.
-
-- Use the active submap’s scripted team placement when a player respawns during a Control battle.
-
-- Prevent a second respawn voice line when the body script receives the reset event.
-
-- Derive movement profiles for additional character bodies from their authored components. Their model hit volumes enter the same combat catalog as other bodies.
-
-- Publish Archives to all accounts from the opt-in local GM page. The Arcade rotation updates on the next login.
-
-- Restore seasonal custom-game presets by advertising their 104319 celebration requirement on login.
-- Prepare Junkenstein's Revenge and Endless from their authored custom presets and saved difficulty. Each room advances one encounter for all connected defenders.
-
-- Include the subtitle visibility switch in newly derived 104319 lobby templates.
-
-- Initialize timed objective lists from the mode's authored placement registration in Escort, Hybrid, and Assault.
-- Deliver the authored timed-mode body phase registration to both teams and synchronize the active provider in the mode stream.
-- Play the Escort, Hybrid, and Assault battle-opening announcement through the original mode announcer.
-- Deliver the battle-opening message to current player bodies so their authored voice lines can play after the original delay.
-- Deliver the authored timed-mode final result registration from the same mode VM to both teams and late arrivals.
-- Initialize Assault and Hybrid capture points through the mode's authored preparation reset before evaluating the first objective HUD.
-- Read the Assault and Hybrid preparation outline lock from the authored mode, point, and outline scripts.
-- Publish standard Escort, Hybrid, and Assault live scores through the authored mode stack.
-- Publish the current Escort, Hybrid, and Assault objective from the mode's authored selection stack.
-- Publish each timed objective's two-team respawn candidates from the authored selector after the viewer acknowledges the referenced placements.
-- Use the authored timed objective selector's spawn position and facing for ordinary deaths during active play. Prepared Playtest is pending.
-- Publish timed objective HUD state and the active cart from the mode graph. In Hybrid, the cart becomes current when the round leaves the capture point.
-- Publish the standard timed objective HUD goal from the authored battle case. The goal follows the selected point or cart and stays independent of live progress.
-- Deliver the authored cart HUD refresh when Hybrid switches to the payload, with reliable retry for existing viewers and current state for late joins.
-- Play Hybrid's point A capture effect and announcer from the authored mode wait while battle is active.
-- Route Assault and Hybrid point completion credit to the bodies selected by the authored mode action.
-- Run opening point guidance through the authored mode announcer in Hybrid and Assault. Prepared Playtest and original-client playback are pending.
-- Run Hybrid spawn-room restriction signs from their placed graphs and synchronize them after placement acknowledgement.
-- Drive the payload settlement animation with the authored cart exit message. A standard defending timeout leaves the settlement clip inactive.
-- Start attached payload unlock effects from the cart's authored wait and sync the current effect to late viewers.
-- Send route gate effects from their authored map placements, with reliable retry and current effects for late viewers.
-- Run ordinary payload route doors from their authored placement scripts, using the resulting pose for room collision and the door VM for reliable presentation. Playtest is pending.
-- Start the cart's attached progress mappings on activation and drive them with full-route progress.
-- Run the cart's unattended wait and retreat speed in the authored graph, including placement overrides and attacker return.
-- Deliver payload completion credit to tracked attackers through the authored cart and player-body scripts.
-- Deliver the authored cart activation callout in Escort and Hybrid so the client selects its team's line.
-- Deliver payload checkpoint effects and callouts from the cart's authored waypoint response in Escort and Hybrid.
-- Run the cart's authored near-goal music and delayed callout in Escort and Hybrid. Leaving range before four seconds cancels the wait.
-- Publish the final 30-second music signal from the authored battle clock in Escort, Hybrid, and Assault.
-- Run the authored Control HUD bindings for the owning team's whole-percent progress and a fixed goal of one.
-- Publish Control wins and capture percentages in fixed team order from the original mode stacks.
-- Publish viewer-relative Control wins for both teams and spectators through the authored mode expressions.
-- Have Control point placements register with the authored mode runner before the current point is published.
-- Publish the current Control point from the mode's authored selection stack.
-- Publish Control submap names, labels, and lock context from their authored mode expressions.
-- Publish Control respawn markers from the mode's authored submap selector once each connection confirms the referenced placements.
-- Advance the Control HUD round number through the authored intermission wait.
-- Carry the authored Control scoreboard permission through the current phase's mode state.
-- Publish Control point ownership and its capture effect from the original point and mode scripts.
-- Publish Control phase HUD flags from the original mode subscriptions, including the ordinary round result and the final winning team.
-- Deliver the authored Control body phase registration to players during waiting, point lock and battle.
-- Publish the authored Control round-ended registration at ordinary and final results and withdraw it during the next submap's setup.
-- Initialize Escort and Hybrid checkpoint baselines from authored placement scripts so the first frame uses the objective's configured time.
-- Drive player-pushed payloads at the speed produced by their authored StateScript and the room ruleset.
-- Publish forward payload animation and direction from the authored player and automatic rail branches.
-- Keep overtime active during the first automatic payload segment using the cart's authored hold. The fuse begins burning when the hold ends and no attackers are present. Prepared Playtest is pending.
-- Carry the authored Hybrid overtime hold across the cart's unlock delay and animation wait. Prepared Playtest is pending.
-- Drive the cart's locked and unlocking animations from its placed StateScript and synchronize the authored start time for late viewers.
-- Publish whole-route rail progress from the authored cart stack in Escort and Hybrid.
-- Publish Assault and Hybrid point progress through the authored mode HUD stack. The mode uses the cart's rail sample after a Hybrid handoff.
-- Use authored cart visibility and player eligibility for Escort and Hybrid payload occupancy and player-driven movement.
-- Heal nearby attackers through the cart's authored target lists and continuous healing state.
-- Activate the Escort and Hybrid cart through its authored mode subscription, including placement section limits and tracking teardown when the mode withdraws the publication. Prepared Playtest is pending.
-- Use the authored cart wait before resuming player-driven movement after defenders leave.
-- Hold the cart at player-driven waypoints for the duration produced by the authored cart VM and publish the active hold to viewers.
-- Use the cart graph's speed command for automatic payload travel in prepared rooms.
-- Deliver automatic cart arrivals through the placed waypoint graph and apply its authored wait before travel resumes.
-
-- Share map prop breakage between weapons and movement, including ground support. Send authored fracture masks to players already in the match and to late joiners.
-- Use the selected mesh face for ground height and let a supported capsule settle gradually after a drop.
-- Keep grounded payload riders on the cart through deck pitch changes, including at the deck edge.
-- Include static props with ray-query geometry in derived expanded caches, including the breakable placement in Kanezaka Deathmatch.
-
-- Include server-visible map voice placements in the initial world when the selected mode supplies their authored script bindings. Run the placed voice script in Paris Assault using the authored assembly publication and the existing reliable voice queue. Candidate playback checks are pending.
-
-- Bind ordinary health-pack contact and Practice Range script baselines to the authored map placement, including when entering Practice Range directly from the lobby.
-- Run the authored ordinary health-pack receiver for healing, cooldown and reactivation in prepared rooms. Playtest and original-client acceptance are pending.
-
-- Restore spawn-room healing and hero-change eligibility from authored room membership in Practice Range, Control, Assault, Hybrid and Escort.
-
-- Restore movement and weapon collision for fixed scenery spawned by the room, including parked vehicles.
-
-- Restore authored initial positions and facing for ordinary moving map props, including for players joining an in-progress match.
 
 ## v0.1.1 - 2026-12-07
 
@@ -5460,3 +5572,36 @@ hosted-CI result is added.
 - Used the exact owner report carrying the matching volley state to confirm projectile aliases. Confirmations, including the no-report fallback, wait for the acknowledged body and possession. Explosion release waits for the projectile create acknowledgement. Body replacement stops the old flight and reliably retires its aliases without an explosion.
 - The encrypted Practice Range fixture covers Helix's 40 direct and 80 splash damage, an unaffected ally in the flight path, duplicate input and lost confirmation recovery. The stock Soldier body still stops at the authored effect action at `01C7`, node `74`. Observer launch, scripted movement, healing fields and original-client presentation remain open.
 - Passed 320 public Rust tests, 60 tagged base-runtime checks and 55 tagged enriched-runtime checks. The untagged bundle also passed the owner startup regression. Cargo formatting, Clippy, documentation links, Git diff checks and isolated release server startup and shutdown passed.
+
+### AI5.7 local patch
+
+- Settle authored timed throwables with their automatic and owner-shot blast paths.
+- Run spawned companion initialization and authored retirement from the owner's pending room requests, and project authored presentation for live pet actors.
+- Retire explicitly timed networked visual animation states without gameplay continuations when their clips end.
+
+
+## PELLET1
+
+Keep lethal targets occluding remaining pellets in the same hitscan report. Suppress elimination notices for a reverted copy.
+
+
+## CONTACT1
+
+Synchronize first contact for individual predicted ring projectiles without suppressing genuine world hits.
+
+
+## CONTACT2
+
+Replicate live contacts before acknowledged destruction, assign distinct predicted pellets, and present sticky volleys through launch, attachment and explosion.
+
+## Local S4 / OW-024
+
+Bound training bot Play replies to their caller and released timed animation scopes. Practice Range regression covers hit, miss, follow-up fire, hero switch and roll. Client visuals pending.
+
+## Local S5 / OW-024
+
+Training bots wait for the bound movement script and use its speed. Report arrival at the stand-off to the same activation. Trace primary input, pull progress and replies. Visual chain removal requires client validation.
+
+## Local S6 / OW-024
+
+The passive range partner returns the authored movement completion to the originating ability, including on target replacement. Its equipment VM stays presentation-only. Client acceptance pending.

@@ -1053,7 +1053,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             || !self.ability_condition(key, node, "m_150F0D92")
             || !self.ability_condition(key, node, "m_F495731F")
             || !self.ability_stack_allows(key, node, "m_3C0EB4A6")
-            || !self.ability_stack_allows(key, node, "m_5E561E77")
         {
             return Ok(());
         }
@@ -1128,12 +1127,7 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         self.set_ability_flags(key, flags | ABILITY_RUNNING);
         self.ability_vars(id, node, "m_EF3C5C73")?;
         self.follow(id, node, "m_B969AFC9", Some(key), depth)?;
-        if self
-            .ability_flags(key)
-            .is_some_and(|flags| flags & ABILITY_RUNNING != 0)
-        {
-            self.follow(id, node, "m_4E22B5C4", Some(key), depth)?;
-        }
+        self.follow(id, node, "m_4E22B5C4", Some(key), depth)?;
         Ok(())
     }
 

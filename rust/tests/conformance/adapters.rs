@@ -12,18 +12,24 @@ use tempfile::TempDir;
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ServerKind {
     CurrentRust,
+    MemcpyRust,
+    PythonZxym,
 }
 
 impl ServerKind {
     pub fn display_name(self) -> &'static str {
         match self {
-            Self::CurrentRust => "Current Rust",
+            Self::CurrentRust => "Current Rust (feat/memcpy-unified)",
+            Self::MemcpyRust => "Memcpy Rust (2d2b2b57)",
+            Self::PythonZxym => "Python ZXYM12.11",
         }
     }
 
     pub fn short_id(self) -> &'static str {
         match self {
             Self::CurrentRust => "current_rust",
+            Self::MemcpyRust => "memcpy_rust",
+            Self::PythonZxym => "python_zxym",
         }
     }
 }
@@ -76,17 +82,23 @@ impl ManagedServer {
         let data_dir = TempDir::new().map_err(|e| format!("tempdir: {e}"))?;
         let lobby_port = free_tcp_port()?;
         let game_port = free_udp_port()?;
+        let bnet_port = free_tcp_port()?;
         let rpc1_port = free_tcp_port()?;
         let rpc2_port = free_tcp_port()?;
         let stall_port = free_tcp_port()?;
         let debug_port = free_tcp_port()?;
+        let dashboard_port = free_tcp_port()?;
 
         let mut debug_addr = None;
-        let dashboard_addr = None;
+        let mut dashboard_addr = None;
 
         let mut cmd = match kind {
-            ServerKind::CurrentRust => {
-                let exe = current_rust_exe();
+            ServerKind::CurrentRust | ServerKind::MemcpyRust => {
+                let exe = if kind == ServerKind::CurrentRust {
+                    current_rust_exe()
+                } else {
+                    memcpy_rust_exe()
+                };
                 if !exe.is_file() {
                     return Err(format!(
                         "missing {} binary at {}",
@@ -127,6 +139,67 @@ impl ManagedServer {
                 for &(k, v) in extra_env {
                     c.env(k, v);
                 }
+                c
+            }
+            ServerKind::PythonZxym => {
+                let py = python_exe();
+                let root = zxym_root();
+                if !py.is_file() || !root.is_dir() {
+                    return Err(format!(
+                        "missing python {} or zxym dir {}",
+                        py.display(),
+                        root.display()
+                    ));
+                }
+                let mut c = Command::new(&py);
+                c.current_dir(&root)
+                    .env("ORPHEUS_RUNTIME_DIR", runtime_dir)
+                    .env("PYTHONUNBUFFERED", "1")
+                    .env("PYTHONPATH", &root);
+                if opts.enable_lockstep {
+                    let wrapper = zxym_lockstep_wrapper();
+                    if !wrapper.is_file() {
+                        return Err(format!(
+                            "missing python lockstep wrapper {}",
+                            wrapper.display()
+                        ));
+                    }
+                    c.arg(&wrapper);
+                    c.env("ORPHEUS_PY_CONTROL_PORT", debug_port.to_string());
+                    c.env("ORPHEUS_PY_START_PAUSED", "1");
+                    if let Some(seed) = opts.seed {
+                        c.env("ORPHEUS_PY_SEED", seed.to_string());
+                    }
+                    debug_addr = Some(
+                        format!("127.0.0.1:{debug_port}")
+                            .parse()
+                            .map_err(|e| format!("py control addr: {e}"))?,
+                    );
+                } else {
+                    c.args(["-m", "ow174"]);
+                }
+                dashboard_addr = Some(
+                    format!("127.0.0.1:{dashboard_port}")
+                        .parse()
+                        .map_err(|e| format!("dashboard addr: {e}"))?,
+                );
+                c.args([
+                    "--mode",
+                    "retail",
+                    "--no-launch",
+                    "--host",
+                    "127.0.0.1",
+                    "--port",
+                    &lobby_port.to_string(),
+                    "--bnet-port",
+                    &bnet_port.to_string(),
+                    "--dashboard-port",
+                    &dashboard_port.to_string(),
+                    "--game-port",
+                    &game_port.to_string(),
+                    "--data-dir",
+                ])
+                .arg(data_dir.path());
                 c
             }
         };
@@ -264,4 +337,36 @@ pub fn current_rust_exe() -> PathBuf {
         .join("target")
         .join("playtest")
         .join("orpheus.exe")
+}
+
+pub fn memcpy_rust_exe() -> PathBuf {
+    if let Some(p) = std::env::var_os("ORPHEUS_MEMCPY_EXE") {
+        return PathBuf::from(p);
+    }
+    std::env::temp_dir().join("orpheus-memcpy.exe")
+}
+
+pub fn python_exe() -> PathBuf {
+    if let Some(p) = std::env::var_os("ORPHEUS_PYTHON_EXE") {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(r"C:\Users\dongl\AppData\Local\Programs\Python\Python312\python.exe")
+}
+
+pub fn zxym_root() -> PathBuf {
+    if let Some(p) = std::env::var_os("ORPHEUS_ZXYM_DIR") {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(
+        r"C:\Users\dongl\.gemini\antigravity\brain\e45f5f04-724e-40e6-8070-9f3acfb3359b\scratch\zxym\ZXYM12.11",
+    )
+}
+
+pub fn zxym_lockstep_wrapper() -> PathBuf {
+    if let Some(p) = std::env::var_os("ORPHEUS_PY_WRAPPER") {
+        return PathBuf::from(p);
+    }
+    PathBuf::from(
+        r"C:\Users\dongl\.gemini\antigravity\brain\e45f5f04-724e-40e6-8070-9f3acfb3359b\scratch\zxym\zxym_lockstep_wrapper.py",
+    )
 }

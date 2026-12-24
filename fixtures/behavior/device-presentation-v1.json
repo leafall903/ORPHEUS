@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "case_id": "device-presentation.synthetic.v1",
+  "description": "An owned placed projectile drives the hand animation. Contact-device flight and its landed visual have independent lifetimes.",
+  "input": {"throw":151,"hold_sample":240,"secondary":246,"trap":302},
+  "expected":{"held_while_placed":true,"held_after_release":false,"effect_states":2,"owner_throw":true,"contact_models":1,"models_after_trigger":0}
+}

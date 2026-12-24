@@ -7598,16 +7598,10 @@ fn recall_rewind_interpolates_trail_across_ticks_and_restores_hp() {
                     (20, [10.0, 0.0, 0.0], 50.0),
                 ]),
                 recall_rewind: Some(crate::room_script_world::components::RecallRewindState {
-                    trail: vec![
-                        (20, [10.0, 0.0, 0.0]),
-                        (10, [5.0, 0.0, 0.0]),
-                        (1, [0.0, 0.0, 0.0]),
-                    ],
+                    trail: vec![[10.0, 0.0, 0.0], [5.0, 0.0, 0.0], [0.0, 0.0, 0.0]],
                     target_hp: 150.0,
                     elapsed_ticks: 0,
                     total_ticks: 4,
-                    entry_ticks: 0,
-                    exit_ticks: 0,
                 }),
                 ..Default::default()
             },

@@ -6,21 +6,16 @@
 
 <!-- Check the lanes you ran. Record the commands or steps and the outcome, including failures or skips. -->
 
-### GitHub CI / Headless (required for every PR)
-- [ ] `cargo fmt --all -- --check` and `cargo test --locked --test code_quality_gates`
-- [ ] Default & `inspector,lua-mods` workspace tests + `cargo test --locked --workspace --all-targets --no-run` (keeps `#[ignore]` live tests compiling)
-- [ ] Conformance headless & Golden Trace offline replay (`cargo test --locked --test conformance`, including `golden_trace_offline_client_prediction_regression`)
+- [ ] Source-only checks or synthetic tests
+- [ ] Offline server or encrypted replay with a prepared runtime
+- [ ] Manual acceptance with the original client
 
-### Local Live-Client L3 (`Overwatch.exe` 104319, `#[ignore]`)
-- [ ] Not applicable / pending (explain why; do not claim live client acceptance without running it)
-- [ ] Passed local live conformance suite(s) via `ORPHEUS_CONFORMANCE_ONLY=<filter>` (paste suite name, case pass/fail counts, and exported Golden Trace path if updated)
-
-<!-- For gameplay changes, give the build, map and mode, hero and action, and expected and observed results. Keep protocol/Golden Trace observations separate from live client HUD, animation, effects, and audio observations. -->
+<!-- For gameplay changes, give the build, map and mode, hero and action, and expected and observed results. If manual acceptance is pending, say so. Keep protocol observations separate from client HUD, animation, effects, and audio observations. -->
 
 ## Review
 
 - [ ] I reviewed the diff and kept it scoped to this change.
-- [ ] For behavior changes, I included a [shared contract](https://github.com/leafall903/ORPHEUS/blob/main/docs/BEHAVIOR_CONTRACTS.md) or documented the reproduction, evidence gap and follow-up, with client acceptance status.
-- [ ] For Rust server changes, I followed the [architecture rules](https://github.com/leafall903/ORPHEUS/blob/main/docs/NATIVE_SERVER_ARCHITECTURE.md#rust-contribution-rules) and documented any behavior changes with reference evidence.
+- [ ] For behavior changes, I included a [shared contract](https://github.com/leafall903/ORPHEUS/blob/rust/docs/BEHAVIOR_CONTRACTS.md) or documented the reproduction, evidence gap and follow-up, with client acceptance status.
+- [ ] For Rust server changes, I followed the [architecture rules](https://github.com/leafall903/ORPHEUS/blob/rust/docs/NATIVE_SERVER_ARCHITECTURE.md#rust-contribution-rules) and documented any behavior changes with reference evidence.
 - [ ] I updated `CHANGELOG.md` and the relevant verification record when applicable.
 - [ ] I removed credentials, keys, account identifiers, IP addresses, and personal paths from any shared evidence. Game files, runtime data, and complete captures stay in local storage.
