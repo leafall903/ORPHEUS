@@ -23,8 +23,9 @@ use orpheus::{
 use orpheus_assets::{
     MANIFEST, StageProgress, TerminalProgress,
     cache::{
-        BUILD, DERIVATIONS_KEY, default_app_dir, default_runtime_dir, default_state_dir,
-        discover_game_install, ensure_pack_auto_with_progress, is_pack_current, save_game_path,
+        BUILD, DERIVATIONS_KEY, DERIVATIONS_VERSION, check_derived_stamp_current, default_app_dir,
+        default_runtime_dir, default_state_dir, discover_game_install,
+        ensure_pack_auto_with_progress, is_pack_current, save_game_path,
     },
     locate_client_program,
 };
@@ -369,6 +370,27 @@ pub(crate) fn resolve_runtime_pack(
         return Ok(true);
     }
     if !runtime.as_os_str().is_empty() {
+        if check_derived_stamp_current(runtime) == Some(false) {
+            if let Some(game) = discover_game_install(None) {
+                let progress = TerminalProgress::stderr();
+                let status =
+                    ensure_pack_auto_with_progress(&game, locale_filter, runtime, &progress)
+                        .map_err(|error| {
+                            io::Error::other(format!("runtime derivation failed: {error}"))
+                        })?;
+                if status.rebuilt {
+                    progress.finish(&format!(
+                        "Refreshed stale 104319 runtime ({}/{}, v{DERIVATIONS_VERSION}, key {DERIVATIONS_KEY})",
+                        status.locale, status.speech_locale
+                    ));
+                }
+                return Ok(true);
+            }
+            return Err(io::Error::other(format!(
+                "cached runtime pack at {} is outdated (expected derivations v{DERIVATIONS_VERSION}, key {DERIVATIONS_KEY}); delete it or re-run with --game <Overwatch-1.74-dir>",
+                runtime.display()
+            )));
+        }
         return Ok(false);
     }
     if let Some(game) = discover_game_install(None) {
@@ -391,6 +413,12 @@ pub(crate) fn resolve_runtime_pack(
     }
     if let Some(default_rt) = default_runtime_dir() {
         if default_rt.join(MANIFEST).is_file() {
+            if check_derived_stamp_current(&default_rt) == Some(false) {
+                return Err(io::Error::other(format!(
+                    "cached runtime pack at {} is outdated (expected derivations v{DERIVATIONS_VERSION}, key {DERIVATIONS_KEY}); delete it or re-run with --game <Overwatch-1.74-dir>",
+                    default_rt.display()
+                )));
+            }
             *runtime = default_rt;
             return Ok(false);
         }

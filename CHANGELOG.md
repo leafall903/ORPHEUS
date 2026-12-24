@@ -4,6 +4,16 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+## v0.2.1 (2026-12-24)
+
+### Bug Fixes / 问题修复
+- **Automatic stale `runtime-104319` cache refresh (`DERIVATIONS_VERSION = 4`):** When upgrading from older builds, `orpheus` now checks `derived.txt` on both explicit `--runtime` / `ORPHEUS_RUNTIME_DIR` packs and the default cache directory. Stale caches are automatically rebuilt when a `104319` game install is discoverable (or fail fast with a clear rebuild message otherwise), fixing `invalid health pack placement 185` and `UnsupportedConfig("STU_D3EB8D87")` body startup rejections caused by missing `script_bindings` / `component92_present` fields in old caches.
+- **Read-only memory sampler reliability (`orpheus-launcher`):** `p5_sampler.rs` now falls back to page-wise 4 KiB reads (coalescing contiguous spans) when a 4 MiB `ReadProcessMemory` chunk encounters a partial copy error during concurrent heap activity.
+
+### 中文更新说明（v0.2.1）
+- **自动检测并刷新旧版 `runtime-104319` 缓存（`DERIVATIONS_VERSION = 4`）：** 升级后启动 `orpheus` 时会自动校验 `--runtime` / `ORPHEUS_RUNTIME_DIR` 及默认缓存目录下的 `derived.txt`；若发现旧缓存且本机可找到 `104319` 客户端则自动重新派生，否则给出明确提示。彻底解决老用户升级 `v0.2.0` 后出现的 `invalid health pack placement 185` 与 `UnsupportedConfig("STU_D3EB8D87")` 进比赛卡死问题。
+- **内存采样器稳定性修复（`orpheus-launcher`）：** `p5_sampler.rs` 在 4 MiB `ReadProcessMemory` 遇到部分页不可读时自动回退为 4 KiB 逐页读取并合并相邻可读页，消除 Windows CI 偶发失败。
+
 ## v0.2.0 (2026-12-24)
 
 ### Core Engine & Retail `104319` Client Alignment (`G1–G8`, Waves 1–5)

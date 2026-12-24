@@ -19,7 +19,7 @@ use crate::{
 /// Target retail build number.
 pub const BUILD: &str = "104319";
 /// Monotonic format version for documentation/changelogs.
-pub const DERIVATIONS_VERSION: u32 = 3;
+pub const DERIVATIONS_VERSION: u32 = 4;
 /// SHA-256 prefix over the library sources of `assets`, `casc`, and `stu`.
 pub const DERIVATIONS_KEY: &str = env!("ORPHEUS_DERIVATIONS_KEY");
 pub const STAMP: &str = "derived.txt";
@@ -287,6 +287,26 @@ pub fn is_pack_current(
     Ok(matches_current_stamp(pack, &version, &key, preferred_locale).is_some())
 }
 
+/// Check whether an existing derived pack's `derived.txt` stamp matches the
+/// current `DERIVATIONS_VERSION` and `DERIVATIONS_KEY`.
+///
+/// Returns `None` if `derived.txt` does not exist (e.g. hand-crafted synthetic
+/// runtime fixtures), `Some(true)` if current, or `Some(false)` if stale.
+pub fn check_derived_stamp_current(pack: &Path) -> Option<bool> {
+    let found = fs::read_to_string(pack.join(STAMP)).ok()?;
+    let mut found_derivations = None;
+    let mut found_code = None;
+    for line in found.lines() {
+        if let Some(v) = line.strip_prefix("derivations ") {
+            found_derivations = Some(v.trim());
+        } else if let Some(v) = line.strip_prefix("code ") {
+            found_code = Some(v.trim());
+        }
+    }
+    let expected_ver = DERIVATIONS_VERSION.to_string();
+    Some(found_derivations == Some(expected_ver.as_str()) && found_code == Some(DERIVATIONS_KEY))
+}
+
 fn matches_current_stamp(
     pack: &Path,
     version: &str,
@@ -475,5 +495,39 @@ mod tests {
         let stale = expected.replace(DERIVATIONS_KEY, "0000000000000000");
         fs::write(pack.join(STAMP), stale).unwrap();
         assert!(!is_pack_current(&install, None, &pack).unwrap());
+    }
+
+    #[test]
+    fn check_derived_stamp_current_handles_missing_stale_and_current() {
+        let root = tempfile::tempdir().unwrap();
+        let pack = root.path().join("runtime-104319");
+        fs::create_dir_all(&pack).unwrap();
+
+        // No derived.txt (synthetic/hand-crafted pack) -> None.
+        assert_eq!(check_derived_stamp_current(&pack), None);
+
+        // Stale derivations version -> Some(false).
+        fs::write(
+            pack.join(STAMP),
+            format!("derivations 3\ncode {DERIVATIONS_KEY}\n"),
+        )
+        .unwrap();
+        assert_eq!(check_derived_stamp_current(&pack), Some(false));
+
+        // Stale code hash -> Some(false).
+        fs::write(
+            pack.join(STAMP),
+            format!("derivations {DERIVATIONS_VERSION}\ncode 0000000000000000\n"),
+        )
+        .unwrap();
+        assert_eq!(check_derived_stamp_current(&pack), Some(false));
+
+        // Matching version and code hash -> Some(true).
+        fs::write(
+            pack.join(STAMP),
+            format!("derivations {DERIVATIONS_VERSION}\ncode {DERIVATIONS_KEY}\n"),
+        )
+        .unwrap();
+        assert_eq!(check_derived_stamp_current(&pack), Some(true));
     }
 }
