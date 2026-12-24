@@ -230,8 +230,15 @@ impl<'a> LobbySession<'a> {
         let Some(wire) = self.transport.wire_for(*crc) else {
             return Ok(false);
         };
-        let mut frame = self.schemas.header(*crc, wire, *id).map_err(invalid)?;
-        frame.extend(self.schemas.encode(*crc, *id, fields).map_err(invalid)?);
+        let mut frame = self
+            .schemas
+            .header(*crc, wire, *id)
+            .map_err(|error| invalid_opcode(*crc, *id, error))?;
+        frame.extend(
+            self.schemas
+                .encode(*crc, *id, fields)
+                .map_err(|error| invalid_opcode(*crc, *id, error))?,
+        );
         self.transport.send(&frame)?;
         Ok(true)
     }
@@ -444,6 +451,13 @@ fn resolve_battle_tag(accounts: &Accounts, name: &str) -> String {
 
 fn invalid(error: orpheus_wire::jam_codec::CodecError) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, error)
+}
+
+fn invalid_opcode(crc: u32, id: u32, error: orpheus_wire::jam_codec::CodecError) -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        format!("lobby {crc:08X}/{id}: {error}"),
+    )
 }
 
 #[cfg(test)]

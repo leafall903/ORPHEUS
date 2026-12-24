@@ -4,6 +4,16 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+## v0.2.3 (2026-12-24)
+
+### Bug Fixes / 问题修复
+- **Lobby disconnect crash on Practice Range / non-custom match join (`1CFB43CD/53000`, `53003`, `888716D3/52902`):** In the retail `104319` JAM schema, the 16-byte `match_lobby_id` struct encodes a fixed 2-element `u64` array at offset `0x0` rather than two scalar fields at `0x0` and `0x8`. `lobby_leaving.rs` previously passed `id16(a, b)`, triggering `[lobby] peer N error: field +0x0 expects an array` in `poll_social_tick` and releasing the player's game seat immediately after joining. Added `match_lobby_id16`, updated `read_id16`, and added schema-verified round-trip unit tests.
+- **Lobby encode error diagnostics:** `LobbyTransport::send_message` and `LobbySession::send` now include the exact `{crc:08X}/{id}` opcode in `InvalidData` encode errors.
+
+### 中文更新说明（v0.2.3）
+- **修复进靶场/非自定义对局后大厅报错闪退（`1CFB43CD/53000`、`53003`、`888716D3/52902`）：** `104319` 客户端 JAM schema 中 `match_lobby_id` 的 16 字节结构是偏移 `0x0` 处的固定 2 元素 `u64` 数组，此前 `lobby_leaving.rs` 误传了 `id16(a, b)`（两个标量字段），导致 `poll_social_tick` 报 `[lobby] peer N error: field +0x0 expects an array` 并断开大厅连接、释放靶场席位（`game peer sent home: lobby released seat`）。已修正为 `match_lobby_id16` 并补充按真实 schema 校验的回环单元测试。
+- **增强大厅编码报错日志：** `LobbyTransport::send_message` 与 `LobbySession::send` 在编解码失败时打印具体 `{crc:08X}/{id}` opcode，便于快速定位协议问题。
+
 ## v0.2.2 (2026-12-24)
 
 ### Bug Fixes / 问题修复

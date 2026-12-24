@@ -79,14 +79,18 @@ impl LobbyTransport {
         let Some(wire) = self.wire_for(*crc) else {
             return Ok(false);
         };
-        let mut frame = schemas
-            .header(*crc, wire, *id)
-            .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
-        frame.extend(
-            schemas
-                .encode(*crc, *id, fields)
-                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?,
-        );
+        let mut frame = schemas.header(*crc, wire, *id).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("lobby {crc:08X}/{id}: {error}"),
+            )
+        })?;
+        frame.extend(schemas.encode(*crc, *id, fields).map_err(|error| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("lobby {crc:08X}/{id}: {error}"),
+            )
+        })?);
         self.send(&frame)?;
         Ok(true)
     }
