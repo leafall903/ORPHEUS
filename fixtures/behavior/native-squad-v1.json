@@ -1,0 +1,19 @@
+{
+  "primary": 1,
+  "secondary": 2,
+  "swap": 4,
+  "ability_1": 8,
+  "ability_2": 16,
+  "ultimate": 32,
+  "reload": 1024,
+  "melee": 2048,
+  "rifle": { "capacity": 30, "after_tap": 29 },
+  "max_distance": 10.0,
+  "copy_lifecycle": {
+    "target_distance": 6.0,
+    "expiry_min_ticks": 880,
+    "expiry_max_ticks": 1000,
+    "hit_copy_after_ticks": 60,
+    "max_return_ticks_after_defeat": 2
+  }
+}

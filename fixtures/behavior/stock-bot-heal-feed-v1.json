@@ -1,0 +1,11 @@
+{
+  "id": "stock-bot-heal-feed-v1",
+  "build": "1.74.0.0.104319",
+  "cases": [
+    {"healed": "player", "true_death": false, "heal_feedback": true, "kill_feed": []},
+    {"healed": "stock_bot", "true_death": false, "heal_feedback": true, "kill_feed": []},
+    {"healed": "player", "true_death": true, "heal_feedback": true, "kill_feed": ["real_victim"], "defensive_assist": true},
+    {"healed": "stock_bot", "true_death": true, "heal_feedback": true, "kill_feed": ["real_victim"], "defensive_assist": false}
+  ],
+  "checks": ["same_tick_order", "real_positive_heal", "authored_death_pulse", "normal_assist"]
+}
