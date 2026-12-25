@@ -25,6 +25,9 @@ impl RoomSimulation {
             weapon
                 .iter()
                 .filter(|target| free_for_all || target.team != team)
+                // Deployed actors are scanned for bodies, never for each
+                // other: a second mine must not detonate the first.
+                .filter(|target| !mine_room::is_deployed_identity(target.wire))
                 .map(|target| (target.wire, target.pose.clone()))
                 .collect()
         };
@@ -86,6 +89,16 @@ impl RoomSimulation {
     /// Deployed actors the delivery pass reconciles against each viewer.
     pub fn live_mines(&self) -> Vec<mine_room::DeployedMine> {
         mine_room::live_mines_ecs(&self.world)
+    }
+
+    /// The terminal lifecycle record retired this step for one deployed
+    /// actor, if any; delivery consults it the same tick it appears.
+    pub(crate) fn mine_outcome(
+        &self,
+        actor: u32,
+        generation: bevy_ecs::entity::Entity,
+    ) -> Option<mine_room::MineOutcome> {
+        mine_room::mine_outcome(&self.world, actor, generation)
     }
 
     #[cfg(any(test, feature = "test-support"))]
@@ -1102,10 +1115,7 @@ impl RoomSimulation {
                 next_pos[2] - prev_pos[2],
             ];
             let step_dist = crate::static_ray::norm(step_delta);
-            let barrier_hit = if step_dist > 1e-5
-                && (!self.actors_index().pet_entities.is_empty()
-                    || !self.actors_index().deployable_entities.is_empty())
-            {
+            let barrier_hit = if step_dist > 1e-5 && self.has_barrier_probe_targets() {
                 let dir = step_delta.map(|v| v / step_dist);
                 self.intercept_barrier_ray(
                     Some(seed_team),

@@ -116,3 +116,4 @@ mod dag_tests {
         }
     }
 }
+// rebuild-probe-3323

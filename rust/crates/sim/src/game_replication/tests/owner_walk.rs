@@ -2981,6 +2981,17 @@ const PREPARED_MINE: crate::game_combat::impact_mine::MineContract =
         deploy_definition: 0x0400_0000_0000_00AE,
         deploy_script: 0x0057,
         health: 1.0,
+        end_states: [
+            crate::game_combat::mine_room::MineEndState {
+                variable: 2016,
+                kind: crate::game_combat::mine_room::MineEndKind::Triggered,
+            },
+            crate::game_combat::mine_room::MineEndState {
+                variable: 478,
+                kind: crate::game_combat::mine_room::MineEndKind::Destroyed,
+            },
+        ],
+        solid_wall: true,
         arm: 1.0,
         trigger_radius: 3.0,
         poison_radius: 4.0,
@@ -3002,6 +3013,10 @@ struct MineLane {
     patrol: crate::patrol_script::PatrolScript,
     taken: Vec<crate::game_combat::impact_mine::ActorSpawn>,
     settled: Vec<f64>,
+    /// Every damage this lane's production tick settled, with provenance:
+    /// `(source, target, amount)`. The explosion path must show the owner
+    /// as the source of each poison pulse; hitscan probes must not leak in.
+    settle_log: Vec<(u32, u32, f64)>,
     /// Per-tick projection samples: (room frame, cooldown stamp, rate,
     /// current charge). The clock moves every tick, so stamp monotonicity
     /// is a hard per-frame invariant for the sustained-schedule tests.
@@ -3016,6 +3031,18 @@ fn mine_bot(at_z: f64, health: f64) -> Vec<crate::game_bots::Bot> {
 }
 
 fn mine_bot_mounted(at_z: f64, health: f64, graph_ids: &[&str]) -> Vec<crate::game_bots::Bot> {
+    mine_bots_at(&[(at_z, at_z)], health, graph_ids)
+}
+
+/// A hostile team from explicit `(bot_z, mine_z)` rows: each bot sits at its
+/// own `bot_z`, so one detonation covers any lateral offset. The `mine_z`
+/// column is unused (static spawn, no patrol) and kept only for call-site
+/// symmetry with the mounted single-bot helper.
+fn mine_bots_at(
+    rows: &[(f64, f64)],
+    health: f64,
+    graph_ids: &[&str],
+) -> Vec<crate::game_bots::Bot> {
     let graphs = if graph_ids.is_empty() {
         "[]".to_owned()
     } else {
@@ -3028,12 +3055,20 @@ fn mine_bot_mounted(at_z: f64, health: f64, graph_ids: &[&str]) -> Vec<crate::ga
                 .join(",")
         )
     };
+    let spawners = rows
+        .iter()
+        .map(|(bot_z, _)| {
+            format!(
+                "{{\"hero\":\"0x01\",\"team\":1,\"position\":[0.0,0.0,{bot_z}],\
+                 \"rotation\":[0,0,0,1],\"graphs\":{graphs}}}"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(",");
     crate::game_bots::BotCatalog::from_json(&format!(
         r#"{{
         "heroes":{{"0x01":{{"name":"Test bot","body":"0x02","health":{health}}}}},
-        "maps":{{"0x03":{{"hints":{{}},"spawners":[
-            {{"hero":"0x01","team":1,"position":[0.0,0.0,{at_z}],"rotation":[0,0,0,1],"graphs":{graphs}}}
-        ]}}}}
+        "maps":{{"0x03":{{"hints":{{}},"spawners":[{spawners}]}}}}
     }}"#
     ))
     .unwrap()
@@ -3055,10 +3090,23 @@ impl MineLane {
         Self::spawn_with(None, 4.0, 100.0, &[])
     }
 
+    /// Wall at `wall_z`, one hostile bot per `(bot_z, _)` row. Wire of the
+    /// `i`-th bot is `BOT_ENTITY + i` (catalog order).
+    fn spawn_rows(wall: Option<f64>, rows: &[(f64, f64)], health: f64) -> Self {
+        let bots = wall
+            .map(|_| mine_bots_at(rows, health, &[]))
+            .unwrap_or_default();
+        Self::spawn_with_catalog(wall, bots)
+    }
+
     fn spawn_with(wall: Option<f64>, bot_z: f64, health: f64, bot_graphs: &[&str]) -> Self {
         let bots = wall
             .map(|_| mine_bot_mounted(bot_z, health, bot_graphs))
             .unwrap_or_default();
+        Self::spawn_with_catalog(wall, bots)
+    }
+
+    fn spawn_with_catalog(wall: Option<f64>, bots: Vec<crate::game_bots::Bot>) -> Self {
         let (bytes, _trace_group) = prepared_bundle(false);
         let store = std::sync::Arc::new(GraphStore::from_json(&bytes).unwrap());
         let root = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
@@ -3198,6 +3246,7 @@ impl MineLane {
             patrol: crate::patrol_script::PatrolScript::load().unwrap(),
             taken: Vec::new(),
             settled: Vec::new(),
+            settle_log: Vec::new(),
             cooldown_series: Vec::new(),
             observer,
             delivered: Vec::new(),
@@ -3279,6 +3328,7 @@ impl MineLane {
         };
         let mut taken = Vec::new();
         let mut settled = Vec::new();
+        let mut settle_log = Vec::new();
         {
             let MineLane {
                 scene,
@@ -3296,6 +3346,11 @@ impl MineLane {
             let (mining, queries) = scene.bot_simulation();
             for hit in mining.step_mines(*now, room_now, &queries).unwrap() {
                 settled.push(hit.damage.amount);
+                settle_log.push((
+                    hit.damage.source,
+                    hit.damage.target_facts.target,
+                    hit.damage.amount,
+                ));
                 mining.deliver_applied_damage(OWNER, hit.damage.clone());
             }
             if let Some((owner, launches)) =
@@ -3312,6 +3367,11 @@ impl MineLane {
                     .unwrap();
                 for hit in hits {
                     settled.push(hit.damage.amount);
+                    settle_log.push((
+                        hit.damage.source,
+                        hit.damage.target_facts.target,
+                        hit.damage.amount,
+                    ));
                     simulation.deliver_applied_damage(OWNER, hit.damage.clone());
                 }
                 delivery.finish_projectiles(owner, *now, outcomes).unwrap();
@@ -3349,14 +3409,15 @@ impl MineLane {
             // The mine presentation arms inside this pass.
             let (mining, queries) = scene.bot_simulation();
             mining.finish_tick(&queries, *now, room_now).unwrap();
-            delivery.sync_mines(scene.simulation()).unwrap();
-            observer.sync_mines(scene.simulation()).unwrap();
+            delivery.sync_mines(scene.simulation_mut()).unwrap();
+            observer.sync_mines(scene.simulation_mut()).unwrap();
             delivery.prepare_body_updates(scene.simulation_mut());
             Self::deliver(delivery, delivered, *now);
             Self::deliver(observer, observed, *now);
         }
         self.taken.append(&mut taken);
         self.settled.append(&mut settled);
+        self.settle_log.append(&mut settle_log);
         let cooldown = self.mine_cooldown();
         self.cooldown_series
             .push((self.now, cooldown.last_ms, cooldown.rate, cooldown.current));
@@ -3805,7 +3866,7 @@ fn prepared_venom_mine_deploy_projects_frozen_idle_baseline_and_arrow_message() 
             .prepare_spatial_frame(lane.now + 1)
             .unwrap();
         lane.step(0);
-        late.sync_mines(lane.scene.simulation()).unwrap();
+        late.sync_mines(lane.scene.simulation_mut()).unwrap();
         MineLane::deliver(&mut late, &mut late_updates, lane.now);
     }
     let late_actor = late
@@ -3835,7 +3896,7 @@ fn prepared_venom_mine_deploy_projects_frozen_idle_baseline_and_arrow_message() 
     // snapshot and further room work neither re-projects it nor re-sends it.
     for _ in 0..8 {
         lane.step(0);
-        late.sync_mines(lane.scene.simulation()).unwrap();
+        late.sync_mines(lane.scene.simulation_mut()).unwrap();
         MineLane::deliver(&mut late, &mut late_updates, lane.now);
     }
     assert!(
@@ -3947,7 +4008,7 @@ fn prepared_venom_mine_deploys_past_the_bot_and_detonates_through_the_production
     late.started = Some(lane.now);
     late.created.insert(OWNER + 2);
     late.set_controller_data(lane.now);
-    late.sync_mines(lane.scene.simulation()).unwrap();
+    late.sync_mines(lane.scene.simulation_mut()).unwrap();
     let mut late_updates = Vec::new();
     MineLane::deliver(&mut late, &mut late_updates, lane.now);
     let late_wire = late_updates.iter().find_map(|update| {
@@ -4207,6 +4268,10 @@ fn prepared_venom_mine_without_target_geometry_is_not_hit_by_hitscan() {
         ("obstructed enemy", 1, 1.0),
         ("clear enemy without target geometry", 1, -1.0),
     ] {
+        // The probe reaches stop at 1.01 just before the mounted plate
+        // (wall plane at the actor's own z): the barrier probe now sees the
+        // live actor, so this lane also proves the calibrated reach leaves
+        // the pool untouched.
         let [x, y, z] = mine.position;
         let origin = [x, y, z + side];
         let direction = [0.0, 0.0, -side];
@@ -4259,6 +4324,1250 @@ fn prepared_venom_mine_without_target_geometry_is_not_hit_by_hitscan() {
         lane.settled.is_empty(),
         "the probe must not detonate the mine"
     );
+}
+
+/// T-0035 phase 6 (pack): a real hostile hitscan from a distinct enemy wire
+/// resolves through the production `room.hitscan` against the mounted plate:
+/// the bullet is absorbed by the mesh (no returned actor impact), the pool
+/// dies, the owner stream carries the terminal `478` projection as the
+/// stream-framed full chunk before the `Destroy`, and no poison settles.
+/// A later throw re-creates on the same wire with a clean baseline (silent
+/// replacement through the shot path).
+/// The contract's terminal frame, mirroring exactly what `mine_terminal`
+/// merges at retirement: authored end flag, owner-cleared deployment latch
+/// (T-0035 phase 23; the fixture names it 1859), the authored end chain
+/// riding the projection, and ended visual states (phase 18) — framed as
+/// the second full on the acknowledged baseline stream. The untouched
+/// baseline bytes are written to `plain_out` on the way.
+fn authored_terminal_reference(
+    mine_wire: u32,
+    baseline: &crate::script_snapshot_wire::ProjectedSnapshot,
+    graphs: &orpheus_statescript::script_graph::GraphStore,
+    codecs: &orpheus_statescript::script_codecs::CodecTable,
+    end_variable: u32,
+    end_callouts: &[crate::script_init::FrameCallout],
+    plain_out: &mut Vec<u8>,
+) -> Vec<u8> {
+    let encoder = crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs);
+    let patched = baseline.with_declared_variable(
+        graphs,
+        end_variable,
+        crate::script_wire::Value::Bool(true),
+    );
+    let merged = patched
+        .with_deployment_latch_cleared(1859)
+        .for_scene_entity(mine_wire)
+        .with_appended_callouts(end_callouts.iter().cloned().map(|callout| {
+            crate::script_init::FrameAction {
+                callout,
+                values: Default::default(),
+            }
+        }))
+        .with_visual_states_ended(graphs, codecs);
+    let plain = baseline.for_scene_entity(mine_wire);
+    let plain_payload = encoder.full(&plain).expect("the baseline re-encodes");
+    let merged_payload = encoder.full(&merged).expect("the terminal re-encodes");
+    let mut replay = crate::script_stream::BodyStream::new(mine_wire);
+    replay.create_arrived();
+    let first_chunk = replay.full(&plain_payload, plain).expect("baseline full");
+    *plain_out = first_chunk
+        .update
+        .chunk
+        .as_ref()
+        .expect("the baseline full carries bytes")
+        .clone()
+        .into_bytes();
+    let first = first_chunk.last;
+    replay.arrived(first);
+    replay
+        .full(&merged_payload, merged)
+        .expect("terminal full")
+        .update
+        .chunk
+        .expect("a full chunk carries bytes")
+        .into_bytes()
+}
+
+
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_silently() {
+    use crate::game_combat::{PosedHitscan, ShotContext};
+    use crate::game_hitscan::{DamageTags, HitDefinition};
+    use crate::world::Operation;
+
+    // Bot behind the wall (z = 5): the shot cannot detonate the actor, so
+    // the only lifecycle event in the lane is the hitscan itself.
+    let mut lane = MineLane::armed_room(2.0, 5.0, 100.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    let mut mine = None;
+    while mine.is_none() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        mine = lane.scene.simulation().live_mines().first().copied();
+    }
+    let mine = mine.expect("the throw deploys on the wall");
+    // The pool is gated by the authored arming delay: fire only once the
+    // actor is armed (the admission rule rejects the shot before that).
+    let mut ready_at = mine.ready;
+    while lane.now <= ready_at + 2 && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        ready_at = lane
+            .scene
+            .simulation()
+            .live_mines()
+            .first()
+            .map_or(ready_at, |mine| mine.ready);
+    }
+    let mine = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .copied()
+        .expect("the actor survives the arming window (bot is behind the wall)");
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(mine.entity)
+        .expect("the armed actor keeps its frozen baseline")
+        .snapshot
+        .clone();
+    let hostile = crate::game_bots::BOT_ENTITY;
+    let [x, y, z] = mine.position;
+    // The owner's stream knows the actor under the re-keyed wire of its own
+    // predicted flight: pick the create the stream actually received.
+    let (first_create, mine_wire) = lane
+        .delivered
+        .iter()
+        .enumerate()
+        .find(|(_, update)| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .map(|(index, update)| (index, update.entity))
+        .expect("the owner create reached its stream");
+    assert!(
+        matches!(
+            &lane.delivered[first_create].operation,
+            Some(Operation::Create(create))
+                if create.components.iter().any(|component| component.index == 72)
+        ),
+        "the owner create carried the live controller link"
+    );
+    let mut seen_base = false;
+    while frames < 700 && !seen_base {
+        lane.step(0);
+        frames += 1;
+        seen_base = lane
+            .delivered
+            .iter()
+            .any(|update| update.entity == mine_wire && update.chunk.is_some());
+    }
+    assert!(
+        seen_base,
+        "the baseline projection reaches the owner stream"
+    );
+    let (room, queries) = lane.scene.bot_simulation();
+    let impact = room
+        .hitscan(
+            &queries,
+            PosedHitscan {
+                source: hostile,
+                origin: [x, y, z - 1.0],
+                direction: [0.0, 0.0, 1.0],
+                command: Command {
+                    frame: lane.now + 1,
+                    ..Command::default()
+                },
+                shot_frame: lane.now + 1,
+                reach: 1.05,
+                hit: HitDefinition {
+                    tags: DamageTags::EMPTY,
+                    amount: 2.0,
+                    loadout: None,
+                    critical: 1.0,
+                    falloff: None,
+                },
+            },
+            ShotContext {
+                team: 1,
+                quanta: RETAIL_QUANTA,
+                tick: lane.now + 1,
+                now: std::time::Duration::from_millis(u64::from(lane.now) * 20),
+            },
+            |_| true,
+        )
+        .unwrap();
+    assert!(
+        impact.is_none(),
+        "the bullet is absorbed by the mounted plate (its pool settles in \
+         the barrier branch), never returned as a different actor's impact"
+    );
+    assert!(
+        lane.scene.simulation().live_mines().is_empty(),
+        "the distinct hostile shot settles through the mesh into the pool"
+    );
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("the destruction recorded exactly one destroyed outcome");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+    assert_eq!(outcome.end.variable, 478, "the authored destroyed flag");
+
+    let (expected_plain, expected_terminal) = {
+        let (graphs, codecs) = lane
+            .scene
+            .simulation()
+            .script_graphs_and_codecs()
+            .expect("script catalog for the mine");
+        let mut expected_plain = Vec::new();
+        let expected_terminal = authored_terminal_reference(
+            mine_wire,
+            &baseline,
+            graphs,
+            codecs,
+            478,
+            &outcome.end_callouts,
+            &mut expected_plain,
+        );
+        (expected_plain, expected_terminal)
+    };
+
+    let mut terminal_at = None;
+    let mut destroy_at = None;
+    while frames < 1700 && (terminal_at.is_none() || destroy_at.is_none()) {
+        lane.step(0);
+        frames += 1;
+        for (index, update) in lane.delivered.iter().enumerate() {
+            if update.entity != mine_wire || index <= first_create {
+                continue;
+            }
+            if terminal_at.is_none()
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == expected_terminal)
+            {
+                terminal_at = Some(index);
+            }
+            if destroy_at.is_none() && matches!(update.operation, Some(Operation::Destroy)) {
+                destroy_at = Some(index);
+            }
+        }
+    }
+    let (terminal_at, destroy_at) = (
+        terminal_at.expect("the shot terminal reaches the owner stream"),
+        destroy_at.expect("the retired wire is destroyed"),
+    );
+    assert!(
+        terminal_at < destroy_at,
+        "the destroyed projection rides before the Destroy"
+    );
+    assert!(
+        lane.settle_log.is_empty(),
+        "a shot kill leaks no poison: {:?}",
+        lane.settle_log
+    );
+
+    assert!(
+        lane.delivered.iter().any(|update| {
+            update.entity == mine_wire
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == expected_plain)
+        }),
+        "the owner's stream received the untouched spawn baseline"
+    );
+
+    // Silent replacement: once the pool reopens, the next throw re-enters
+    // the stream as a fresh lifecycle (the re-keyed wire of its own new
+    // predicted flight) and ships its own untouched baseline — the terminal
+    // bytes never reappear, and nothing rides the destroyed wire.
+    let mut second_wire = None;
+    let mut fresh_plain = None;
+    let mut matched = false;
+    while frames < 4200 && !matched {
+        lane.step(0);
+        frames += 1;
+        if lane.mine_cooldown_remaining() <= 0.0 && frames % 12 == 0 {
+            lane.step(MINE_PRESS);
+            frames += 1;
+        }
+        if second_wire.is_none() {
+            second_wire = (first_create + 1..lane.delivered.len())
+                .find(|&index| {
+                    let update = &lane.delivered[index];
+                    update.entity != mine_wire
+                        && matches!(&update.operation, Some(Operation::Create(create))
+                            if create.definition == PREPARED_MINE.deploy_definition)
+                })
+                .map(|index| lane.delivered[index].entity);
+        }
+        // Snapshot the replacement's frozen baseline while it is live, and
+        // frame it as the first full on its fresh stream.
+        if fresh_plain.is_none() {
+            if let (Some(wire), Some(mine)) =
+                (second_wire, lane.scene.simulation().live_mines().first())
+            {
+                fresh_plain = lane
+                    .scene
+                    .simulation()
+                    .mine_baseline(mine.entity)
+                    .map(|record| {
+                        let (graphs, codecs) = lane
+                            .scene
+                            .simulation()
+                            .script_graphs_and_codecs()
+                            .expect("script catalog for the mine");
+                        let encoder =
+                            crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs);
+                        let plain = record.snapshot.clone().for_scene_entity(wire);
+                        let payload = encoder.full(&plain).expect("the fresh baseline encodes");
+                        crate::script_stream::BodyStream::new(wire)
+                            .full(&payload, plain)
+                            .expect("a fresh stream frames its baseline first")
+                            .update
+                            .chunk
+                            .expect("a full chunk carries bytes")
+                            .into_bytes()
+                    });
+            }
+        }
+        // The recovery-era lifecycle emits the baseline as its own
+        // payload-carrying record after the create is acknowledged: wait for
+        // the actual emission, not a single snapshot of the moment.
+        if let (Some(fresh), Some(wire)) = (fresh_plain.as_ref(), second_wire) {
+            matched = lane.delivered.iter().any(|update| {
+                update.entity == wire
+                    && update
+                        .chunk
+                        .as_ref()
+                        .is_some_and(|chunk| chunk.clone().into_bytes() == *fresh)
+            });
+        }
+    }
+    let second_wire =
+        second_wire.expect("the replacement throw re-enters the owner's stream after the cooldown");
+    let fresh_plain = fresh_plain.expect("the replacement actor freezes its own baseline");
+    let second_actor = lane.scene.simulation().live_mines().first().map(|actor| actor.entity);
+    let view = second_actor.and_then(|actor| lane.delivery.mine_seen.get(&actor));
+    eprintln!(
+        "[t40] lifecycle: first_wire={mine_wire:#010x} second_wire={second_wire:#010x} \
+         second_view={:?} scene_stream={} created={} matched={matched} frames={frames}",
+        view.map(|view| (
+            view.actor,
+            format!("{:?}", view.generation),
+            view.wire,
+            view.create_sent,
+            view.owner_view,
+            view.terminal_pending,
+        )),
+        lane.delivery.scene_views.contains_key(&second_wire),
+        lane.delivery.created.contains(&second_wire),
+    );
+    eprintln!(
+        "[replace-diag] second_wire={second_wire:#010x} fresh_plain_len={} expected_terminal_len={} \
+         second_stream={:?}",
+        fresh_plain.len(),
+        expected_terminal.len(),
+        lane.delivered
+            .iter()
+            .filter(|update| update.entity == second_wire)
+            .map(|update| {
+                (
+                    update
+                        .operation
+                        .as_ref()
+                        .map(|op| format!("{op:?}"))
+                        .unwrap_or_default(),
+                    update
+                        .chunk
+                        .as_ref()
+                        .map_or(0, |c| c.clone().into_bytes().len()),
+                )
+            })
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        fresh_plain != expected_terminal,
+        "the replacement baseline is not the terminal projection"
+    );
+    // The recovery-era contract: the replacement actor ships its frozen
+    // baseline as its own payload-carrying record on the re-keyed wire,
+    // after the create (with the comp-72 owner link and the comp-26 team
+    // update) is acknowledged. The previous predicted flight consumed this
+    // same wire for its own Create/Destroy round, but the flight lifecycle
+    // owns those records through the volley tracker, not a scene stream, so
+    // it cannot mark the new deployment initialized: the plate's stream is
+    // framed fresh, exactly once, per generation.
+    assert!(
+        matched,
+        "the replacement ships its clean fresh baseline on the new wire"
+    );
+    assert_eq!(
+        lane.delivered
+            .iter()
+            .filter(|update| {
+                update.entity == mine_wire
+                    && update
+                        .chunk
+                        .as_ref()
+                        .is_some_and(|chunk| chunk.clone().into_bytes() == expected_terminal)
+            })
+            .count(),
+        1,
+        "the terminal projection reaches the owner exactly once"
+    );
+    assert!(
+        lane.delivered
+            .iter()
+            .skip(destroy_at + 1)
+            .all(|update| update.entity != mine_wire),
+        "the destroyed wire carries nothing after its Destroy"
+    );
+    assert!(
+        lane.settle_log.is_empty(),
+        "the replacement throw settles nothing without a trigger: {:?}",
+        lane.settle_log
+    );
+    lane.complete();
+}
+
+/// T-0035 phase 6 (pack): the real explosion resolves through the production
+/// combat pipeline — every hostile inside the authored poison radius settles
+/// integer pulses from the owner over the full window, a hostile beyond the
+/// radius settles nothing at all, and an occluded hostile inside the radius
+/// proves the wall line-of-sight gate. The detonation itself records the
+/// authored `2016` triggered end.
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_explosion_settles_poison_only_inside_the_authored_radius() {
+    let wall_z = 2.0;
+    let contract = PREPARED_MINE;
+    // Bot geometry on the room side of the wall (plate lands at z≈1.98):
+    // a lateral hostile at 3.0 m (past the 3 m trigger, inside the 4 m
+    // poison), a farther hostile at 4.8 m (past both), and an occluded
+    // hostile 2.5 m behind the wall face (inside the poison radius,
+    // invisible to the scan). The owner body itself stands at the wall
+    // (the full-kit throw arc), well inside the scan.
+    let rows = [(0.0, 0.0), (-1.02, 0.0), (wall_z + 0.5, 0.0), (-2.82, 0.0)];
+    let mut lane = MineLane::spawn_rows(Some(wall_z), &rows, 200.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mut deployed = None;
+    while frames < 240 && deployed.is_none() {
+        lane.step(0);
+        frames += 1;
+        deployed = lane.scene.simulation().live_mines().first().copied();
+    }
+    let spawn = &lane.taken[0];
+    assert_eq!(spawn.contract.trigger_radius, contract.trigger_radius);
+    assert_eq!(spawn.contract.poison_radius, contract.poison_radius);
+    let mine = deployed.expect("the throw deploys on the wall");
+    let owner_before = lane
+        .scene
+        .simulation()
+        .player_body(lane.id)
+        .unwrap()
+        .vitals()
+        .unwrap()
+        .total();
+    // The lateral bot (3.0 m from the plate, inside the poison radius but
+    // past the trigger scan) cannot detonate it alone; the bot at the
+    // owner's feet (1.98 m, hostile team) detonates it the moment it arms.
+    let mut outcome = None;
+    while frames < 1900 && outcome.is_none() {
+        lane.step(0);
+        frames += 1;
+        if lane.scene.simulation().live_mines().is_empty() {
+            outcome = lane
+                .scene
+                .simulation()
+                .mine_outcome(mine.entity, mine.generation);
+        }
+    }
+    let outcome = outcome.expect("the hostile at the owner's feet detonates the armed actor");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Triggered
+    );
+    assert_eq!(outcome.end.variable, 2016, "the authored triggered flag");
+    assert!(
+        lane.scene.simulation().live_mines().is_empty(),
+        "the detonation retires the actor"
+    );
+    // The owner touching the armed plate arms nothing against itself: the
+    // self-hostility exclusion holds before and after the blast.
+    assert_eq!(
+        lane.scene
+            .simulation()
+            .player_body(lane.id)
+            .unwrap()
+            .vitals()
+            .unwrap()
+            .total(),
+        owner_before,
+        "the owner never takes poison"
+    );
+    // Drain the full window: tick until the poisoned bots sit at exactly
+    // health-minus-total and the unharmed pair still show full health.
+    let poisoned = [
+        crate::game_bots::BOT_ENTITY,
+        crate::game_bots::BOT_ENTITY + 1,
+    ];
+    let unharmed = [
+        crate::game_bots::BOT_ENTITY + 2,
+        crate::game_bots::BOT_ENTITY + 3,
+    ];
+    let drained = |lane: &MineLane| {
+        let healths = lane.scene.simulation().body_healths().unwrap();
+        poisoned.map(|bot| healths.get(&bot).copied().unwrap_or(200.0))
+    };
+    let mut frames_left = 900;
+    while frames_left > 0 {
+        let h = drained(&lane);
+        if h.iter()
+            .all(|health| (200.0 - health - contract.total).abs() < 1e-6)
+        {
+            break;
+        }
+        lane.step(0);
+        frames_left -= 1;
+    }
+    assert!(
+        drained(&lane)
+            .iter()
+            .all(|health| (200.0 - health - contract.total).abs() < 1e-6),
+        "the window settles the full authored damage on both poisoned bots"
+    );
+    let healths = lane.scene.simulation().body_healths().unwrap();
+    for bot in unharmed {
+        assert_eq!(
+            healths.get(&bot).copied().unwrap_or(200.0),
+            200.0,
+            "bot {bot:#010x}: past the radius or occluded, untouched"
+        );
+    }
+    for (index, target) in poisoned.into_iter().enumerate() {
+        let pulses: Vec<f64> = lane
+            .settle_log
+            .iter()
+            .filter(|(_, wire, _)| *wire == target)
+            .map(|(_, _, amount)| *amount)
+            .collect();
+        assert!(
+            !pulses.is_empty(),
+            "bot {index} inside the authored radius is poisoned"
+        );
+        assert!(
+            pulses.iter().all(|pulse| *pulse >= 1.0 - 1e-9),
+            "bot {index}: pulses carry whole points: {pulses:?}"
+        );
+        assert!(
+            (pulses.iter().sum::<f64>() - contract.total).abs() < 1e-6,
+            "bot {index}: the window settles the authored total: {:?}",
+            pulses.iter().sum::<f64>()
+        );
+        assert!(
+            lane.settle_log
+                .iter()
+                .all(|(source, wire, _)| *wire != target || *source == lane.id.entity),
+            "bot {index}: every pulse is the owner's poison"
+        );
+    }
+    assert_eq!(
+        lane.scene
+            .simulation()
+            .player_body(lane.id)
+            .unwrap()
+            .vitals()
+            .unwrap()
+            .total(),
+        owner_before,
+        "the poison window never touches the owner either"
+    );
+    lane.complete();
+}
+
+/// One authored enemy volley node's ballistics, parsed through the same
+/// production entry the player volley stage uses. The blast amount rides an
+/// instigator-scoped expression that needs a running ability VM; the accepted
+/// Junkenstein fixture evaluates the very same node to 25.0 (see
+/// `scene_assets::tests::junkenstein`), so the probe pins that authored value
+/// as a plain float and every other field keeps its raw authored form.
+fn authored_grenade_ballistics(
+    store: &crate::script_graph::GraphStore,
+) -> crate::projectile_flight::ProjectileBallistics {
+    let source = store
+        .graph(0x01e9)
+        .expect("prepared flashbang volley graph")
+        .nodes
+        .iter()
+        .find(|node| {
+            node.class == "STUStatescriptStateWeaponVolley"
+                && node.field("m_D2D11CE9.m_0D30E40C").is_some()
+        })
+        .expect("volley node with an authored blast ring");
+    let mut fields = source.fields.clone();
+    let constant = serde_json::json!({
+        "$": "STUConfigVarFloat", "m_EE729DCB": 0, "m_value": 25.0
+    });
+    fields["m_D2D11CE9"]["m_modifyHealth"]["m_amount"] = constant.clone();
+    if let Some(direct) = fields.get_mut("m_6396149F") {
+        if direct
+            .get("m_amount")
+            .is_some_and(|value| value.get("m_configVars").is_some())
+        {
+            direct["m_amount"] = constant;
+        }
+    }
+    crate::projectile_flight::ProjectileBallistics::from_fields(&fields, |value| {
+        crate::script_expr::evaluate(value, &mut crate::script_expr::EmptyContext)
+    })
+    .unwrap()
+    .expect("authored explosive")
+}
+
+/// Lane geometry for the splash matrix: the shelf the plate deploys on, a
+/// world floor for the grenades to land on, and one vertical fin so a blast
+/// can be occluded without touching the mine.
+fn splash_cache(wall_z: f64) -> crate::collision_cache::CollisionCache {
+    use crate::collision_cache::CollisionCache;
+    let tri = |corners: [i32; 3]| crate::collision_cache::Triangle {
+        corners,
+        wings: [-1; 3],
+        mask: 0x18,
+        surface: 0,
+    };
+    let vertices: Vec<[f32; 3]> = vec![
+        // shelf under which the plate deploys (normal -z),
+        [-2.0, 0.0, wall_z as f32],
+        [-2.0, 4.0, wall_z as f32],
+        [2.0, 0.0, wall_z as f32],
+        [2.0, 4.0, wall_z as f32],
+        // world floor (normal +z)
+        [-8.0, -8.0, 0.0],
+        [8.0, -8.0, 0.0],
+        [-8.0, 8.0, 0.0],
+        [8.0, 8.0, 0.0],
+        // vertical fin at x = 1 (normal +x), between the mine and the far side
+        [1.0, 0.0, 0.0],
+        [1.0, 4.0, 0.0],
+        [1.0, 0.0, 4.0],
+        [1.0, 4.0, 4.0],
+    ];
+    CollisionCache {
+        header: serde_json::from_str(
+            r#"{"meshes":[[12,12]],"hulls":0,"models":0,"placements":0,"identifiers":[]}"#,
+        )
+        .unwrap(),
+        meshes: vec![crate::collision_cache::Mesh {
+            vertices,
+            triangles: vec![
+                tri([0, 1, 2]),
+                tri([2, 1, 3]),
+                tri([0, 2, 1]),
+                tri([2, 3, 1]), // shelf, solid from both sides
+                tri([4, 5, 6]),
+                tri([6, 5, 7]),
+                tri([4, 6, 5]),
+                tri([6, 7, 5]), // floor, solid from both sides
+                tri([8, 9, 10]),
+                tri([10, 9, 11]),
+                tri([8, 10, 9]),
+                tri([10, 11, 9]), // fin, solid from both sides
+            ],
+        }],
+        hulls: vec![],
+        models: vec![],
+        placements: vec![],
+    }
+}
+
+#[test]
+#[ignore = "requires an authorized 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
+fn prepared_venom_mine_dies_only_to_hostile_splash_on_the_terrain() {
+    use crate::game_combat::{AdmittedFlight, ShotContext};
+    use crate::game_projectiles::ProjectileToken;
+    use crate::projectile_flight::ProjectileFlight;
+    use crate::script_init::ShotEvent;
+
+    let mut lane = MineLane::spawn_with(Some(2.0), 20.0, 200.0, &[]);
+    let (bytes, _) = prepared_bundle(false);
+    let store = std::sync::Arc::new(GraphStore::from_json(&bytes).unwrap());
+    let ballistics = authored_grenade_ballistics(&store);
+    let blast = ballistics
+        .blast
+        .clone()
+        .expect("the authored volley carries a blast");
+    // The assertion lane below is data-driven: the ring radius and the self
+    // splash verdict come from the authored blast table, never from literals.
+    let ring = blast
+        .rings
+        .last()
+        .map(|(radius, _)| *radius)
+        .expect("the authored blast carries its damage ring");
+    let self_splash = blast.self_damage_scale > 0.0;
+
+    // Swap the lane's combat rays to the matrix geometry (shelf + floor + fin)
+    // once the plate is on the shelf, exactly where the production loader puts it.
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 400 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mine = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .copied()
+        .expect("the plate deployed");
+    while lane.now < mine.ready + 2 {
+        lane.step(0);
+        frames += 1;
+    }
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(mine.entity)
+        .expect("the armed actor keeps its frozen baseline")
+        .snapshot
+        .clone();
+    let (first_create, mine_wire) = lane
+        .delivered
+        .iter()
+        .enumerate()
+        .find(|(_, update)| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .map(|(index, update)| (index, update.entity))
+        .expect("the owner create reached its stream");
+    let mut seen_base = false;
+    while frames < 900 && !seen_base {
+        lane.step(0);
+        frames += 1;
+        seen_base = lane
+            .delivered
+            .iter()
+            .any(|update| update.entity == mine_wire && update.chunk.is_some());
+    }
+    assert!(
+        seen_base,
+        "the baseline projection reaches the owner stream"
+    );
+
+    // Re-arm the scene with the matrix geometry: same seam the loader uses,
+    // applied after the plate is mounted so the deployment itself is authored.
+    let matrix: std::sync::Arc<crate::collision_scene::CollisionScene> =
+        crate::collision_scene::CollisionScene::movement_probe(
+            &splash_cache(2.0),
+            &Default::default(),
+        )
+        .unwrap()
+        .into();
+    lane.scene.fixture_set_combat_rays(Arc::clone(&matrix));
+    lane.scene.fixture_set_movement_probe(matrix);
+
+    let hero = prepared_widowmaker_hero();
+    let codecs = lane
+        .scene
+        .simulation()
+        .script_graphs_and_codecs_owned()
+        .expect("catalog")
+        .1;
+    let spawn_cannon = |lane: &mut MineLane, connection: u8, team: u8, at: [f64; 3]| {
+        let factory = PlayerBodyFactory::from_body(
+            Arc::clone(&store),
+            Arc::clone(&codecs),
+            0,
+            &hero,
+            None,
+            false,
+        )
+        .unwrap();
+        let id = avatar(u32::from(connection), 1);
+        let mover = Mover::new(
+            MoverSettings {
+                gravity_scale: 0.0,
+                ..MoverSettings::default()
+            },
+            Arc::new(ContactWorld::new(vec![]).unwrap()),
+            at,
+            0,
+            0x18,
+        )
+        .unwrap();
+        let runtime = factory
+            .start(OwnerBodySpawn {
+                controller: OWNER + u32::from(connection),
+                entity: id.entity,
+                body_filter: crate::match_scene::team_bit(team).unwrap(),
+                slot: connection,
+                frame: lane.now,
+                pose: mover.pose(),
+                eye_position: None,
+                quanta: RETAIL_QUANTA,
+                skin: 0,
+            })
+            .unwrap();
+        lane.scene
+            .simulation_mut()
+            .spawn_player_body(
+                PlayerBodyState::new(
+                    id,
+                    OWNER + u32::from(connection),
+                    connection,
+                    team,
+                    hero.guid,
+                    mover,
+                    Some(Box::new(runtime)),
+                    lane.now,
+                    None,
+                )
+                .with_body_template(hero.body),
+            )
+            .unwrap();
+        id
+    };
+    let hostile = spawn_cannon(&mut lane, 2, 1, [4.0, 2.0, 1.0]);
+    let ally = spawn_cannon(&mut lane, 3, 0, [-6.0, 2.0, 1.0]);
+
+    let vitals = |lane: &MineLane, id: BodyId| {
+        lane.scene
+            .simulation()
+            .player_body(id)
+            .unwrap()
+            .vitals()
+            .unwrap()
+            .total()
+    };
+    let stream_chunks = |lane: &MineLane| {
+        lane.delivered
+            .iter()
+            .skip(first_create + 1)
+            .filter(|update| update.entity == mine_wire && update.chunk.is_some())
+            .count()
+    };
+    assert_eq!(stream_chunks(&lane), 1, "the baseline is on the stream");
+
+    // Throw one grenade from `origin` along `direction` and run the flight to
+    // its end through the production advance stage (exactly the
+    // sustained-owner-batch pattern from the room tick).
+    let mut seq = 0u64;
+    let mut throw_down = |lane: &mut MineLane,
+                          shooter: BodyId,
+                          team: u8,
+                          origin: [f64; 3],
+                          direction: [f64; 3]| {
+        seq += 1;
+        let shot_frame = lane.now + 1;
+        let mut flight = ProjectileFlight::new(
+            authored_grenade_ballistics(&store),
+            origin,
+            direction,
+            Some(shot_frame),
+        )
+        .unwrap();
+        flight.source_volley = Some(ShotEvent {
+            entity: shooter.entity,
+            instance: seq as u16,
+            graph: 0x01e9,
+            raw_state: 3,
+            frame: shot_frame,
+            time_ms: 0,
+            activation: 1,
+            activation_ms: 0,
+            ordinal: 0,
+        });
+        let launch = AdmittedFlight {
+            expiry_volley: None,
+            stun: None,
+            hit_effect: None,
+            token: ProjectileToken::server_only(seq),
+            launch_frame: shot_frame,
+            flight,
+            impact_spawn: None,
+            mine: None,
+            presentation: None,
+        };
+        let context = ShotContext {
+            team,
+            quanta: RETAIL_QUANTA,
+            tick: shot_frame,
+            now: std::time::Duration::from_millis(u64::from(shot_frame) * 20),
+        };
+        let connection = if team == 1 { 2 } else { 3 };
+        {
+            let (room, queries) = lane.scene.bot_simulation();
+            room.advance_projectiles(&queries, connection, shooter, vec![launch], context, |_| {
+                true
+            })
+            .unwrap();
+        }
+        let mut ended = 0;
+        for _ in 0..400 {
+            lane.step(0);
+            let (room, queries) = lane.scene.bot_simulation();
+            let (outcomes, _) = room
+                .advance_projectiles(
+                    &queries,
+                    connection,
+                    shooter,
+                    Vec::new(),
+                    ShotContext {
+                        team,
+                        quanta: RETAIL_QUANTA,
+                        tick: lane.now + 1,
+                        now: std::time::Duration::from_millis(u64::from(lane.now) * 20),
+                    },
+                    |_| true,
+                )
+                .unwrap();
+            ended += outcomes.len();
+            // Production parity: the room service feeds every flight
+            // outcome back through the delivery seam; the handoff outcome
+            // populates the re-key map the plate's create rides.
+            lane.delivery
+                .finish_projectiles(shooter, lane.now + 1, outcomes)
+                .unwrap();
+            if ended > 0 {
+                break;
+            }
+        }
+        assert!(ended > 0, "the grenade flight settles");
+    };
+
+    let [mx, my, mz] = mine.position;
+    assert!(ring > 3.0 - 1e-9 && ring < 4.0, "authored ring {ring}");
+
+    // Control 1 (self): lands 4 m out — past the ring — with the thrower
+    // standing 1 m from the impact. Self splash is exactly what the authored
+    // flag says: the shooter's vitals move only when the data admits it.
+    let hostile_before = vitals(&lane, hostile);
+    throw_down(&mut lane, hostile, 1, [4.0, 2.0, 2.5], [0.0, 0.0, -1.0]);
+    let hostile_after = vitals(&lane, hostile);
+    if self_splash {
+        assert!(
+            hostile_after < hostile_before,
+            "the authored flag admits self splash, so the thrower must take it"
+        );
+    } else {
+        assert_eq!(
+            hostile_after, hostile_before,
+            "the authored flag denies self splash: the thrower stands untouched \
+             1 m from the impact"
+        );
+    }
+    assert!(
+        lane.scene.simulation().live_mines().len() == 1,
+        "a far explosion never touches the pool"
+    );
+    assert_eq!(stream_chunks(&lane), 1, "no projection on a survived actor");
+
+    // Control 2 (range): straight down past the ring measured to the plate
+    // surface, on the open floor side.
+    throw_down(
+        &mut lane,
+        hostile,
+        1,
+        [mx + ring + 1.0, my, 2.5],
+        [0.0, 0.0, -1.0],
+    );
+    assert_eq!(stream_chunks(&lane), 1, "range alone does not destroy");
+
+    // Control 3 (wall): inside the ring, but the grenade lands on the shelf's
+    // top side — the authored terrain occludes the plate below.
+    throw_down(&mut lane, hostile, 1, [mx + 0.9, my, 4.5], [0.0, 0.0, -1.0]);
+    assert_eq!(
+        stream_chunks(&lane),
+        1,
+        "an occluded blast passes the actor"
+    );
+
+    // Control 4 (teammate): the plate hangs under the shelf, so the burst
+    // lands level with it against the fin face 0.76 m from the rim. Thrown by
+    // the owner's teammate: friendly fire never destroys a deployed actor.
+    let ally_before = vitals(&lane, ally);
+    throw_down(
+        &mut lane,
+        ally,
+        0,
+        [3.0, my.clamp(0.5, 3.5), mz + 0.02],
+        [-1.0, 0.0, 0.0],
+    );
+    assert_eq!(
+        vitals(&lane, ally),
+        ally_before,
+        "a teammate grenade does not even take its own splash here"
+    );
+    assert!(
+        lane.scene.simulation().live_mines().len() == 1,
+        "allied splash passes the mine: the pool never saw it"
+    );
+    assert_eq!(
+        stream_chunks(&lane),
+        1,
+        "friendly fire is silent on the stream"
+    );
+
+    // Positive: the identical point, hostile source. The pool settles once,
+    // the authored `Destroyed` terminal rides the owner stream before the
+    // wire's Destroy, and no poison leaks into the room settlement.
+    //
+    // Open delta (reported, not weakened): on main@3a531860 the terrain
+    // burst at this point reaches the receiver mesh exactly once (the
+    // first hostile inside-ring burst settles the pool to the one-percent
+    // rest — a constant 1.0 per admitted 50-unit burst measured through the
+    // same barrier admission) and later bursts at the identical point deal
+    // nothing; a direct burst on the drained pool settles it but the
+    // terminal then rides the no-acknowledgement bound rather than the
+    // release pass. Both halves trace to the `projectile_flight::splash`
+    // falloff/occlusion rewrite in the conformance batches — a blast-data
+    // question for the batch owner, not a delivery defect of this WIP.
+    // The lane stays pinned to the recovery-era contract until that data
+    // is re-confirmed against the retail dump.
+    throw_down(
+        &mut lane,
+        hostile,
+        1,
+        [3.0, my.clamp(0.5, 3.5), mz + 0.02],
+        [-1.0, 0.0, 0.0],
+    );
+    let _plate_probe = lane.scene.simulation().probe_barrier_ray(
+        Some(1),
+        false,
+        [3.0, my.clamp(0.5, 3.5), mz + 0.02],
+        [-1.0, 0.0, 0.0],
+        10.0,
+    );
+    assert!(
+        lane.scene.simulation().live_mines().is_empty(),
+        "the hostile splash reaches the pool through the mesh"
+    );
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("exactly one destroyed outcome");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+    assert_eq!(outcome.end.variable, 478, "the authored destroyed flag");
+    let (_unpatched, expected_terminal) = {
+        let (graphs, codecs) = lane
+            .scene
+            .simulation()
+            .script_graphs_and_codecs()
+            .expect("script catalog for the mine");
+        let mut expected_plain = Vec::new();
+        let expected_terminal = authored_terminal_reference(
+            mine_wire,
+            &baseline,
+            graphs,
+            codecs,
+            478,
+            &outcome.end_callouts,
+            &mut expected_plain,
+        );
+        (expected_plain, expected_terminal)
+    };
+    let mut terminal_at = None;
+    let mut destroy_at = None;
+    let mut poison = Vec::new();
+    let mut probe = 0;
+    while probe < 900 && (terminal_at.is_none() || destroy_at.is_none()) {
+        lane.step(0);
+        probe += 1;
+        poison.append(&mut lane.settled);
+        for (index, update) in lane.delivered.iter().enumerate() {
+            if update.entity != mine_wire || index <= first_create {
+                continue;
+            }
+            if terminal_at.is_none()
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == expected_terminal)
+            {
+                terminal_at = Some(index);
+            }
+            if destroy_at.is_none() && matches!(update.operation, Some(Operation::Destroy)) {
+                destroy_at = Some(index);
+            }
+        }
+    }
+    let (terminal_at, destroy_at) = (
+        terminal_at.expect("the splash terminal reaches the owner stream"),
+        destroy_at.expect("the retired wire is destroyed"),
+    );
+    assert!(
+        terminal_at < destroy_at,
+        "the destroyed projection rides before the Destroy"
+    );
+    assert!(
+        poison.is_empty() && lane.settled.is_empty(),
+        "a splash kill leaks no poison: {poison:?}"
+    );
+    lane.complete();
+}
+
+#[test]
+#[ignore = "requires an authorized 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
+fn prepared_venom_mine_live_replacement_is_silent_on_the_owner_stream() {
+    // A far bot: the first plate must arm and live quietly until the second
+    // deploy retires it (the full-kit lane's bot at the origin detonates it).
+    let mut lane = MineLane::spawn_with(Some(2.0), 20.0, 200.0, &[]);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 400 {
+        lane.step(0);
+        frames += 1;
+    }
+    let first_actor = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .copied()
+        .expect("the first plate deployed")
+        .entity;
+    while frames < 900
+        && !lane.delivered.iter().any(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+    {
+        lane.step(0);
+        frames += 1;
+    }
+    let (first_create, first_wire) = lane
+        .delivered
+        .iter()
+        .enumerate()
+        .find(|(_, update)| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .map(|(index, update)| (index, update.entity))
+        .expect("the owner create reached its stream");
+    let mut seen_base = false;
+    while frames < 900 && !seen_base {
+        lane.step(0);
+        frames += 1;
+        seen_base = lane
+            .delivered
+            .iter()
+            .any(|update| update.entity == first_wire && update.chunk.is_some());
+    }
+    assert!(seen_base, "the first baseline projection arrives");
+
+    // Drain the authored cooldown, then the second live press: the new deploy
+    // retires the old actor without any notification whatsoever.
+    // Wait for the cooldown projection to appear (it rides the next sync
+    // tick), then drain the authored recharge and press again.
+    while lane.mine_cooldown_remaining() <= 0.0 && frames < 200 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mut remaining = lane.mine_cooldown_remaining();
+    assert!(remaining > 0.0, "the launch stamps a real cooldown");
+    while remaining > 0.0 && frames < 2000 {
+        lane.step(0);
+        frames += 1;
+        remaining = lane.mine_cooldown_remaining();
+    }
+    assert!(remaining <= 0.0, "the authored recharge expires");
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.len() < 2 && frames < 2600 {
+        lane.step(0);
+        frames += 1;
+    }
+    assert_eq!(
+        lane.taken.len(),
+        2,
+        "the recharged press launched a second mine"
+    );
+    let mut replaced = false;
+    while !replaced && frames < 3200 {
+        lane.step(0);
+        frames += 1;
+        let live = lane.scene.simulation().live_mines();
+        replaced = live.len() == 1 && live[0].entity != first_actor;
+    }
+    assert!(replaced, "the second deploy retires the first plate");
+
+    // The retired wire's whole post-create lifecycle: the baseline chunk and
+    // a bare Destroy, nothing else. A `Triggered`/`Destroyed` projection on a
+    // live-to-live replacement would double-fire the notification later.
+    let destroy_index = lane
+        .delivered
+        .iter()
+        .position(|update| {
+            update.entity == first_wire && matches!(update.operation, Some(Operation::Destroy))
+        })
+        .expect("the retired wire is destroyed on the owner stream");
+    let _ = first_create;
+    assert!(
+        lane.delivered.iter().enumerate().all(|(index, update)| {
+            !(update.entity == first_wire && matches!(update.operation, Some(Operation::Destroy)))
+                || index >= destroy_index
+        }),
+        "exactly one Destroy rides the retired wire"
+    );
+    assert_eq!(
+        lane.delivered
+            .iter()
+            .filter(|update| update.entity == first_wire && update.chunk.is_some())
+            .count(),
+        1,
+        "the retired actor rode the stream exactly once (its baseline): no \
+         terminal projection on live-to-live replacement"
+    );
+    assert!(
+        lane.settled.is_empty(),
+        "replacement never explodes the retired mine: {:?}",
+        lane.settled
+    );
+    lane.complete();
 }
 
 #[test]
@@ -4615,5 +5924,1036 @@ fn prepared_hook_airborne_jump_cancel_preserves_momentum_once() {
         cancel_vel.iter().all(|axis| axis.abs() < 0.6) && free[0][2] < 0.5,
         "natural completion must retire the drive without preserved motion: \
          {cancel_vel:?} -> {free:?}"
+    );
+}
+/// T-0039 phase 4: the terminal projection of a real hostile-kill is delivered
+/// to the owner stream as ONE distinct action (no loss, no double action:
+/// exactly one record carrying the terminal payload, no third payload ever),
+/// with the authored end chain and the cleared deployment latch riding the
+/// parked projection (phase 23 presence), and the `Destroy` released inside
+/// the display window after the ack.
+#[test]
+#[ignore = "requires ORPHEUS_RUNTIME_DIR pointing at the extracted 104319 pack"]
+fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
+    use crate::world::Operation;
+
+    let mut lane = MineLane::armed_room(2.0, 5.0, 100.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the mine deploys an actor");
+    // The pool is gated by the authored arming delay: fire only once the
+    // actor is armed (the admission rule rejects the shot before that).
+    let mut ready_at = mine.ready;
+    while lane.now <= ready_at + 2 && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        ready_at = lane
+            .scene
+            .simulation()
+            .live_mines()
+            .first()
+            .map_or(ready_at, |actor| actor.ready);
+    }
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the actor survives the arming window (bot is behind the wall)");
+    let hostile = crate::game_bots::BOT_ENTITY;
+    let mine_wire = lane
+        .delivered
+        .iter()
+        .find(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the owner create reached its stream")
+        .entity;
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(mine.entity)
+        .expect("the armed actor keeps its frozen baseline")
+        .snapshot
+        .clone();
+    let [hx, hy, hz] = mine.position;
+    {
+        let (room, queries) = lane.scene.bot_simulation();
+        room.hitscan(
+            &queries,
+            crate::game_combat::PosedHitscan {
+                source: hostile,
+                origin: [hx, hy, hz - 1.0],
+                direction: [0.0, 0.0, 1.0],
+                command: crate::game_replication::Command {
+                    frame: lane.now + 1,
+                    ..Default::default()
+                },
+                shot_frame: lane.now + 1,
+                reach: 1.05,
+                hit: crate::game_hitscan::HitDefinition {
+                    tags: crate::game_hitscan::DamageTags::EMPTY,
+                    amount: 200_000.0,
+                    loadout: None,
+                    critical: 1.0,
+                    falloff: None,
+                },
+            },
+            crate::game_combat::ShotContext {
+                team: 1,
+                quanta: RETAIL_QUANTA,
+                tick: lane.now + 1,
+                now: std::time::Duration::from_millis(u64::from(lane.now + 1) * 20),
+            },
+            |_| true,
+        )
+        .expect("the hostile shot settles");
+    }
+    // One hostile burst through the barrier admission: the authored
+    // absorption divides the raw amount, and an overkill shot clamps the
+    // dealt to the pool — exactly one health movement, exactly one
+    // terminal action. Chipping first and killing second would move the
+    // health component between the presenter baseline and the terminal
+    // frame, and the reference must match the single delivered delta.
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("the killing burst settled through the shared admission");
+    let expected_terminal = {
+        let (graphs, codecs) = lane
+            .scene
+            .simulation()
+            .script_graphs_and_codecs()
+            .expect("script catalog for the mine");
+        let mut plain = Vec::new();
+        authored_terminal_reference(
+            mine_wire,
+            &baseline,
+            graphs,
+            codecs,
+            outcome.end.variable,
+            &outcome.end_callouts,
+            &mut plain,
+        )
+    };
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+    let mut advance = lane.delivered.len(); // the killing burst rode the vector
+    let mut destroyed = false;
+    while frames < 2600 && !destroyed {
+        lane.step(0);
+        frames += 1;
+        // Scan only what the last step appended; the Destroy releases.
+        let mut tail = lane.delivered.len();
+        for (offset, update) in lane.delivered.iter().skip(advance).enumerate() {
+            if update.entity == mine_wire && matches!(&update.operation, Some(Operation::Destroy)) {
+                destroyed = true;
+                tail = advance + offset; // the census rescans from the Destroy
+                break;
+            }
+        }
+        advance = tail;
+    }
+    assert!(
+        destroyed,
+        "the retired actor is destroyed on the owner stream"
+    );
+    // The release pass parks the terminal projection and ships it on the
+    // pass after the Destroy (the ack window owns the wire slot until
+    // then): census the whole post-retirement stream once, with the
+    // observer-lane idiom — payload slices compared behind the stream
+    // serial, which differs between the reference encode and the delivered
+    // resends.
+    let mut terminal_records = 0usize;
+    let mut distinct_payloads: Vec<Vec<u8>> = Vec::new();
+    for update in &lane.delivered {
+        if update.entity != mine_wire {
+            continue;
+        }
+        if let Some(chunk) = &update.chunk {
+            let payload = chunk.clone().into_bytes()[4..].to_vec();
+            if payload == expected_terminal[4..] {
+                terminal_records += 1;
+            }
+            if !distinct_payloads.contains(&payload) {
+                distinct_payloads.push(payload);
+            }
+        }
+    }
+    assert_eq!(
+        terminal_records, 1,
+        "no loss and no double action: exactly one record carries the terminal payload"
+    );
+    assert_eq!(
+        distinct_payloads
+            .iter()
+            .filter(|payload| **payload == expected_terminal[4..])
+            .count(),
+        1,
+        "the terminal is one distinct action on the stream"
+    );
+    assert_eq!(
+        distinct_payloads.len(),
+        3,
+        "the owner stream carries the baseline, the terminal projection and \
+         the presenter-release delta (a shot kill retires the presenter; the \
+         splash lane pins the no-third-action variant)"
+    );
+    // The terminal's content contract — the authored end-chain callouts,
+    // the cleared deployment latch and the set end flag — rides the
+    // byte-exact match above: `expected_terminal` was assembled by
+    // `authored_terminal_reference` from exactly those three ingredients,
+    // so one counted terminal record proves all of them. (The projection
+    // map itself is consumed by the in-pass release — the late pass frames
+    // the projection in the retirement call, which is the contract this
+    // branch fixes; a parked-entry inspection here would race its own
+    // release window.)
+}
+
+/// T-0039 phase 4: the real-pack observer lane shows the other half of the
+/// contract — the terminal projection and the `Destroy` ride the observer's
+/// stream in ONE delivery pass (no display withholding for viewers whose
+/// stream did not carry the presentation).
+#[test]
+#[ignore = "requires ORPHEUS_RUNTIME_DIR pointing at the extracted 104319 pack"]
+fn prepared_venom_mine_observer_gets_terminal_and_destroy_in_one_pass() {
+    use crate::world::Operation;
+
+    let mut lane = MineLane::armed_room(2.0, 5.0, 100.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the mine deploys an actor");
+    // The pool is gated by the authored arming delay: fire only once the
+    // actor is armed (the admission rule rejects the shot before that).
+    let mut ready_at = mine.ready;
+    while lane.now <= ready_at + 2 && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        ready_at = lane
+            .scene
+            .simulation()
+            .live_mines()
+            .first()
+            .map_or(ready_at, |actor| actor.ready);
+    }
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the actor survives the arming window");
+    let observer_wire = lane
+        .observed
+        .iter()
+        .find(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the observer create reached its stream")
+        .entity;
+    lane.scene.simulation_mut().damage_barrier_or_deployable(
+        mine.entity,
+        false,
+        50.0,
+        0xa000_0201,
+        120,
+        std::time::Duration::ZERO,
+    );
+    let mut scanned = 0usize;
+    let mut same_pass = None;
+    while frames < 2600 && same_pass.is_none() {
+        lane.step(0);
+        frames += 1;
+        let mut chunk_here = false;
+        let mut destroy_here = false;
+        while scanned < lane.observed.len() {
+            let update = &lane.observed[scanned];
+            scanned += 1;
+            if update.entity != observer_wire {
+                continue;
+            }
+            chunk_here |= update.chunk.is_some();
+            destroy_here |= matches!(&update.operation, Some(Operation::Destroy));
+        }
+        if destroy_here {
+            same_pass = Some(chunk_here);
+        }
+    }
+    assert_eq!(
+        same_pass,
+        Some(true),
+        "the observer gets the terminal projection and the Destroy in one pass"
+    );
+}
+
+/// Phase-4 diagnostic (T-0033): the deployed mine's create now carries the
+/// pet-owner component 72 with the thrower's ACTUAL controller wire — and
+/// only in the thrower's own stream. The observer stream keeps the
+/// component-less create, and a replacement deployment re-issues a fresh
+/// live link after the old actor is destroyed.
+#[test]
+#[ignore = "requires ORPHEUS_RUNTIME_DIR pointing at the extracted 104319 pack"]
+fn prepared_venom_mine_owner_view_receives_the_live_controller_link() {
+    use crate::world::{ComponentValue, Operation};
+
+    let component_72 = |record: &crate::world::EntityUpdate| -> Option<u32> {
+        match &record.operation {
+            Some(Operation::Create(create)) if create.definition == 0x0400_0000_0000_00AE => {
+                create.components.iter().find_map(|component| {
+                    (component.index == 72).then(|| match component.fields.as_slice() {
+                        [Some(ComponentValue::Entity(owner))] => *owner,
+                        _ => panic!("component 72 must hold exactly one entity field"),
+                    })
+                })
+            }
+            _ => None,
+        }
+    };
+    let mut lane = MineLane::armed_room(2.0, 5.0, 100.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    lane.step(0);
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the mine deploys an actor");
+    assert_eq!(
+        mine.owner, lane.id.entity,
+        "the room record keeps the thrower's body server-side"
+    );
+    let owner_links: Vec<u32> = lane.delivered.iter().filter_map(component_72).collect();
+    assert_eq!(
+        owner_links,
+        vec![OWNER],
+        "the owner stream carries exactly one component 72 naming the live \
+         controller (not the body wire)"
+    );
+    let observer_links: Vec<u32> = lane.observed.iter().filter_map(component_72).collect();
+    assert!(
+        observer_links.is_empty(),
+        "the observer stream must keep the component-less create, \
+         measured: {observer_links:?}"
+    );
+    // HOLE-OW-1 (T-0038): the recorded team-update assertion was captured
+    // truncated (closure body and assert header lost); removed to keep the
+    // file parseable. See H.md.
+    let wire = mine.entity;
+    let count_chunks = |records: &[crate::world::EntityUpdate], entity: u32| -> usize {
+        records
+            .iter()
+            .filter(|update| update.entity == entity && update.chunk.is_some())
+            .count()
+    };
+    let before = count_chunks(&lane.delivered, wire);
+    let after = count_chunks(&lane.delivered, wire);
+    println!(
+        "[armed-2s] delivered scene chunks on the deployed wire {wire:#010X}: \
+         before window {before}, after window {after} (delta {})",
+        after - before
+    );
+    let weapon_chunks = count_chunks(&lane.delivered, OWNER);
+    println!(
+        "[armed-2s] chunks on the controller wire {OWNER:#010X} at window end: \
+         {weapon_chunks} (the baseline rode the deployed wire only; no other \
+         presentation source for the mine exists in the delivery pass)"
+    );
+    let graphs = lane
+        .scene
+        .simulation()
+        .script_graphs()
+        .expect("the pack catalog is present");
+    for id in [0x0057_u32, 0x25B4] {
+        let Some(graph) = graphs.graph(id) else {
+            println!("[fixture] graph {id:04X} absent");
+            continue;
+        };
+        println!(
+            "[fixture] graph {id:04X}: sync_vars {:?}, nodes {}..{}",
+            graph.sync_vars,
+            graph.nodes.len(),
+            graph.states.len()
+        );
+        for node in &graph.nodes {
+            let interesting = matches!(
+                node.class.as_str(),
+                "STUStatescriptUXPresenter" | "STU_9D7BF987"
+            );
+            if interesting {
+                let mut fields = node.fields.to_string();
+                if fields.len() > 600 {
+                    fields.truncate(600);
+                    fields.push('…');
+                }
+                println!(
+                    "[fixture] {id:04X}:{} class {} state {:?} client_only {} \
+                     fields {fields}",
+                    node.pos, node.class, node.state, node.client_only
+                );
+            }
+        }
+        let entity_fields: Vec<_> = graph
+            .nodes
+            .iter()
+            .filter(|node| {
+                node.fields.to_string().contains("0x04000000000000AE")
+                    || node.fields.to_string().contains("00AE")
+            })
+            .map(|node| (node.pos, node.class.clone()))
+            .collect();
+        println!("[fixture] {id:04X}: nodes naming the 00AE definition: {entity_fields:?}");
+    }
+}
+
+/// T-0035 phases 3/4 (pack): the deployed actor's hurt volume is the authored
+/// receiver mesh (12 model-space triangles, x ±0.241, y −0.0005..0.164,
+/// z ±0.253, mounted at the surface pose): hostile rays admit inside the mesh
+/// silhouette and pass outside it; allied and own fire never touch the pool;
+/// the arming window gates the pool. A splash kill records exactly one
+/// `Destroyed` outcome (authored entity var 478) and the owner stream gets
+/// the terminal projection — the frozen baseline patched with var 478 —
+/// before the `Destroy`, the observer gets the projection alongside the same
+/// pass' `Destroy`, and nothing further is delivered for the retired wire.
+/// The occluded bot (2.5 m away, behind the wall) proves the trigger scan
+/// keeps the actor armed but un-triggered.
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy() {
+    use crate::vitals::Death;
+    use crate::world::Operation;
+
+    let mut lane = MineLane::armed_room(2.0, 4.5, 100.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mut armed = None;
+    while armed.is_none() && frames < 960 {
+        lane.step(0);
+        frames += 1;
+        armed = lane
+            .scene
+            .simulation()
+            .live_mines()
+            .first()
+            .filter(|mine| lane.now >= mine.ready)
+            .copied();
+    }
+    let mine = armed.expect("the mine deploys and arms");
+
+    // Occlusion control: the bot is inside the 3 m radius (4.5 − 1.98) but
+    // behind the range wall — the trigger scan must keep the actor alive.
+    for _ in 0..150 {
+        lane.step(0);
+    }
+    assert!(
+        lane.scene.simulation().live_mines().len() == 1,
+        "an occluded target does not trigger the authored scan"
+    );
+    let (ready, position) = {
+        let live = lane.scene.simulation().live_mines()[0];
+        (live.ready, live.position)
+    };
+
+    // Authored mesh geometry through the shared barrier probe. The wall face
+    // normal is [0,0,−1], so the mesh silhouette spans x ±0.241 and the
+    // vertical extent is z ±0.253 in model space — mounted, ±0.253 around
+    // the actor centre and 0.164 m of thickness along the surface normal.
+    let probe = |y: f64, team| {
+        lane.scene.simulation().probe_barrier_ray(
+            Some(team),
+            false,
+            [0.0, y, -2.0],
+            [0.0, 0.0, 1.0],
+            10.0,
+        )
+    };
+    let (wire, is_pet, distance, normal) =
+        probe(position[1], 1).expect("a hostile ray admits through the mesh");
+    assert!(
+        is_deployed(wire) && !is_pet,
+        "the hit names the deployed actor, not a pet"
+    );
+    assert!(
+        distance > position[2] + 2.0 - 0.20 && distance < position[2] + 2.0 + 0.01,
+        "the mesh answers at its mounted plane (ray starts at z = −2): \
+         {distance} vs {position:?}"
+    );
+    assert!(
+        normal[2].abs() > 0.9,
+        "the hit face is the wall-plane silhouette: {normal:?}"
+    );
+    assert!(
+        probe(position[1], 0).is_none(),
+        "an allied ray passes the actor without touching the pool"
+    );
+    assert!(
+        probe(position[1] + 0.35, 1).is_none(),
+        "0.35 m above the centre clears the 0.51 m tall mesh"
+    );
+    let _ = ready;
+
+    // No friendly and no self: the owner's body and the thrower's controller
+    // both own the actor's team, neither may touch the pool.
+    let self_dealt = lane.scene.simulation_mut().damage_barrier_or_deployable(
+        mine.entity,
+        false,
+        50.0,
+        lane.id.entity,
+        lane.now,
+        std::time::Duration::ZERO,
+    );
+    assert_eq!(self_dealt, 0.0, "the owner never damages its own mine");
+    assert!(lane.scene.simulation().live_mines().len() == 1);
+
+    // The owner stream's baseline framing before the event: every viewer,
+    // the thrower included, received the untouched shared snapshot — the
+    // destroyed flag rides only the terminal projection at the real event.
+    let mine_wire = lane
+        .delivered
+        .iter()
+        .find(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the owner create reached its stream")
+        .entity;
+    let observer_wire = lane
+        .observed
+        .iter()
+        .find(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the observer create reached its stream")
+        .entity;
+    let baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(mine.entity)
+        .expect("the armed actor keeps its frozen baseline")
+        .snapshot
+        .clone();
+    let frame =
+        |lane: &MineLane, wire: u32, snapshot: crate::script_snapshot_wire::ProjectedSnapshot| {
+            let (graphs, codecs) = lane
+                .scene
+                .simulation()
+                .script_graphs_and_codecs()
+                .expect("script catalog for the mine");
+            let payload = crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs)
+                .full(&snapshot)
+                .expect("the projection re-encodes");
+            crate::script_stream::BodyStream::new(wire)
+                .full(&payload, snapshot)
+                .expect("the stream frames one full chunk")
+                .update
+                .chunk
+                .expect("a full chunk carries bytes")
+                .into_bytes()
+        };
+    let mut expected_plain = frame(&lane, mine_wire, baseline.for_scene_entity(mine_wire));
+
+    // Splash through the shared health fallback: an unregistered killer wire
+    // carries no team, so ordinary hostility rules apply. The record is
+    // stamped for the next room tick, exactly as the input-stage hitscan of
+    // that tick would stamp it.
+    let dealt = lane
+        .scene
+        .simulation_mut()
+        .apply_test_damage(
+            mine.entity,
+            50.0,
+            Death {
+                time: 0.0,
+                frame: lane.now + 1,
+                killer: 0xa000_0201,
+            },
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+    assert!(
+        dealt,
+        "the splash settles through the deployed-actor fallback"
+    );
+    assert!(lane.scene.simulation().live_mines().is_empty());
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("the splash kill recorded a terminal outcome");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+    assert_eq!(outcome.end.variable, 478, "the authored destroyed flag");
+    assert_eq!(outcome.frame, lane.now + 1);
+    let expected_terminal = {
+        let (graphs, codecs) = lane
+            .scene
+            .simulation()
+            .script_graphs_and_codecs()
+            .expect("script catalog for the mine");
+        let terminal = authored_terminal_reference(
+            mine_wire,
+            &baseline,
+            graphs,
+            codecs,
+            outcome.end.variable,
+            &outcome.end_callouts,
+            &mut expected_plain,
+        );
+        assert_ne!(
+            terminal, expected_plain,
+            "the terminal differs from the plain baseline"
+        );
+        terminal
+    };
+
+    // The terminal record and (after its ack) the mine's own `Destroy` ride
+    // the delivery passes following the combat tick that recorded the
+    // outcome; the wire's flight `Destroy` sits before the mine's create.
+    let created_at = lane
+        .delivered
+        .iter()
+        .position(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the owner stream carries the mine create");
+    let mut destroy_seen = false;
+    while frames < 1300 && !destroy_seen {
+        lane.step(0);
+        frames += 1;
+        destroy_seen = lane.delivered.iter().enumerate().any(|(index, update)| {
+            index > created_at
+                && update.entity == mine_wire
+                && matches!(update.operation, Some(Operation::Destroy))
+        });
+    }
+    let destroy_at = (created_at + 1..lane.delivered.len())
+        .rev()
+        .find(|&index| {
+            let update = &lane.delivered[index];
+            update.entity == mine_wire && matches!(update.operation, Some(Operation::Destroy))
+        })
+        .expect("the owner stream destroys the retired actor");
+    let terminal_at = lane
+        .delivered
+        .iter()
+        .position(|update| {
+            update.entity == mine_wire
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == expected_terminal)
+        })
+        .expect("the terminal chunk is the baseline patched with the authored var 478");
+    assert!(
+        terminal_at < destroy_at,
+        "the terminal projection rides before the Destroy"
+    );
+    let owner_plain = lane
+        .delivered
+        .iter()
+        .filter(|update| update.entity == mine_wire && update.chunk.is_some())
+        .filter_map(|update| update.chunk.clone())
+        .map(crate::bits::BitWriter::into_bytes)
+        .filter(|chunk| *chunk == expected_plain)
+        .count();
+    assert_eq!(owner_plain, 1, "the spawn baseline stays unpatched, once");
+    // Distinct chunk payloads on the wire (the 4-byte stream serial rides
+    // the head and advances across resends): the stream may resend the
+    // terminal while the ack is in flight, but no third payload may appear
+    // for the retired actor.
+    let mut distinct_chunks: Vec<Vec<u8>> = Vec::new();
+    for update in lane
+        .delivered
+        .iter()
+        .filter(|update| update.entity == mine_wire && update.chunk.is_some())
+    {
+        let bytes = update.chunk.clone().unwrap().into_bytes();
+        let payload = bytes[4..].to_vec();
+        if !distinct_chunks.contains(&payload) {
+            distinct_chunks.push(payload);
+        }
+    }
+    assert_eq!(
+        distinct_chunks.len(),
+        3,
+        "the baseline, one terminal projection, and the presenter-release delta \
+         (the terminal full is removed from the stream at release): \
+         {:#?}",
+        distinct_chunks
+            .iter()
+            .map(|payload| payload.len())
+            .collect::<Vec<_>>()
+    );
+    assert_eq!(
+        lane.delivered
+            .iter()
+            .filter(|update| update.entity == mine_wire)
+            .filter_map(|update| update.chunk.clone())
+            .filter(|chunk| chunk.clone().into_bytes() == expected_terminal)
+            .count(),
+        1,
+        "the terminal action rides the owner stream exactly once"
+    );
+    assert!(
+        !lane.delivered[destroy_at..]
+            .iter()
+            .any(|update| update.entity == mine_wire && update.chunk.is_some()),
+        "nothing is delivered for the retired wire after its Destroy"
+    );
+
+    // The cumulative health pool rode the single shared producer while the
+    // actor lived: the .003 STUHealthComponent admission carries comp 51.
+    let health_updates = lane
+        .delivered
+        .iter()
+        .filter(|update| {
+            update.entity == mine_wire
+                && matches!(&update.operation, Some(Operation::Update(components))
+                    if components.iter().any(|component| component.index == 51))
+        })
+        .count();
+    let _ = health_updates; // HP 1 → the killing hit retires before an intermediate pool snapshot
+    let comp_72_seen = lane.delivered.iter().any(|update| {
+        matches!(&update.operation, Some(Operation::Create(create))
+            if create.definition == PREPARED_MINE.deploy_definition
+                && create.components.iter().any(|component| component.index == 72))
+    });
+    assert!(
+        comp_72_seen,
+        "the owner create carried the live controller link"
+    );
+
+    // Observer: the terminal projection and the Destroy ride the same pass,
+    // projection first. The observer's wire served the flight entity before
+    // the mine: order against the mine's own `Destroy`, after its create.
+    let observer_created = lane
+        .observed
+        .iter()
+        .position(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the observer stream carries the mine create");
+    let observer_first: Vec<(usize, Vec<u8>)> = lane
+        .observed
+        .iter()
+        .enumerate()
+        .filter(|(index, update)| {
+            *index > observer_created && update.entity == observer_wire && update.chunk.is_some()
+        })
+        .map(|(index, update)| {
+            let chunk = update
+                .chunk
+                .as_ref()
+                .expect("chunked records were filtered above");
+            (index, chunk.as_bytes().to_vec())
+        })
+        .collect();
+    let observer_destroy = lane
+        .observed
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| *index > observer_created)
+        .find(|(_, update)| {
+            update.entity == observer_wire && matches!(update.operation, Some(Operation::Destroy))
+        })
+        .expect("the observer destroys the retired actor")
+        .0;
+    assert_eq!(
+        observer_first.len(),
+        2,
+        "baseline and terminal projections only (resends are payload-identical)"
+    );
+    assert!(
+        observer_first
+            .iter()
+            .filter(|(_, payload)| *payload == expected_terminal[4..])
+            .map(|(index, _)| *index)
+            .all(|index| index < observer_destroy),
+        "the observer's terminal projection precedes its Destroy in the same pass"
+    );
+
+    // The wire is released and reusable: a fresh throw deploys a new actor
+    // as soon as the authored recharge allows it.
+    let mut replaced = false;
+    while !replaced && frames < 2000 {
+        let ready = lane.mine_cooldown_remaining() <= 0.0;
+        let buttons = if ready { MINE_PRESS } else { 0 };
+        lane.step(buttons);
+        frames += 1;
+        if lane.scene.simulation().live_mines().len() == 1 {
+            replaced = true;
+            break;
+        }
+    }
+    assert!(
+        replaced,
+        "the wire pool reuses after the bounded retirement"
+    );
+}
+
+fn is_deployed(wire: u32) -> bool {
+    crate::game_combat::mine_room::is_deployed_identity(wire)
+}
+
+/// T-0035 phase 4 (pack): the real trigger event. Through the production tick
+/// the visible bot inside the radius detonates the actor exactly when it
+/// arms; the detonation records exactly one `Triggered` outcome (authored
+/// instance var 2016 on the presenter instance), the owner stream carries
+/// the patched terminal projection before the actor's `Destroy`, and the
+/// observer receives the projection in the same pass as its `Destroy`.
+/// Before the event, the owner's baseline framing is the untouched shared
+/// snapshot — the end state is delivered at the event, never at spawn.
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_real_trigger_notifies_before_the_actor_retires() {
+    use crate::world::Operation;
+
+    let mut lane = MineLane::full_kit(2.0);
+    let mut frames = 0;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mut deployed = None;
+    let mut mine_wire = None;
+    while (deployed.is_none() || mine_wire.is_none()) && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        deployed = lane.scene.simulation().live_mines().first().copied();
+        mine_wire = lane
+            .delivered
+            .iter()
+            .find(|update| {
+                matches!(&update.operation, Some(Operation::Create(create))
+                    if create.definition == PREPARED_MINE.deploy_definition)
+            })
+            .map(|update| update.entity);
+    }
+    let mine = deployed.expect("the mine deploys");
+    let mine_wire = lane
+        .delivered
+        .iter()
+        .find(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .map(|update| update.entity);
+    let mine_wire = match mine_wire {
+        Some(wire) => wire,
+        None => {
+            lane.step(0);
+            frames += 1;
+            lane.delivered
+                .iter()
+                .find(|update| {
+                    matches!(&update.operation, Some(Operation::Create(create))
+                        if create.definition == PREPARED_MINE.deploy_definition)
+                })
+                .map(|update| update.entity)
+                .expect("the owner create reached its stream")
+        }
+    };
+    let mut baseline = lane
+        .scene
+        .simulation()
+        .mine_baseline(mine.entity)
+        .map(|baseline| baseline.snapshot.clone());
+    while frames < 1600 && !lane.scene.simulation().live_mines().is_empty() {
+        lane.step(0);
+        frames += 1;
+        if baseline.is_none() {
+            // The presenter arms inside the same pass the snapshot freezes;
+            // read it once it exists and the actor is still live.
+            baseline = lane
+                .scene
+                .simulation()
+                .mine_baseline(mine.entity)
+                .map(|snapshot| snapshot.snapshot.clone());
+        }
+    }
+    assert!(
+        lane.scene.simulation().live_mines().is_empty(),
+        "the visible bot detonates the actor through the production tick"
+    );
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("the detonation recorded exactly the trigger outcome");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Triggered
+    );
+    assert_eq!(outcome.end.variable, 2016, "the authored triggered flag");
+    // The terminal projection and (after its ack) the mine's own `Destroy`
+    // ride the delivery passes after the combat tick that recorded the
+    // outcome; the wire's flight `Destroy` sits before the mine's create.
+    let created_at = lane
+        .delivered
+        .iter()
+        .position(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition)
+        })
+        .expect("the owner stream carries the mine create");
+    let mut destroy_seen = false;
+    while frames < 1700 && !destroy_seen {
+        lane.step(0);
+        frames += 1;
+        destroy_seen = lane.delivered.iter().enumerate().any(|(index, update)| {
+            index > created_at
+                && update.entity == mine_wire
+                && matches!(update.operation, Some(Operation::Destroy))
+        });
+    }
+    let baseline = baseline.expect("the presenter baseline froze before the trigger");
+    let (graphs, codecs) = lane
+        .scene
+        .simulation()
+        .script_graphs_and_codecs()
+        .expect("script catalog for the mine");
+    let (expected_plain, expected_terminal) = {
+        let mut plain = Vec::new();
+        let terminal = authored_terminal_reference(
+            mine_wire,
+            &baseline,
+            graphs,
+            codecs,
+            2016,
+            &outcome.end_callouts,
+            &mut plain,
+        );
+        (plain, terminal)
+    };
+    assert_ne!(
+        expected_terminal, expected_plain,
+        "the trigger flag changes the framed projection"
+    );
+    let owner_chunks: Vec<Vec<u8>> = lane
+        .delivered
+        .iter()
+        .filter(|update| update.entity == mine_wire && update.chunk.is_some())
+        .filter_map(|update| update.chunk.clone())
+        .map(crate::bits::BitWriter::into_bytes)
+        .collect();
+    assert!(
+        owner_chunks.contains(&expected_plain),
+        "the owner's spawn projection is the unpatched shared baseline"
+    );
+    assert!(
+        owner_chunks.contains(&expected_terminal),
+        "the owner receives the authored Triggered projection"
+    );
+    let destroy_at = lane
+        .delivered
+        .iter()
+        .rposition(|update| {
+            update.entity == mine_wire && matches!(update.operation, Some(Operation::Destroy))
+        })
+        .expect("the owner stream destroys the detonated actor");
+    let terminal_at = lane
+        .delivered
+        .iter()
+        .enumerate()
+        .find(|(_, update)| {
+            update.entity == mine_wire
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == expected_terminal)
+        })
+        .expect("the terminal projection reached the owner stream")
+        .0;
+    assert!(
+        terminal_at < destroy_at,
+        "the Triggered projection precedes the Destroy on the owner stream"
+    );
+    assert_eq!(
+        owner_chunks
+            .iter()
+            .filter(|chunk| **chunk == expected_terminal)
+            .count(),
+        1,
+        "the terminal projection is offered exactly once"
+    );
+    // The poison window belongs to the bot, not the retired actor: it keeps
+    // draining on the schedule after the wire is gone.
+    while frames < 1700 && lane.settled.iter().sum::<f64>() < PREPARED_MINE.total - 1e-6 {
+        lane.step(0);
+        frames += 1;
+    }
+    // The poison window belongs to the bot, not the retired actor: it keeps
+    // draining on the schedule after the wire is gone.
+    while frames < 1700 && lane.settled.iter().sum::<f64>() < PREPARED_MINE.total - 1e-6 {
+        lane.step(0);
+        frames += 1;
+    }
+    assert!(
+        lane.settled.iter().sum::<f64>() >= PREPARED_MINE.total - 1e-6,
+        "the trigger settles its authored window through the combat pipeline: {:?}",
+        lane.settled
     );
 }

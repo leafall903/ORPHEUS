@@ -664,7 +664,17 @@ pub struct WorldDelivery {
     /// Deployed Venom Mine actors this connection has been shown.
     mine_seen: HashMap<u32, MineView>,
     mine_retiring: HashMap<u32, MineView>,
+    /// Delivery passes counted for the bounded terminal-projection wait.
     mine_owner_handoffs: HashMap<u32, (ProjectileToken, u32)>,
+    /// The re-keyed terminal projection carrying the presenter's authored
+    /// end callouts, pre-encoded per viewer wire at retirement; consumed by
+    /// the `Destroy` so the callouts reach transport with the entity's last
+    /// record (and dropped with the view if the `Destroy` never lands).
+    /// The re-keyed terminal projection carrying the presenter's authored
+    /// end callouts, pre-encoded per viewer wire at retirement; consumed by
+    /// the `Destroy` so the callouts reach transport with the entity's last
+    /// record (and dropped with the view if the `Destroy` never lands).
+    mine_end_projection: HashMap<u32, crate::script_snapshot_wire::ProjectedSnapshot>,
     mine_observer_handoffs: HashMap<u32, (u64, u32)>,
     /// The acknowledged actor-identity table each observer stream last
     /// produced a clean snapshot under. Actor references resolve through
@@ -681,6 +691,23 @@ struct MineView {
     wire: u32,
     create_sent: bool,
     records_in_flight: u32,
+    /// Set at create from the same condition that admitted the owner-only
+    /// pet-owner reference; durable, never derived from the transient
+    /// handoff maps.
+    owner_view: bool,
+    /// The owner's final projection (a re-baselined scene chunk) is in
+    /// flight: the `Destroy` record waits for its acknowledgement.
+    terminal_pending: bool,
+    /// The terminal projection was acknowledged (or expired); the pending
+    /// `Destroy` goes out on the next delivery pass.
+    terminal_acked: bool,
+    /// Simulation millisecond at which the terminal projection first rode
+    /// the stream (`None` while the baseline acknowledgement is pending);
+    /// the display hold is counted from it.
+    terminal_submitted_at: Option<u64>,
+    /// Absolute simulation millisecond at which an unacknowledged terminal
+    /// expires and the `Destroy` follows regardless (bounded fallback).
+    terminal_noack_at: u64,
 }
 
 struct ObjectiveView {

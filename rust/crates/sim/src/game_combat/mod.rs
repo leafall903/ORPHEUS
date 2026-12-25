@@ -301,7 +301,7 @@ pub struct SeatedBotInfo {
 }
 
 pub(crate) mod definition_messages;
-mod deployables;
+pub(crate) mod deployables;
 pub(crate) use deployables::{
     pet_wire_and_team as deployable_pet_wire_and_team,
     request_retirement as request_deployable_retirement,

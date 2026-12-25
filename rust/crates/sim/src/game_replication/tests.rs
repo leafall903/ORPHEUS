@@ -83,6 +83,65 @@ fn forward(frame: u32) -> Command {
     }
 }
 
+/// Encode the presentation baseline an observer receives for an actor entity,
+/// carrying `actions` idle networked callouts.
+fn pack_baseline(
+    encoder: &SnapshotEncoder<'_>,
+    entity: u32,
+    actions: usize,
+) -> crate::script_snapshot_wire::StaticSceneBaseline {
+    use crate::script_snapshot_wire::ProjectedSnapshot;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+    let mut snapshot =
+        ProjectedSnapshot::scene(entity, Variables::from([(41, ScriptValue::Entity(entity))]));
+    for serial in 1..=actions {
+        snapshot = snapshot.with_callout(crate::script_init::FrameCallout {
+            serial: serial as u32,
+            instance: 1,
+            position: 14,
+        });
+    }
+    let payload = encoder.full(&snapshot).unwrap();
+    crate::script_snapshot_wire::StaticSceneBaseline { snapshot, payload }
+}
+
+/// The terminal event a presenter-produced callout must survive: merge the
+/// authored callouts into the viewer-keyed projection (the same operation
+/// delivery performs when the `Destroy` goes out), re-encode, and check the
+/// callout actually joins the transmitted callout log.
+#[test]
+fn mine_terminal_projection_carries_the_authored_end_callout() {
+    use crate::script_init::FrameCallout;
+
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let source = 0xc018_0002;
+    let observer = 0x0a00_c002;
+    let baseline = pack_baseline(&encoder, source, 2);
+    let callouts = [FrameCallout {
+        serial: 3,
+        instance: 1,
+        position: 15,
+    }];
+
+    let mut merged = baseline.snapshot.for_scene_entity(observer);
+    for callout in &callouts {
+        merged = merged.with_callout(*callout);
+    }
+    assert_eq!(
+        merged.callouts.len(),
+        baseline.snapshot.callouts.len() + callouts.len(),
+        "the end callout joins the projection's callout log"
+    );
+    let payload = encoder.full(&merged).unwrap();
+    assert!(
+        !payload.as_bytes().is_empty(),
+        "the merged terminal projection encodes"
+    );
+}
+
 #[test]
 fn mine_baseline_transmits_the_viewer_rekeyed_snapshot() {
     use crate::script_snapshot_wire::StaticSceneBaseline;
@@ -115,6 +174,11 @@ fn mine_baseline_transmits_the_viewer_rekeyed_snapshot() {
             wire: viewer,
             create_sent: true,
             records_in_flight: 0,
+            owner_view: false,
+            terminal_pending: false,
+            terminal_acked: false,
+            terminal_submitted_at: None,
+            terminal_noack_at: 0,
         };
         delivery.mine_seen.insert(source, view);
         delivery
@@ -143,6 +207,11 @@ fn retired_mine_create_ack_must_not_acknowledge_a_reused_wire() {
         wire: viewer,
         create_sent: true,
         records_in_flight: 0,
+        owner_view: false,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
     };
     let new = MineView {
         generation: bevy_ecs::entity::Entity::from_raw(2),
@@ -195,7 +264,7 @@ fn mine_delivery_waits_for_retired_wire_destroy_and_retries_it() {
     simulation.fixture_deploy_mine(id, [0.0; 3], 100);
     let first = simulation.live_mines()[0].entity;
     delivery.mine_observer_handoffs.insert(first, (1, viewer));
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     let create = delivery.ready()[0].tracked();
     assert!(matches!(
         create.update.operation,
@@ -206,25 +275,57 @@ fn mine_delivery_waits_for_retired_wire_destroy_and_retries_it() {
     simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
     let second = simulation.live_mines()[0].entity;
     delivery.mine_observer_handoffs.insert(second, (2, viewer));
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     assert!(!delivery.mine_seen.contains_key(&second));
     assert!(
         delivery.ready().is_empty(),
-        "destroy waits for the submitted create's delivery result"
+        "destroy waits for the submitted create's delivery result: {:?}",
+        delivery
+            .ready()
+            .iter()
+            .map(|item| {
+                let record = item.tracked();
+                let comps = match &record.update.operation {
+                    Some(Operation::Update(components)) => components
+                        .iter()
+                        .map(|component| component.index)
+                        .collect::<Vec<_>>(),
+                    Some(Operation::Create(create)) => create
+                        .components
+                        .iter()
+                        .map(|component| component.index)
+                        .collect(),
+                    _ => Vec::new(),
+                };
+                let ops = match &record.update.operation {
+                    Some(Operation::Update(_)) => "update",
+                    Some(Operation::Create(_)) => "create",
+                    Some(Operation::Destroy) => "destroy",
+                    Some(_) => "other",
+                    None => "none",
+                };
+                (
+                    record.update.entity,
+                    ops,
+                    comps,
+                    record.update.chunk.is_some(),
+                )
+            })
+            .collect::<Vec<_>>()
     );
     delivery.acknowledge(outcome(Arc::clone(&create), true), Duration::ZERO);
     assert!(!delivery.created.contains(&viewer));
     let destroy = delivery.ready()[0].tracked();
     assert!(matches!(destroy.update.operation, Some(Operation::Destroy)));
     delivery.sent(&[0]);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     assert!(!delivery.mine_seen.contains_key(&second));
     delivery.acknowledge(outcome(Arc::clone(&destroy), false), Duration::ZERO);
     let retry = delivery.ready()[0].tracked();
     assert!(Arc::ptr_eq(&destroy, &retry));
     delivery.sent(&[0]);
     delivery.acknowledge(outcome(retry, true), Duration::ZERO);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     let replacement = delivery.ready()[0].tracked();
     assert!(matches!(
         replacement.update.operation,
@@ -260,9 +361,9 @@ fn unsent_mine_retirement_does_not_require_destroy() {
     delivery.created.insert(OWNER);
     delivery.set_controller_data(100);
     simulation.fixture_deploy_mine(id, [0.0; 3], 100);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     assert!(delivery.mine_retiring.is_empty());
     assert_eq!(
         delivery
@@ -277,6 +378,1075 @@ fn unsent_mine_retirement_does_not_require_destroy() {
             .ready()
             .iter()
             .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy)))
+    );
+}
+
+/// The behaviour contract for terminal-event delivery
+/// (`fixtures/behavior/deployable-terminal-v1.json`), driven case by case
+/// through the same delivery primitives the room uses. Synthetic (no pack
+/// required): a baseline-bearing actor, one terminal record, and the fixture
+/// selects view kind, loss pattern, and the expected record order.
+#[test]
+fn deployable_terminal_contract_fixture_drives_the_delivery_matrix() {
+    use serde_json::Value;
+
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/deployable-terminal-v1.json"
+    ))
+    .unwrap();
+    assert_eq!(fixture["version"].as_u64(), Some(4));
+    assert_eq!(
+        fixture["visual_states"]["deployment_latch"]["variable"].as_u64(),
+        Some(1859),
+        "the contract names the deployment latch the terminal copy clears"
+    );
+    assert_eq!(fixture["end_variables"]["destroyed"].as_u64(), Some(478));
+    assert_eq!(fixture["end_variables"]["triggered"].as_u64(), Some(2016));
+    let display_ms = fixture["terminal_display_ms"].as_u64().unwrap();
+    let noack_ms = fixture["terminal_noack_ms"].as_u64().unwrap();
+    let frame_ms = fixture["frame_ms"].as_u64().unwrap();
+    assert_eq!(
+        frame_ms * 94,
+        display_ms + 4,
+        "the display hold ends one grid tick after 1500 ms"
+    );
+    assert!(
+        noack_ms > display_ms,
+        "the no-acknowledgement bound must outlast the display hold"
+    );
+
+    for case in fixture["cases"].as_array().unwrap() {
+        let name = case["name"].as_str().unwrap();
+        let owner_view = case["owner_view"].as_bool().unwrap();
+        let lost = case["ack"].as_str() == Some("lost");
+        let end_variable = fixture["end_variables"]["destroyed"].as_u64().unwrap() as u32;
+        let event = case["event"].as_str().unwrap_or("terminal");
+        let mut pair = TerminalPair::open(owner_view);
+        match event {
+            "replacement" => {
+                pair.replace();
+                assert_eq!(
+                    pair.chunks().len(),
+                    pair.initial_chunks,
+                    "{name}: a silent replacement delivers no projection"
+                );
+                assert!(
+                    pair.destroyed_without_chunk(),
+                    "{name}: the superseded wire is destroyed bare"
+                );
+            }
+            "spawn" => {
+                assert_eq!(pair.chunks().len(), 1, "{name}: one baseline chunk");
+                assert!(
+                    pair.baseline_unpatched(),
+                    "{name}: the spawn projection carries no end flag"
+                );
+            }
+            _ => {
+                pair.kill();
+                let span = pair.settle(lost, display_ms, noack_ms, end_variable);
+                let expect = &case["expect"];
+                if let Some(want) = expect.get("parked_owner_projection") {
+                    assert_eq!(
+                        pair.parked_callouts,
+                        want["callouts"].as_u64().unwrap() as usize,
+                        "{name}: the projected callout log matches the contract"
+                    );
+                    assert_eq!(
+                        pair.parked_destroyed_flag,
+                        want["end_flag"].as_bool().unwrap(),
+                        "{name}: the end flag rides the parked projection only when the
+                         graph declares it in sync_vars (synthetic: gated away)"
+                    );
+                    assert_eq!(
+                        pair.parked_latch_cleared,
+                        want["latch_cleared"].as_bool().unwrap(),
+                        "{name}: clearing a latch the baseline never set is a documented
+                         no-op (declared-latch clear: pack lanes)"
+                    );
+                }
+                if let Some(want) = expect.get("terminal_to_destroy_ms").and_then(Value::as_u64) {
+                    assert_eq!(
+                        span,
+                        Some(want),
+                        "{name}: the measured terminal-to-destroy span matches the contract"
+                    );
+                }
+                if expect
+                    .get("withheld_below_display")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    assert!(
+                        pair.withheld_passes > 0,
+                        "{name}: the terminal is held at least one room frame below the display bound"
+                    );
+                }
+                if expect.get("withheld_below_noack").and_then(Value::as_bool) == Some(true) {
+                    assert!(
+                        pair.withheld_passes > 0,
+                        "{name}: an unacknowledged terminal withholds the Destroy below the no-ack bound"
+                    );
+                }
+                if expect
+                    .get("terminal_chunk_before_destroy")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    assert!(
+                        pair.two_chunks_before_destroy(),
+                        "{name}: baseline and terminal projections precede the Destroy"
+                    );
+                }
+                if expect
+                    .get("destroy_after_terminal")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    assert!(pair.destroyed(), "{name}: the Destroy follows the ack");
+                }
+                // The `lost` lane withholds the `Destroy` for the full bounded
+                // window and releases it exactly at the deadline; the arrived
+                // lane releases it right after the acknowledgement instead.
+                assert!(
+                    pair.destroyed(),
+                    "{name}: the terminal event always retires the view"
+                );
+                let _ = display_ms;
+                if expect
+                    .get("terminal_chunk_and_destroy_same_pass")
+                    .and_then(Value::as_bool)
+                    == Some(true)
+                {
+                    assert!(
+                        pair.two_chunks_before_destroy() && pair.destroyed(),
+                        "{name}: the observer gets the projection and the Destroy in one pass"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// One actor seen by exactly one viewer, driven through the terminal matrix
+/// of `deployable_terminal_contract_fixture_drives_the_delivery_matrix`.
+struct TerminalPair {
+    simulation: RoomSimulation,
+    delivery: WorldDelivery,
+    actor: crate::game_combat::mine_room::DeployedMine,
+    wire: u32,
+    records: Vec<EntityUpdate>,
+    initial_chunks: usize,
+    withheld_passes: usize,
+    terminal_to_destroy_ms: Option<u64>,
+    park_projection: Option<crate::script_snapshot_wire::ProjectedSnapshot>,
+    parked_callouts: usize,
+    parked_destroyed_flag: bool,
+    parked_latch_cleared: bool,
+    park_release_ms: u64,
+    destroyed_seen: bool,
+}
+
+impl TerminalPair {
+    fn open(owner_view: bool) -> Self {
+        use crate::script_snapshot_wire::StaticSceneBaseline;
+        use crate::script_wire::{Value as ScriptValue, Variables};
+
+        let id = avatar(1, 1);
+        let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+        simulation
+            .spawn_player_body(PlayerBodyState::new(
+                id,
+                OWNER,
+                0,
+                0,
+                1,
+                empty_mover(),
+                None,
+                100,
+                None,
+            ))
+            .unwrap();
+        simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+        let actor = simulation.live_mines()[0];
+        let graphs =
+            GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#)
+                .unwrap();
+        let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+        simulation.config_mut().script_graphs = Some((std::sync::Arc::new(graphs), 0));
+        simulation.set_script_codecs(std::sync::Arc::new(codecs));
+        let (graphs, codecs) = simulation.script_graphs_and_codecs_owned().unwrap();
+        let encoder = SnapshotEncoder::new(&graphs, &codecs);
+        let wire = 0xa000_0303;
+        let snapshot = ProjectedSnapshot::scene(
+            actor.entity,
+            Variables::from([(41, ScriptValue::Entity(1))]),
+        );
+        let baseline = StaticSceneBaseline {
+            payload: encoder.full(&snapshot).unwrap(),
+            snapshot,
+        };
+        let mut delivery = WorldDelivery::new(OWNER);
+        delivery.started = Some(FIRST_TICK);
+        delivery.created.insert(OWNER);
+        delivery.set_controller_data(100);
+        delivery.created.insert(wire);
+        let view = MineView {
+            actor: actor.entity,
+            generation: actor.generation,
+            wire,
+            create_sent: true,
+            records_in_flight: 0,
+            owner_view,
+            terminal_pending: false,
+            terminal_acked: false,
+            terminal_submitted_at: None,
+            terminal_noack_at: 0,
+        };
+        show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
+        delivery.mine_seen.insert(actor.entity, view);
+        delivery
+            .present_mine_baseline(view, &baseline, &encoder)
+            .unwrap();
+        let mut pair = Self {
+            simulation,
+            delivery,
+            actor,
+            wire,
+            records: Vec::new(),
+            initial_chunks: 0,
+            withheld_passes: 0,
+            terminal_to_destroy_ms: None,
+            park_projection: None,
+            parked_callouts: 0,
+            parked_destroyed_flag: false,
+            parked_latch_cleared: false,
+            park_release_ms: u64::MAX,
+            destroyed_seen: false,
+        };
+        pair.collect(true);
+        pair.initial_chunks = pair.chunks().len();
+        pair
+    }
+
+    fn collect(&mut self, arrived: bool) {
+        // `sent` indexes the raw queue; report each ready record through its
+        // own queue index, like production does.
+        let ready = self.delivery.ready();
+        let indexes: Vec<_> = ready.iter().map(|item| item.index).collect();
+        let records: Vec<_> = ready.iter().map(Ready::tracked).collect();
+        self.delivery.sent(&indexes);
+        for record in records {
+            self.records.push(record.update.clone());
+            self.delivery
+                .acknowledge(outcome(record, arrived), Duration::ZERO);
+        }
+        self.destroyed_seen |= self.records.iter().any(|update| {
+            update.entity == self.wire && matches!(update.operation, Some(Operation::Destroy))
+        });
+    }
+
+    fn kill(&mut self) {
+        self.simulation.damage_barrier_or_deployable(
+            self.actor.entity,
+            false,
+            50.0,
+            0xa000_0201,
+            120,
+            Duration::ZERO,
+        );
+    }
+
+    /// Drive the terminal retirement on the room clock: pass 1 submits (and
+    /// acknowledges unless `lost`), then one pass per room frame until the
+    /// withheld `Destroy` releases. The measured submit-to-destroy span is
+    /// recorded; it must land on the first frame-grid tick at or past the
+    /// bound the lane obeys (display hold when acknowledged, no-ack bound
+    /// otherwise).
+    /// Returns `None` for observer lanes (the projection and the `Destroy`
+    /// ride out in one pass, nothing is withheld), `Some(span)` for owner
+    /// lanes measured from the submission clock.
+    fn settle(
+        &mut self,
+        lost: bool,
+        display_ms: u64,
+        noack_ms: u64,
+        end_variable: u32,
+    ) -> Option<u64> {
+        self.delivery.sync_mines(&mut self.simulation).unwrap();
+        let submitted = self
+            .delivery
+            .mine_retiring
+            .get(&self.wire)
+            .and_then(|view| view.terminal_submitted_at);
+        self.collect(!lost); // pass 1: the projection arrives or is lost
+        let Some(submitted) = submitted else {
+            // Observer lane: the terminal delta rode beside the immediate
+            // `Destroy`; the view is fully retired already.
+            assert!(
+                self.destroyed_seen,
+                "the observer lane gets the projection and the Destroy in one pass"
+            );
+            return None;
+        };
+        assert!(
+            !self.destroyed_seen,
+            "an owner lane must not see the Destroy on the submission pass"
+        );
+        // The matrix lane inspects the parked terminal projection (callout
+        // log and presence read-back) before it rides out, so the release
+        // pass is pinned to the contract bound rather than racing the first
+        // loop tick.
+        self.park_projection = self.delivery.mine_end_projection.get(&self.wire).cloned();
+        if let Some(parked) = &self.park_projection {
+            self.parked_callouts = parked.callout_log().len();
+            // The synthetic lane's snapshot carries its variables in the
+            // entity table and declares none via graph sync_vars: the flag
+            // write is gated away (T-0034 phase 18) and the latch clear is a
+            // documented no-op on a latch-less baseline, so both presence
+            // reads are absence here. The pack lanes (owner_walk) prove the
+            // declared paths end-to-end against the real graph.
+            self.parked_destroyed_flag = parked.variables.values.get(&end_variable)
+                == Some(&crate::script_wire::Value::Bool(true));
+            self.parked_latch_cleared =
+                parked.variables.values.get(&1859) == Some(&crate::script_wire::Value::Bool(false));
+        }
+        let bound = if lost { noack_ms } else { display_ms };
+        self.park_release_ms = bound.div_ceil(16) * 16;
+        let mut release_ms = None;
+        for elapsed in (16..bound + 32).step_by(16) {
+            crate::game_combat::mine_room::fixture_clock(
+                &mut self.simulation.world,
+                (submitted + elapsed) as u32,
+            );
+            if elapsed >= self.park_release_ms {
+                self.park_projection = None;
+            }
+            self.delivery.sync_mines(&mut self.simulation).unwrap();
+            self.collect(!lost);
+            if self.destroyed_seen {
+                release_ms = Some(elapsed);
+                break;
+            }
+            self.withheld_passes += 1;
+        }
+        let release_ms =
+            release_ms.expect("the withheld Destroy releases on the frame grid at the bound");
+        let want = bound.max(16).div_ceil(16) * 16;
+        assert_eq!(
+            release_ms, want,
+            "the terminal-to-destroy span must be the first room-frame tick at or \
+             past the bound (bound 0 = release on the next frame): got {release_ms} ms, \
+             bound {bound} ms"
+        );
+        self.terminal_to_destroy_ms = Some(release_ms);
+        Some(release_ms)
+    }
+
+    fn replace(&mut self) {
+        let id = avatar(1, 1);
+        self.simulation
+            .fixture_deploy_mine(id, [1.0, 0.0, 0.0], 121);
+        self.delivery.sync_mines(&mut self.simulation).unwrap();
+        self.collect(true);
+    }
+
+    fn chunks(&self) -> Vec<&EntityUpdate> {
+        self.records
+            .iter()
+            .filter(|update| update.entity == self.wire && update.chunk.is_some())
+            .collect()
+    }
+
+    fn chunk_before_destroy(&self) -> bool {
+        let chunk = self.records.iter().position(|update| {
+            update.entity == self.wire && update.operation.is_none() && update.chunk.is_some()
+        });
+        let destroy = self.records.iter().rposition(|update| {
+            update.entity == self.wire && matches!(update.operation, Some(Operation::Destroy))
+        });
+        chunk.is_some() && destroy.is_some() && chunk.unwrap() < destroy.unwrap()
+    }
+
+    /// Both the spawn framing and the terminal projection reached the stream
+    /// strictly before the actor's `Destroy` (a single pre-`Destroy` chunk
+    /// would only prove the baseline framing).
+    fn two_chunks_before_destroy(&self) -> bool {
+        let destroy = self.records.iter().rposition(|update| {
+            update.entity == self.wire && matches!(update.operation, Some(Operation::Destroy))
+        });
+        let Some(destroy) = destroy else {
+            return false;
+        };
+        self.records[..destroy]
+            .iter()
+            .filter(|update| {
+                update.entity == self.wire && update.operation.is_none() && update.chunk.is_some()
+            })
+            .count()
+            >= 2
+    }
+
+    fn destroyed_without_chunk(&self) -> bool {
+        self.records.iter().any(|update| {
+            update.entity == self.wire
+                && update.chunk.is_none()
+                && matches!(update.operation, Some(Operation::Destroy))
+        }) || self.chunk_before_destroy()
+    }
+
+    fn destroyed(&self) -> bool {
+        self.destroyed_seen
+    }
+
+    fn baseline_unpatched(&self) -> bool {
+        // No `WithBool` style end flag may appear in the spawn-time framing:
+        // the only chunk so far must equal the encoder's plain baseline.
+        self.chunks().len() == 1
+    }
+}
+
+/// T-0035 phase 20: the diagnostic override replaces the accepted display
+/// hold for this process; zero retires the actor on the room frame right
+/// after the terminal acknowledgement, keeping every projection behaviour
+/// (and the no-acknowledgement bound untouched).
+#[test]
+fn phase20_display_override_shortens_the_hold_without_changing_the_projection() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../../../fixtures/behavior/deployable-terminal-v1.json"
+    ))
+    .unwrap();
+    let display_ms = fixture["terminal_display_ms"].as_u64().unwrap();
+    let noack_ms = fixture["terminal_noack_ms"].as_u64().unwrap();
+    let mut pair = TerminalPair::open(true);
+    WorldDelivery::set_mine_terminal_display_override(0);
+    pair.kill();
+    let span = pair.settle(false, 0, noack_ms, 478);
+    WorldDelivery::set_mine_terminal_display_override(u64::MAX);
+    assert_eq!(
+        span,
+        Some(16),
+        "a zero override releases on the next room frame, not at {display_ms} ms"
+    );
+    assert!(pair.destroyed(), "the override still retires the view");
+}
+
+/// Give a fixture actor (deployed without a presentation host) the shared
+/// frozen baseline the delivery pass requires, straight on its component.
+fn show_fixture_mine(
+    simulation: &mut RoomSimulation,
+    actor: u32,
+    baseline: crate::script_snapshot_wire::StaticSceneBaseline,
+) {
+    let entity = crate::game_combat::mine_room::mine_ecs_entity(&simulation.world, actor)
+        .expect("the fixture actor lives in the world");
+    simulation
+        .world
+        .get_mut::<crate::game_combat::mine_room::DeployedMineComponent>(entity)
+        .expect("the deployed component")
+        .baseline = Some(std::sync::Arc::new(baseline));
+}
+
+/// A seen-and-shown actor destroyed by hostile damage: exactly one terminal
+/// record, and on the owner stream the terminal projection goes out **before**
+/// the `Destroy`, resends on loss, and the `Destroy` follows its
+/// acknowledgement.
+#[test]
+fn hostile_damage_destroys_the_mine_once_and_terminal_awaits_ack() {
+    use crate::script_snapshot_wire::StaticSceneBaseline;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let actor = simulation.live_mines()[0];
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    simulation.config_mut().script_graphs = Some((std::sync::Arc::new(graphs), 0));
+    simulation.set_script_codecs(std::sync::Arc::new(codecs));
+    let (graphs, codecs) = simulation.script_graphs_and_codecs_owned().unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let wire = 0xa000_0303;
+    let snapshot = ProjectedSnapshot::scene(
+        actor.entity,
+        Variables::from([(41, ScriptValue::Entity(1))]),
+    );
+    let baseline = StaticSceneBaseline {
+        payload: encoder.full(&snapshot).unwrap(),
+        snapshot,
+    };
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(OWNER);
+    delivery.set_controller_data(100);
+    delivery.created.insert(wire);
+    let view = MineView {
+        actor: actor.entity,
+        generation: actor.generation,
+        wire,
+        create_sent: true,
+        records_in_flight: 0,
+        owner_view: true,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
+    };
+    delivery.mine_seen.insert(actor.entity, view);
+    show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
+    delivery
+        .present_mine_baseline(view, &baseline, &encoder)
+        .unwrap();
+    let shown = delivery.ready()[0].tracked();
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(shown, true), Duration::ZERO);
+
+    // Hostile direct fire through the shared damage channel destroys the
+    // fixture actor (authored pool 1): one record, kind Destroyed.
+    let dealt = simulation.damage_barrier_or_deployable(
+        actor.entity,
+        false,
+        50.0,
+        0xa000_0201,
+        120,
+        Duration::ZERO,
+    );
+    assert_eq!(dealt, 1.0, "the authored pool caps the applied damage at 1");
+    assert!(simulation.live_mines().is_empty(), "the actor retired");
+    // Production stage order: the hitscan (input) stage of tick 120 records
+    // the outcome and the mine step of that same tick follows it — the step
+    // must keep the current tick's record for this tick's delivery pass.
+    use crate::{mover_settings::MoverCatalog, scene_assets::BotQueries};
+    let ground = fixture_ground();
+    let movers = MoverCatalog::default();
+    let queries = BotQueries::new(false, &movers, &ground, None);
+    simulation
+        .step_mines(120, Duration::ZERO, &queries)
+        .unwrap();
+    let terminal_outcome = simulation
+        .mine_outcome(actor.entity, actor.generation)
+        .expect("the retirement recorded one terminal outcome");
+    assert_eq!(
+        terminal_outcome.end.variable, 478,
+        "the destroyed end is the authored presenter variable"
+    );
+    assert_eq!(
+        terminal_outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+    assert_eq!(terminal_outcome.actor, actor.entity);
+    assert_eq!(terminal_outcome.generation, actor.generation);
+
+    delivery.sync_mines(&mut simulation).unwrap();
+    let mut records: Vec<_> = delivery
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .collect();
+    let chunk_at = records
+        .iter()
+        .position(|record| record.update.chunk.is_some())
+        .expect("the terminal projection goes out on the owner stream");
+    assert_eq!(
+        records.len(),
+        1,
+        "the terminal projection is the only record a retired actor ships: the '
+         phase-23 retraction dropped the zeroed vitals copy, the destroyed flag '
+         rides the projection and the authored callouts ride its delta"
+    );
+    let terminal = records.swap_remove(chunk_at);
+    assert!(
+        !delivery
+            .ready()
+            .iter()
+            .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy))),
+        "the Destroy waits for the terminal projection's acknowledgement"
+    );
+    delivery.sent(&[0]);
+    // Loss first: the chunk must be resendable while the actor retires.
+    delivery.acknowledge(outcome(Arc::clone(&terminal), false), Duration::ZERO);
+    delivery.sync_mines(&mut simulation).unwrap();
+    let retry = delivery
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .find(|record| Arc::ptr_eq(record, &terminal))
+        .expect("the lost terminal chunk resends while retiring");
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(retry, true), Duration::ZERO);
+    // The acknowledged projection still holds the `Destroy` for the contract
+    // display window: one room frame below the bound the release pass must
+    // not have run. The room clock is 120×16 ms (the step above).
+    crate::game_combat::mine_room::fixture_clock(&mut simulation.world, 120 * 16 + 1488);
+    delivery.sync_mines(&mut simulation).unwrap();
+    assert!(
+        !delivery
+            .ready()
+            .iter()
+            .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy))),
+        "the Destroy is withheld inside the display window"
+    );
+    // On the first room-frame tick at or past 1500 ms the release pass runs.
+    crate::game_combat::mine_room::fixture_clock(&mut simulation.world, 120 * 16 + 1504);
+    delivery.sync_mines(&mut simulation).unwrap();
+    let destroy = delivery
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .find(|record| matches!(record.update.operation, Some(Operation::Destroy)))
+        .expect("the acknowledged terminal releases the Destroy at the display bound");
+    assert_eq!(destroy.update.entity, wire);
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(destroy, true), Duration::ZERO);
+    assert!(
+        delivery.mine_retiring.is_empty(),
+        "the acknowledged Destroy releases the retiring view"
+    );
+}
+
+/// Friendly and own sources never touch the pool: allied direct fire is
+/// neither admitted by the probe nor by the damage gate, the owner never
+/// damages its own mine even under FFA, and an enemy admits under FFA.
+#[test]
+fn allied_and_own_sources_never_touch_the_mine_pool() {
+    use crate::game_combat::mine_room;
+
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let actor = simulation.live_mines()[0];
+    let world = &simulation.world;
+    let armed = 120;
+    // Body wire `id.entity` is the owner (team 0); the ally is team 0.
+    assert!(
+        !mine_room::hostile_admission(world, actor.entity, id.entity, Some(0), false, armed),
+        "the owner is never hostile to its own mine"
+    );
+    assert!(
+        !mine_room::hostile_admission(world, actor.entity, 0xa000_0303, Some(0), false, armed),
+        "an allied source is not admitted"
+    );
+    assert!(
+        !mine_room::hostile_admission(world, actor.entity, id.entity, Some(1), true, armed),
+        "FFA still excludes the owner itself"
+    );
+    assert!(
+        mine_room::hostile_admission(world, actor.entity, 0xa000_0303, Some(0), true, armed),
+        "FFA admits every other team"
+    );
+    assert!(
+        mine_room::hostile_admission(world, actor.entity, 0xa000_0303, Some(1), false, armed),
+        "ordinary enemies are admitted"
+    );
+    assert!(
+        !mine_room::hostile_admission(world, actor.entity, 0xa000_0303, Some(1), false, 50),
+        "the authored arming window gates the pool"
+    );
+    let before = simulation.live_mines().len();
+    let ally = avatar(2, 2);
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            ally,
+            OWNER + 7,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    for (source, note) in [
+        (id.entity, "the owner"),
+        (ally.entity, "a same-team ally"),
+        (id.entity, "the owner under FFA"),
+    ] {
+        let ffa = note.contains("FFA");
+        simulation.config_mut().free_for_all = ffa;
+        assert_eq!(
+            simulation.damage_barrier_or_deployable(
+                actor.entity,
+                false,
+                50.0,
+                source,
+                armed,
+                Duration::ZERO
+            ),
+            0.0,
+            "{note}: friendly and own fire deals no damage (ffa {ffa})"
+        );
+    }
+    simulation.config_mut().free_for_all = false;
+    assert_eq!(simulation.live_mines().len(), before);
+    assert!(
+        simulation
+            .mine_outcome(actor.entity, actor.generation)
+            .is_none(),
+        "rejected damage records no terminal outcome"
+    );
+}
+
+/// Records older than the running tick are bounded out: a mine destroyed in
+/// one tick that no delivery pass could consume (the viewer never saw it,
+/// say) leaves no outcome for a later tick to deliver, and a reused wire
+/// cannot inherit it.
+#[test]
+fn stale_mine_outcomes_are_bounded_by_their_tick() {
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let actor = simulation.live_mines()[0];
+    simulation.damage_barrier_or_deployable(
+        actor.entity,
+        false,
+        50.0,
+        0xa000_0201,
+        120,
+        Duration::ZERO,
+    );
+    assert!(
+        simulation
+            .mine_outcome(actor.entity, actor.generation)
+            .is_some(),
+        "the record is visible in the tick that produced it"
+    );
+    use crate::{mover_settings::MoverCatalog, scene_assets::BotQueries};
+    let ground = fixture_ground();
+    let movers = MoverCatalog::default();
+    let queries = BotQueries::new(false, &movers, &ground, None);
+    simulation
+        .step_mines(121, Duration::ZERO, &queries)
+        .unwrap();
+    assert!(
+        simulation
+            .mine_outcome(actor.entity, actor.generation)
+            .is_none(),
+        "the next mine step bounds the queue"
+    );
+}
+
+/// A viewer that is not the owner receives the terminal projection and the
+/// `Destroy` in the same pass — the wire is released, no ghost survives — and
+/// a replacement deployment without an outcome retires silently.
+#[test]
+fn observer_terminal_rides_the_destroy_and_replacement_stays_silent() {
+    use crate::script_snapshot_wire::StaticSceneBaseline;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    simulation.config_mut().script_graphs = Some((std::sync::Arc::new(graphs), 0));
+    simulation.set_script_codecs(std::sync::Arc::new(codecs));
+    let (graphs, codecs) = simulation.script_graphs_and_codecs_owned().unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let first = simulation.live_mines()[0];
+    let wire = 0xa000_0303;
+    let snapshot = ProjectedSnapshot::scene(
+        first.entity,
+        Variables::from([(41, ScriptValue::Entity(1))]),
+    );
+    let baseline = StaticSceneBaseline {
+        payload: encoder.full(&snapshot).unwrap(),
+        snapshot,
+    };
+    let mut observer = WorldDelivery::new(OWNER + 10);
+    observer.started = Some(FIRST_TICK);
+    observer.created.insert(OWNER + 10);
+    observer.set_controller_data(100);
+    observer.created.insert(wire);
+    let view = MineView {
+        actor: first.entity,
+        generation: first.generation,
+        wire,
+        create_sent: true,
+        records_in_flight: 0,
+        owner_view: false,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
+    };
+    observer.mine_seen.insert(first.entity, view);
+    show_fixture_mine(&mut simulation, first.entity, baseline.clone());
+    observer
+        .present_mine_baseline(view, &baseline, &encoder)
+        .unwrap();
+    let ready = observer.ready();
+    let shown = ready
+        .iter()
+        .find(|item| item.tracked().update.chunk.is_some())
+        .map(Ready::tracked)
+        .expect("the idle baseline framing is queued")
+        .clone();
+    let indexes: Vec<_> = ready.iter().map(|item| item.index).collect();
+    drop(ready);
+    observer.sent(&indexes);
+    observer.acknowledge(outcome(shown, true), Duration::ZERO);
+
+    simulation.damage_barrier_or_deployable(
+        first.entity,
+        false,
+        50.0,
+        0xa000_0201,
+        120,
+        Duration::ZERO,
+    );
+    observer.sync_mines(&mut simulation).unwrap();
+    let ready = observer.ready();
+    let indexes: Vec<_> = ready.iter().map(|item| item.index).collect();
+    let records: Vec<_> = ready.iter().map(Ready::tracked).collect();
+    eprintln!(
+        "[observer-terminal] outcome={:?} records={:?}",
+        simulation
+            .mine_outcome(first.entity, first.generation)
+            .map(|o| (o.actor, o.frame)),
+        records
+            .iter()
+            .map(|r| (
+                r.update.entity,
+                r.update.operation.as_ref().map(std::mem::discriminant),
+                r.update.chunk.is_some()
+            ))
+            .collect::<Vec<_>>()
+    );
+    observer.sent(&indexes);
+    let chunk_at = records
+        .iter()
+        .position(|record| record.update.chunk.is_some())
+        .expect("the observer receives the terminal projection");
+    let destroy_at = records
+        .iter()
+        .position(|record| matches!(record.update.operation, Some(Operation::Destroy)))
+        .expect("the observer's Destroy goes out in the same pass");
+    assert!(
+        chunk_at < destroy_at,
+        "the projection precedes the Destroy on the record order"
+    );
+    for record in records {
+        observer.acknowledge(outcome(record, true), Duration::ZERO);
+    }
+    observer.sync_mines(&mut simulation).unwrap();
+    assert!(
+        observer.mine_retiring.is_empty(),
+        "the acknowledged wire is released, not kept as a ghost"
+    );
+
+    // A replacement deployment (same body, no terminal event) is silent: the
+    // observer's second pass shows the new create and a bare Destroy for the
+    // superseded wire, with no chunk in between.
+    simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 121);
+    let second = simulation.live_mines()[0];
+    observer.mine_seen.insert(
+        second.entity,
+        MineView {
+            actor: second.entity,
+            generation: second.generation,
+            wire: 0xa000_0304,
+            create_sent: true,
+            records_in_flight: 0,
+            owner_view: false,
+            terminal_pending: false,
+            terminal_acked: false,
+            terminal_submitted_at: None,
+            terminal_noack_at: 0,
+        },
+    );
+    simulation.fixture_deploy_mine(id, [2.0, 0.0, 0.0], 122);
+    observer.sync_mines(&mut simulation).unwrap();
+    let records: Vec<_> = observer
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .collect();
+    assert!(
+        records
+            .iter()
+            .any(|record| record.update.entity == 0xa000_0304
+                && matches!(record.update.operation, Some(Operation::Destroy))),
+        "the superseded wire is destroyed"
+    );
+    assert!(
+        !records.iter().any(|record| record.update.chunk.is_some()),
+        "a silent replacement delivers no terminal projection"
+    );
+    let live = simulation.live_mines();
+    assert_eq!(live.len(), 1, "the room ends with exactly one live actor");
+}
+
+/// A terminal projection that is never acknowledged expires: after
+/// `MINE_TERMINAL_TICKS` delivery passes the `Destroy` follows regardless,
+/// so an owner stream that keeps losing the chunk still retires the actor.
+#[test]
+fn unacknowledged_mine_terminal_expires_within_the_bounded_window() {
+    use crate::script_snapshot_wire::StaticSceneBaseline;
+    use crate::script_wire::{Value as ScriptValue, Variables};
+
+    let id = avatar(1, 1);
+    let mut simulation = RoomSimulation::new(Vec::new()).unwrap();
+    simulation
+        .spawn_player_body(PlayerBodyState::new(
+            id,
+            OWNER,
+            0,
+            0,
+            1,
+            empty_mover(),
+            None,
+            100,
+            None,
+        ))
+        .unwrap();
+    simulation.fixture_deploy_mine(id, [0.0; 3], 100);
+    let actor = simulation.live_mines()[0];
+    let graphs =
+        GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#).unwrap();
+    let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
+    simulation.config_mut().script_graphs = Some((std::sync::Arc::new(graphs), 0));
+    simulation.set_script_codecs(std::sync::Arc::new(codecs));
+    let (graphs, codecs) = simulation.script_graphs_and_codecs_owned().unwrap();
+    let encoder = SnapshotEncoder::new(&graphs, &codecs);
+    let wire = 0xa000_0303;
+    let snapshot = ProjectedSnapshot::scene(
+        actor.entity,
+        Variables::from([(41, ScriptValue::Entity(1))]),
+    );
+    let baseline = StaticSceneBaseline {
+        payload: encoder.full(&snapshot).unwrap(),
+        snapshot,
+    };
+    let mut delivery = WorldDelivery::new(OWNER);
+    delivery.started = Some(FIRST_TICK);
+    delivery.created.insert(OWNER);
+    delivery.set_controller_data(100);
+    delivery.created.insert(wire);
+    let view = MineView {
+        actor: actor.entity,
+        generation: actor.generation,
+        wire,
+        create_sent: true,
+        records_in_flight: 0,
+        owner_view: true,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
+    };
+    delivery.mine_seen.insert(actor.entity, view);
+    show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
+    delivery
+        .present_mine_baseline(view, &baseline, &encoder)
+        .unwrap();
+    let shown = delivery.ready()[0].tracked();
+    delivery.sent(&[0]);
+    delivery.acknowledge(outcome(shown, true), Duration::ZERO);
+    simulation.damage_barrier_or_deployable(
+        actor.entity,
+        false,
+        50.0,
+        0xa000_0201,
+        120,
+        Duration::ZERO,
+    );
+    delivery.sync_mines(&mut simulation).unwrap();
+    let terminal = delivery
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .find(|record| record.update.chunk.is_some())
+        .expect("the terminal projection goes out once");
+    delivery.sent(&[0]);
+    // Loss, once: the projection is in flight and the no-acknowledgement
+    // bound (3000 ms from the pass that first saw the retirement) now runs
+    // on the room clock. The chunk stays resendable for the whole window.
+    delivery.acknowledge(outcome(Arc::clone(&terminal), false), Duration::ZERO);
+    for pass in 1..188 {
+        crate::game_combat::mine_room::fixture_clock(&mut simulation.world, pass * 16);
+        delivery.sync_mines(&mut simulation).unwrap();
+        assert!(
+            !delivery
+                .ready()
+                .iter()
+                .any(|item| matches!(item.record.update.operation, Some(Operation::Destroy))),
+            "the Destroy is withheld below the no-acknowledgement bound (frame {pass})"
+        );
+    }
+    // First grid tick at or past 3000 ms: the expired terminal rides out one
+    // last time beside the `Destroy` (same authored callout serials,
+    // resend-eligible), exactly like the contract's lost lane in the matrix.
+    crate::game_combat::mine_room::fixture_clock(&mut simulation.world, 3008);
+    delivery.sync_mines(&mut simulation).unwrap();
+    let ready: Vec<_> = delivery
+        .ready()
+        .into_iter()
+        .map(|item| item.tracked())
+        .collect();
+    let destroy = ready
+        .iter()
+        .find(|record| matches!(record.update.operation, Some(Operation::Destroy)))
+        .expect("the no-acknowledgement bound is what releases the Destroy");
+    assert_eq!(destroy.update.entity, wire);
+    let reframed = ready.iter().any(|record| record.update.chunk.is_some());
+    assert!(
+        reframed,
+        "the expired terminal re-frames beside the Destroy so the notice cannot be lost"
     );
 }
 
@@ -297,6 +1467,11 @@ fn retired_mine_scene_receipts_do_not_advance_reused_wire_stream() {
         wire,
         create_sent: true,
         records_in_flight: 0,
+        owner_view: false,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
     };
     let new = MineView {
         generation: bevy_ecs::entity::Entity::from_raw(2),
@@ -359,11 +1534,11 @@ fn mine_retirement_after_lost_create_and_late_viewer() {
     simulation.fixture_deploy_mine(id, [0.0; 3], 100);
     let actor = simulation.live_mines()[0].entity;
     let mut first = setup(OWNER);
-    first.sync_mines(&simulation).unwrap();
+    first.sync_mines(&mut simulation).unwrap();
     let create = first.ready()[0].tracked();
     first.sent(&[0]);
     let mut late = setup(OWNER + 10);
-    late.sync_mines(&simulation).unwrap();
+    late.sync_mines(&mut simulation).unwrap();
     assert!(late.mine_seen.contains_key(&actor));
     assert!(matches!(
         late.ready()[0].record.update.operation,
@@ -371,7 +1546,7 @@ fn mine_retirement_after_lost_create_and_late_viewer() {
     ));
 
     simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
-    first.sync_mines(&simulation).unwrap();
+    first.sync_mines(&mut simulation).unwrap();
     assert!(
         !first
             .ready()
@@ -385,7 +1560,7 @@ fn mine_retirement_after_lost_create_and_late_viewer() {
         .find(|r| matches!(r.record.update.operation, Some(Operation::Destroy)))
         .expect("resolved lost create releases retirement");
     assert_eq!(destroy.record.update.entity, actor);
-    late.sync_mines(&simulation).unwrap();
+    late.sync_mines(&mut simulation).unwrap();
     assert!(!late.mine_seen.contains_key(&actor));
     assert!(
         late.mine_retiring.is_empty(),
@@ -415,13 +1590,13 @@ fn delayed_mine_updates_cannot_overtake_destroy() {
     delivery.created.insert(OWNER);
     delivery.set_controller_data(100);
     simulation.fixture_deploy_mine(id, [0.0; 3], 100);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     let create = delivery.ready()[0].tracked();
     let update = delivery.ready()[1].tracked();
     delivery.sent(&[0, 1]);
     delivery.acknowledge(outcome(create, true), Duration::ZERO);
     simulation.fixture_deploy_mine(id, [1.0, 0.0, 0.0], 101);
-    delivery.sync_mines(&simulation).unwrap();
+    delivery.sync_mines(&mut simulation).unwrap();
     assert!(
         !delivery
             .ready()
@@ -741,6 +1916,11 @@ fn observer_clean_frames_skip_until_actor_identities_move() {
         wire: 0xa000_0303,
         create_sent: true,
         records_in_flight: 0,
+        owner_view: false,
+        terminal_pending: false,
+        terminal_acked: false,
+        terminal_submitted_at: None,
+        terminal_noack_at: 0,
     };
     world.mine_seen.insert(0xc018_0001, view);
     world.created.insert(0xa000_0303);

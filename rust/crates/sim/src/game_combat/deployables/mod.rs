@@ -12,6 +12,7 @@ use std::{
     time::Duration,
 };
 
+pub(super) use crate::game_hitscan::receivers;
 mod amplification;
 mod barriers;
 mod burn_zones;
@@ -23,7 +24,6 @@ mod fuse;
 mod motion;
 mod pet_model_attachment;
 mod proximity;
-mod receivers;
 mod remote_control;
 mod sight_queries;
 
@@ -141,7 +141,7 @@ pub struct BarrierProbeEntry {
 }
 
 #[derive(bevy_ecs::component::Component)]
-pub(super) struct RoomPet {
+pub(crate) struct RoomPet {
     pub(super) owner: u32,
     pub(super) authored_owner: Option<u32>,
     pub(super) owner_component: bool,
@@ -154,7 +154,7 @@ pub(super) struct RoomPet {
     pub(super) velocity: Vec3,
     pub(super) yaw: i32,
     pub(super) pitch: i32,
-    pub(super) vitals: Option<Vitals>,
+    pub(crate) vitals: Option<Vitals>,
     pub(super) create_components: (bool, bool),
     pub(super) with_create_movement: bool,
     pub(super) published_movement: bool,
@@ -173,7 +173,7 @@ pub(super) struct RoomPet {
     pub(super) companion: Option<companion::Companion>,
     pub(super) relative_model_pose: Option<Movement>,
     pub(super) spawn_model_pose: Option<Movement>,
-    pub(super) component: Option<Component>,
+    pub(crate) component: Option<Component>,
     pub(super) retirement_requested: bool,
 }
 
@@ -682,6 +682,11 @@ impl RoomSimulation {
                 return;
             }
         };
+        let graphs = self
+            .world
+            .resource::<crate::room_script_world::components::ScriptEnvResource>()
+            .graphs
+            .clone();
         mine_room::set_mine_baseline(
             &mut self.world,
             wire,
@@ -690,6 +695,7 @@ impl RoomSimulation {
                 snapshot: projected,
                 payload,
             },
+            &graphs,
         );
     }
 }
@@ -844,8 +850,11 @@ fn pet_owner_component_update(wire: u32, pet_owner: u32) -> EntityUpdate {
         ..EntityUpdate::default()
     }
 }
-
-fn take_entity_health(wire: u32, vitals: &mut Vitals, wire_vitals: bool) -> Option<EntityUpdate> {
+pub(in crate::game_combat) fn take_entity_health(
+    wire: u32,
+    vitals: &mut Vitals,
+    wire_vitals: bool,
+) -> Option<EntityUpdate> {
     if !wire_vitals {
         vitals.clear_changed();
         return None;
@@ -858,15 +867,23 @@ fn take_entity_health(wire: u32, vitals: &mut Vitals, wire_vitals: bool) -> Opti
     })
 }
 
+/// Health-pool wire admission from the pack's `.003` Mirror table.
+pub(in crate::game_combat) fn entity_mirror_health_admission(
+    graphs: Option<&crate::script_graph::GraphStore>,
+    definition: u64,
+) -> bool {
+    resolve_entity_mirror_components(graphs, definition, false).1
+}
+
 #[derive(bevy_ecs::component::Component)]
-pub(super) struct RoomDeployable {
+pub(crate) struct RoomDeployable {
     pub(super) owner: u32,
     pub(super) ecs_entity: Entity,
     pub(super) team: u8,
     pub(super) definition: u64,
     pub(super) position: Vec3,
     pub(super) yaw: i32,
-    pub(super) vitals: Option<Vitals>,
+    pub(crate) vitals: Option<Vitals>,
     create_components: (bool, bool),
     pub(super) pet_owner: Option<u32>,
     with_create_movement: bool,
@@ -883,7 +900,7 @@ pub(super) struct RoomDeployable {
     pub(super) pull: Option<super::projectile_controllers::FlightPull>,
     fuse: Option<fuse::Fuse>,
     pub(super) script_motion: motion::ScriptMotion,
-    pub(super) component: Option<Component>,
+    pub(crate) component: Option<Component>,
     pub(super) retirement_requested: bool,
 }
 
@@ -1073,7 +1090,7 @@ impl RoomSimulation {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::game_combat) fn spawn_room_pet(
+    pub(crate) fn spawn_room_pet(
         &mut self,
         owner: u32,
         team: u8,
@@ -1102,7 +1119,7 @@ impl RoomSimulation {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::game_combat) fn spawn_room_pet_with_owner(
+    pub(crate) fn spawn_room_pet_with_owner(
         &mut self,
         owner: u32,
         team: u8,

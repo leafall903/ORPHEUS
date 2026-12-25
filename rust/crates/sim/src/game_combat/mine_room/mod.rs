@@ -30,8 +30,10 @@ use super::CombatError;
 use super::impact_mine::{ActorSpawn, MineContract};
 use crate::game_hitscan::DamageTags;
 use crate::game_hitscan::HurtPose;
+use crate::room_script_world::components::ScriptEnvResource;
 use crate::script_runtime::FRAME_MS;
 use crate::world::SkinTheme;
+use orpheus_core::{log_debug, log_info};
 
 /// Server actor range immediately after the pet and deployable ranges.
 /// Predicted leases occupy the separate `0xa...`/`0xb...` namespace.
@@ -77,6 +79,12 @@ pub(crate) fn surface_angles(normal: [f64; 3]) -> (i32, i32) {
 /// Reported distance for a settlement without a measured flight ray.
 const MIN_SPLASH_DISTANCE: f64 = 0.1;
 
+mod mine_end;
+
+// `record_mine_end` runs inside this module; the other two serve callers
+// across `game_combat` and the module tests.
+#[allow(unused_imports)]
+pub(in crate::game_combat) use mine_end::{end_state_variable, project_mine_end, record_mine_end};
 /// A deployed Venom Mine actor entity stored in `RoomSimulation.world`.
 #[derive(Component, Clone)]
 pub(crate) struct DeployedMineComponent {
@@ -109,6 +117,59 @@ pub(crate) struct DeployedMineComponent {
     /// a mid-tick relaunch stage where the frame is momentarily absent).
     pub(crate) presentation_pending: bool,
     pub(crate) startup_owner: Option<(u32, crate::game_replication::BodyId)>,
+    /// The definition's authored model-space receiver mesh, mounted at the
+    /// surface pose. `None` for packs without a default-response receiver.
+    pub(crate) receiver: Option<std::sync::Arc<crate::game_hitscan::receivers::ReceiverShape>>,
+    /// The quantized surface orientation the receiver mesh is mounted with.
+    pub(crate) receiver_yaw: i32,
+    pub(crate) receiver_pitch: i32,
+    /// Authored solid-prop admission: a solid actor blocks and is hurt by
+    /// every team; otherwise the ordinary hostility rules apply.
+    pub(crate) solid_wall: bool,
+    /// The room wire this actor was deployed onto, kept for the terminal
+    /// outcome record after the trigger path despawns the component.
+    pub(crate) generation: Entity,
+}
+
+/// One authored presenter end state of the deployed-actor lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MineEndState {
+    /// The authored synced variable to carry in the final projection.
+    pub variable: u32,
+    /// Which end of the lifecycle the variable marks.
+    pub kind: MineEndKind,
+}
+
+/// The two terminal states of the authored presenter lifecycle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MineEndKind {
+    /// The actor triggered on a hostile body.
+    Triggered,
+    /// The actor was destroyed by damage before (or without) triggering.
+    Destroyed,
+}
+
+/// A recorded terminal lifecycle event of one deployed actor generation,
+/// keyed by (actor wire, generation) so a replaced wire never misattributes
+/// it. Delivery turns it into the actor's final immutable projection for the
+/// viewers that had seen the actor. `frame` is the room tick that recorded
+/// the outcome; the queue keeps the records of the current tick (recorders
+/// run before and after the mine step inside one tick) and drops anything
+/// older, so the queue stays bounded whatever the recording order.
+#[derive(Clone)]
+pub(crate) struct MineOutcome {
+    pub(crate) actor: u32,
+    pub(crate) generation: Entity,
+    pub(crate) frame: u32,
+    pub(crate) end: MineEndState,
+    /// The frozen presentation baseline the outcome was recorded against;
+    /// delivery re-keys it per viewer.
+    pub(crate) baseline: Option<std::sync::Arc<crate::script_snapshot_wire::StaticSceneBaseline>>,
+    /// The presenter's authored end callouts (the `SetVar` and every
+    /// networked action the flag branch leads into), executed once at
+    /// recording time. Delivery merges them into the terminal projection
+    /// that rides the `Destroy`; empty when the pack authored no chain.
+    pub(crate) end_callouts: Vec<crate::script_init::FrameCallout>,
 }
 
 /// True for the room's deployed-actor identity block (see `DEPLOYED_FIRST`).
@@ -119,12 +180,14 @@ pub(crate) fn is_deployed_identity(entity: u32) -> bool {
     entity.wrapping_sub(DEPLOYED_FIRST) < DEPLOYED_SPAN
 }
 
-/// Attach the presentation host and its shared baseline to one live actor.
+/// Attach the presentation host and its shared baseline to one live actor,
+/// mounting the definition's authored receiver mesh at the surface pose.
 pub(crate) fn set_mine_baseline(
     world: &mut World,
     wire: u32,
     host: crate::script_init::Component,
     baseline: crate::script_snapshot_wire::StaticSceneBaseline,
+    graphs: &crate::script_graph::GraphStore,
 ) {
     let baseline = std::sync::Arc::new(baseline);
     let target = world
@@ -138,8 +201,293 @@ pub(crate) fn set_mine_baseline(
         if let Some(mut mine) = world.get_mut::<DeployedMineComponent>(entity) {
             mine.host = Some(host);
             mine.baseline = Some(baseline);
+            let (yaw, pitch) = surface_angles(mine.normal);
+            let receiver = crate::game_hitscan::receivers::ReceiverShape::from_definition(
+                graphs,
+                mine.definition,
+            );
+            let solid_wall = receiver
+                .as_ref()
+                .is_some_and(|shape| shape.policy.has_default_response());
+            mine.receiver = receiver.filter(|_| solid_wall);
+            mine.receiver_yaw = yaw;
+            mine.receiver_pitch = pitch;
+            mine.solid_wall = solid_wall;
         }
     }
+}
+
+/// Team, pose, surface and hurt-volume facts for one live actor, consumed
+/// by the barrier probe's admission rules.
+pub(crate) struct MineProbeFacts {
+    pub(crate) team: u8,
+    pub(crate) receiver: std::sync::Arc<crate::game_hitscan::receivers::ReceiverShape>,
+    pub(crate) yaw: i32,
+    pub(crate) pitch: i32,
+    pub(crate) position: [f64; 3],
+}
+
+/// Every live actor with a mountable receiver mesh, for the barrier probe.
+pub(crate) fn live_mine_probes(world: &World) -> Vec<(u32, MineProbeFacts)> {
+    world
+        .iter_entities()
+        .filter_map(|e| e.get::<DeployedMineComponent>())
+        .filter_map(|mine| {
+            let receiver = mine.receiver.clone()?;
+            Some((
+                mine.entity,
+                MineProbeFacts {
+                    team: mine.team,
+                    receiver,
+                    yaw: mine.receiver_yaw,
+                    pitch: mine.receiver_pitch,
+                    position: mine.position,
+                },
+            ))
+        })
+        .collect()
+}
+
+/// The actor's hurt volume: the authored receiver mesh mounted at the
+/// surface pose, when the definition's receiver responds by default.
+pub(crate) fn mine_hurt_pose(world: &World, wire: u32) -> Option<crate::game_hitscan::HurtPose> {
+    let mine = live_mine(world, wire)?;
+    let receiver = mine.receiver.clone()?;
+    Some(crate::game_hitscan::HurtPose::with_receiver(
+        crate::game_hitscan::TargetPose {
+            feet: mine.position,
+            height: 0.0,
+            radius: 0.0,
+            eye: 0.0,
+        },
+        receiver,
+        mine.position,
+        mine.receiver_yaw,
+        mine.receiver_pitch,
+    ))
+}
+
+fn live_mine(world: &World, wire: u32) -> Option<&DeployedMineComponent> {
+    world
+        .iter_entities()
+        .find(|e| {
+            e.get::<DeployedMineComponent>()
+                .is_some_and(|m| m.entity == wire)
+        })
+        .and_then(|e| e.get::<DeployedMineComponent>())
+}
+
+/// True when the wire names a live deployed actor (not a retiring view).
+pub(crate) fn mine_is_live(world: &World, wire: u32) -> bool {
+    mine_ecs_entity(world, wire).is_some()
+}
+
+/// The wires of every live deployed actor, for the barrier probe registry.
+pub(crate) fn live_mine_wires(world: &World) -> Vec<u32> {
+    world
+        .iter_entities()
+        .filter_map(|e| e.get::<DeployedMineComponent>())
+        .map(|mine| mine.entity)
+        .collect()
+}
+
+/// The authored hostility admission of one deployed actor: the owner never
+/// damages its own mine, same-team sources never damage it either (only FFA
+/// removes the team exclusion, never the owner exclusion), and the authored
+/// arming delay gates the pool. One rule for every damage channel. The
+/// receiver's default-response flag (a solid prop's `solid_wall`) governs
+/// only the mounted hit shape, never the team admission: an allied ray
+/// passes the mine without touching the pool.
+pub(crate) fn hostile_admission(
+    world: &World,
+    wire: u32,
+    source: u32,
+    source_team: Option<u8>,
+    free_for_all: bool,
+    frame: u32,
+) -> bool {
+    let Some(mine) = live_mine(world, wire) else {
+        return false;
+    };
+    frame >= mine.ready && source != mine.owner && (free_for_all || Some(mine.team) != source_team)
+}
+
+/// The terminal record for one (actor, generation) retired this tick, if
+/// any. Read without draining: every viewer's delivery pass of the same
+/// tick consults it; the next mine step drops records older than its tick.
+pub(crate) fn mine_outcome(world: &World, actor: u32, generation: Entity) -> Option<MineOutcome> {
+    world
+        .resource::<super::ecs_resources::RoomEventsOutboxResource>()
+        .mine_outcomes
+        .iter()
+        .find(|outcome| outcome.actor == actor && outcome.generation == generation)
+        .cloned()
+}
+
+/// Native damage to one deployed actor: the authored health pool absorbs
+/// the hit; a destroyed actor records its authored `Destroyed` terminal
+/// state and despawns, exactly like the trigger path. Returns the applied
+/// amount. Admission is the shared hostility rule: same-team sources pass
+/// the actor (FFA admits every source but the owner), the owner never
+/// damages its own mine, and the authored arming delay gates the pool.
+pub(crate) fn damage_mine_ecs(
+    world: &mut World,
+    wire: u32,
+    amount: f64,
+    source: u32,
+    source_team: Option<u8>,
+    free_for_all: bool,
+    death: crate::vitals::Death,
+) -> f64 {
+    if amount <= 0.0 || !amount.is_finite() {
+        return 0.0;
+    }
+    let Some(entity) = mine_ecs_entity(world, wire) else {
+        return 0.0;
+    };
+    let Some(mine) = world.get::<DeployedMineComponent>(entity).cloned() else {
+        return 0.0;
+    };
+    if mine.host.is_none() {
+        log_debug!(
+            "mine",
+            "mine presentation absent: no host/baseline (actor {wire:#010X}, source {source:#010X})"
+        );
+    }
+    if !hostile_admission(world, wire, source, source_team, free_for_all, death.frame) {
+        log_debug!(
+            "mine",
+            "splash passed the mine: hostile admission denied  (owner source, same team, or not yet armed) actor={} source={source} frame={} ready={} owner={} team={} source_team={} free_for_all={free_for_all}",
+            wire,
+            death.frame,
+            mine.ready,
+            mine.owner,
+            mine.team,
+            source_team.unwrap_or(255)
+        );
+        return 0.0;
+    }
+    let dealt = {
+        let Some(mut vitals) =
+            world.get_mut::<crate::room_script_world::components::ScriptVitalsComponent>(entity)
+        else {
+            return 0.0;
+        };
+        if vitals.vitals.death().is_some() {
+            log_debug!(
+                "mine",
+                "splash passed a dead mine: the pool was already at zero actor={} source={source}",
+                wire
+            );
+            return 0.0;
+        }
+        let outcome = vitals.vitals.damage(amount, death);
+        (outcome.dealt, outcome.killed)
+    };
+    let (dealt, killed) = dealt;
+    if dealt <= 0.0 {
+        log_debug!(
+            "mine",
+            "splash left no damage on the mine: armor absorbed it to zero actor={} source={source}",
+            wire
+        );
+        return 0.0;
+    }
+    // The cumulative pool rides the single shared producer, admitted by the
+    // definition's `.003` health component — the same rule as pets and
+    // impact deployables.
+    let wire_vitals = world
+        .get_resource::<crate::room_script_world::components::ScriptEnvResource>()
+        .zip(world.get::<DeployedMineComponent>(entity))
+        .is_some_and(|(env, mine)| {
+            crate::game_combat::deployables::entity_mirror_health_admission(
+                Some(&env.graphs),
+                mine.definition,
+            )
+        });
+    let health_update = {
+        let mut taken = None;
+        if let Some(mut vitals) =
+            world.get_mut::<crate::room_script_world::components::ScriptVitalsComponent>(entity)
+        {
+            taken = crate::game_combat::deployables::take_entity_health(
+                wire,
+                &mut vitals.vitals,
+                wire_vitals,
+            );
+        }
+        taken
+    };
+    if let Some(update) = health_update {
+        if !world.contains_resource::<super::ecs_resources::RoomEventsOutboxResource>() {
+            world.insert_resource(super::ecs_resources::RoomEventsOutboxResource::default());
+        }
+        world
+            .resource_mut::<super::ecs_resources::RoomEventsOutboxResource>()
+            .scripted_health
+            .push(update);
+    }
+    if killed {
+        log_info!(
+            "mine",
+            "deployable mine destroyed by hostile damage actor={} source={source} frame={}",
+            wire,
+            death.frame
+        );
+        record_mine_end(world, &mine, MineEndKind::Destroyed, death.frame);
+        let _ = world.despawn(entity);
+    }
+    dealt
+}
+
+/// Native healing of one deployed actor: the same authored health pool
+/// admits repair (and its cumulative wire update), with no lifecycle side
+/// effects. Returns the applied amount.
+pub(crate) fn heal_mine_ecs(world: &mut World, wire: u32, amount: f64) -> f64 {
+    if amount <= 0.0 || !amount.is_finite() {
+        return 0.0;
+    }
+    let Some(entity) = mine_ecs_entity(world, wire) else {
+        return 0.0;
+    };
+    let definition = world
+        .get::<DeployedMineComponent>(entity)
+        .map(|mine| mine.definition);
+    let wire_vitals = definition.is_some_and(|definition| {
+        world
+            .get_resource::<crate::room_script_world::components::ScriptEnvResource>()
+            .is_some_and(|env| {
+                crate::game_combat::deployables::entity_mirror_health_admission(
+                    Some(&env.graphs),
+                    definition,
+                )
+            })
+    });
+    let Some(mut vitals) =
+        world.get_mut::<crate::room_script_world::components::ScriptVitalsComponent>(entity)
+    else {
+        return 0.0;
+    };
+    if vitals.vitals.death().is_some() {
+        return 0.0;
+    }
+    let dealt = vitals.vitals.heal(amount);
+    let update = (dealt > 0.0)
+        .then(|| {
+            crate::game_combat::deployables::take_entity_health(
+                wire,
+                &mut vitals.vitals,
+                wire_vitals,
+            )
+        })
+        .flatten();
+    if let Some(update) = update {
+        world
+            .resource_mut::<super::ecs_resources::RoomEventsOutboxResource>()
+            .scripted_health
+            .push(update);
+    }
+    dealt
 }
 
 /// The shared observer baseline of one live actor, when its definition
@@ -185,7 +533,7 @@ pub(crate) fn drain_mine_outboxes(world: &mut World) {
         .collect();
     for entity in actors {
         if let Some(mut outbox) =
-            world.get_mut::<crate::room_script_world::components::ScriptRequestsOutboxComponent>(
+            world.get_mut::<super::super::room_script_world::components::ScriptRequestsOutboxComponent>(
                 entity,
             )
         {
@@ -344,24 +692,44 @@ pub(crate) fn deploy_mine_ecs(
     let position = std::array::from_fn(|axis| point[axis] + normal[axis] * SURFACE_OFFSET);
     let ready = tick.saturating_add(arming_frames(contract));
     let spawn_order = world.resource_mut::<MineTrackerResource>().alloc_order();
-    world.spawn(DeployedMineComponent {
-        entity: wire,
-        owner,
-        body,
-        team,
-        skin,
-        position,
-        normal,
-        ready,
-        definition: spawn.definition,
-        script: spawn.script,
-        contract: *contract,
-        spawn_order,
-        host: None,
-        baseline: None,
-        presentation_pending: true,
-        startup_owner: None,
-    });
+    let mine_entity = world
+        .spawn((
+            DeployedMineComponent {
+                entity: wire,
+                owner,
+                body,
+                team,
+                skin,
+                position,
+                normal,
+                ready,
+                definition: spawn.definition,
+                script: spawn.script,
+                contract: *contract,
+                spawn_order,
+                host: None,
+                baseline: None,
+                presentation_pending: true,
+                startup_owner: None,
+                receiver: None,
+                receiver_yaw: 0,
+                receiver_pitch: 0,
+                solid_wall: false,
+                generation: Entity::PLACEHOLDER,
+            },
+            crate::room_script_world::components::ScriptVitalsComponent {
+                // The authored HealthPool value. The presentation VM is
+                // deliberately never advanced, so the room's native damage
+                // path owns this pool.
+                vitals: crate::vitals::Vitals::new(contract.health, 0.0, 0.0),
+                death_source: None,
+            },
+        ))
+        .id();
+    world
+        .get_mut::<DeployedMineComponent>(mine_entity)
+        .expect("just-spawned mine actor")
+        .generation = mine_entity;
     Ok(wire)
 }
 
@@ -383,7 +751,8 @@ pub(crate) fn pending_presentation_mines(world: &World) -> Vec<u32> {
 
 /// One ECS scan pass per room tick: owner guards, arming, the trigger scan
 /// and the poison accumulator. Returns the settlements the room applies
-/// through the combat pipeline this tick.
+/// through the combat pipeline this tick. Detonations record their terminal
+/// outcome straight into the events outbox.
 pub(crate) fn step_mines_ecs(
     world: &mut World,
     tick: u32,
@@ -394,6 +763,17 @@ pub(crate) fn step_mines_ecs(
     ensure_tracker(world);
     if world.resource::<MineTrackerResource>().last_step == Some(tick) {
         return Ok(Vec::new());
+    }
+    // Outcomes are scoped to the tick that recorded them. The room's damage
+    // channels run before and after this step inside one tick (input-stage
+    // hitscan precedes it; the mine step and the projectile stage follow), so
+    // the queue keeps every record of the current tick — the delivery pass at
+    // the end of this tick reads them — and drops anything older. A wire
+    // reuse can never misattribute a stale record.
+    if let Some(mut events) =
+        world.get_resource_mut::<super::ecs_resources::RoomEventsOutboxResource>()
+    {
+        events.mine_outcomes.retain(|o| o.frame >= tick);
     }
     world.resource_mut::<MineTrackerResource>().last_step = Some(tick);
 
@@ -436,6 +816,7 @@ pub(crate) fn step_mines_ecs(
 
     let mut settlement = Vec::new();
     for (mine_ecs, mine) in detonated {
+        record_mine_end(world, &mine, MineEndKind::Triggered, tick);
         let _ = world.despawn(mine_ecs);
         for (target, pose) in targets(mine.team) {
             if target == mine.owner {
@@ -612,6 +993,27 @@ pub(crate) fn clear_mines_ecs(world: &mut World) {
         let _ = world.despawn(entity);
     }
     world.insert_resource(MineTrackerResource::default());
+}
+
+/// The room's mine-scan clock in simulation milliseconds: the room frame
+/// of the last mine step on the command-frame grid the authored timings
+/// use (`0` before the first step). Delivery measures the deployable
+/// terminal display hold on this clock, never on pass counts.
+pub(crate) fn mine_clock_ms(world: &World) -> u64 {
+    world
+        .get_resource::<MineTrackerResource>()
+        .and_then(|tracker| tracker.last_step)
+        .unwrap_or(0) as u64
+        * FRAME_MS
+}
+
+/// Test-support: move the mine-scan clock to an absolute millisecond value
+/// without a full room step, so the delivery display window can be driven
+/// deterministically (tick-quantised, like the production clock).
+#[cfg(test)]
+pub(crate) fn fixture_clock(world: &mut World, clock_ms: u32) {
+    ensure_tracker(world);
+    world.resource_mut::<MineTrackerResource>().last_step = Some(clock_ms / FRAME_MS as u32);
 }
 
 /// Behavioural seams for the room's own tests.
@@ -909,6 +1311,64 @@ mod tests {
             .unwrap();
         assert!(hits.is_empty(), "the poison starts undrained");
         assert_eq!(room.census(), (0, 1), "trigger removes the actor");
+    }
+
+    #[test]
+    fn a_triggered_mine_keeps_the_trigger_record_through_later_damage() {
+        use crate::game_combat::ecs_resources::RoomEventsOutboxResource;
+        use crate::vitals::Death;
+        let mut room = MineWorld::default();
+        deploy(&mut room, 7, 0, [0.0, 0.0, 0.0], 100);
+        let wire = room.live()[0].entity;
+        let hostile = |_: u8| vec![(9, pose([0.0, 0.0, 2.0]))];
+        let hits = room
+            .step(
+                100 + arming_frames(&CONTRACT),
+                &hostile,
+                &clear_wall,
+                &owner(7, 0),
+            )
+            .unwrap();
+        assert!(hits.is_empty(), "the trigger step settles nothing yet");
+        assert_eq!(room.census(), (0, 1), "trigger retires the actor");
+        let recorded = room
+            .0
+            .resource::<RoomEventsOutboxResource>()
+            .mine_outcomes
+            .clone();
+        assert_eq!(recorded.len(), 1, "the trigger records one terminal");
+        assert_eq!(recorded[0].end.kind, MineEndKind::Triggered);
+        assert!(
+            recorded[0].end_callouts.is_empty(),
+            "control: an actor without a presenter records no authored callouts"
+        );
+        // Trigger removes the actor at once: damage arriving later cannot
+        // add (or flip) the terminal record for the same generation.
+        let dealt = damage_mine_ecs(
+            &mut room.0,
+            wire,
+            500.0,
+            9,
+            Some(1),
+            false,
+            Death {
+                time: 0.0,
+                frame: 100 + arming_frames(&CONTRACT),
+                killer: 9,
+            },
+        );
+        assert_eq!(dealt, 0.0, "the actor is gone before damage can land");
+        let after = room
+            .0
+            .resource::<RoomEventsOutboxResource>()
+            .mine_outcomes
+            .clone();
+        assert_eq!(after.len(), 1, "the late damage adds no second record");
+        assert_eq!(
+            after[0].end.kind,
+            MineEndKind::Triggered,
+            "the first terminal record wins for the generation"
+        );
     }
 
     #[test]

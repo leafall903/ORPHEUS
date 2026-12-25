@@ -390,6 +390,25 @@ fn a_deployed_mine_starts_its_authored_host_and_sends_its_producer_message() {
         Some(&Value::Entity(lane.body.entity)),
         "the relay does not seed an unrelated dynamic variable"
     );
+    let idle_vars: Vec<u32> = baseline
+        .snapshot
+        .instances
+        .values()
+        .filter(|instance| instance.graph == pack.presentation)
+        .flat_map(|instance| {
+            instance
+                .variables
+                .values
+                .keys()
+                .copied()
+                .chain(instance.variables.bindings.keys().copied())
+        })
+        .collect();
+    assert!(
+        !idle_vars.iter().any(|id| *id == 0x377E || *id == 0x7191),
+        "no world-marker sync var ever lands in the actor's own idle instance, \
+         measured: {idle_vars:?}"
+    );
 
     assert_eq!(
         lane.messages(),

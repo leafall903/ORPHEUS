@@ -737,149 +737,6 @@ impl WorldDelivery {
         Ok((!pulses.is_empty()).then_some((id, pulses)))
     }
 
-    /// Reconcile the deployed Venom Mines for this viewer: every live actor
-    /// this connection has not been shown yet gets the accepted create — the
-    /// landing position rides the movement block (channel 4), the create
-    /// carries no components, and the team tag follows as the comp-26
-    /// update — and every seen actor that left the room is destroyed, like
-    /// the reference lane's per-viewer delivery pass.
-    pub fn sync_mines(&mut self, simulation: &RoomSimulation) -> io::Result<()> {
-        if !self.can_handle_game_message() {
-            return Ok(());
-        }
-        let mines = simulation.live_mines();
-        let gone: Vec<_> = self
-            .mine_seen
-            .values()
-            .copied()
-            .filter(|view| {
-                !mines
-                    .iter()
-                    .any(|mine| mine.entity == view.actor && mine.generation == view.generation)
-            })
-            .collect();
-        for view in gone {
-            self.mine_seen.remove(&view.actor);
-            self.scene_views.remove(&view.wire);
-            self.created.remove(&view.wire);
-            if view.create_sent {
-                self.mine_retiring.insert(view.wire, view);
-                self.push(Record {
-                    update: EntityUpdate {
-                        entity: view.wire,
-                        operation: Some(Operation::Destroy),
-                        ..EntityUpdate::default()
-                    },
-                    delivery: Delivery::MineActor {
-                        view,
-                        destroy: true,
-                    },
-                });
-            }
-        }
-        self.remove_stale();
-        let live: Vec<_> = mines.iter().map(|mine| mine.entity).collect();
-        for mine in mines {
-            if let Some(&view) = self.mine_seen.get(&mine.entity) {
-                let wire = view.wire;
-                // The create has been acknowledged when the viewer's created
-                // set names the wire it saw; the authored idle baseline then
-                // follows once on that wire's scene stream.
-                if self.created.contains(&wire) && !self.scene_views.contains_key(&wire) {
-                    if let Some(baseline) = simulation.mine_baseline(mine.entity) {
-                        if let Some((graphs, codecs)) = simulation.script_graphs_and_codecs() {
-                            let encoder = SnapshotEncoder::new(graphs, codecs);
-                            self.present_mine_baseline(view, &baseline, &encoder)?;
-                        }
-                    }
-                }
-                continue;
-            }
-            let entity = if let Some(&(token, wire)) = self.mine_owner_handoffs.get(&mine.entity) {
-                let active = self
-                    .body_script
-                    .as_ref()
-                    .and_then(|body| body.projectiles.as_ref())
-                    .is_some_and(|tracker| tracker.contains(token));
-                if active || self.projectile_destroys.contains_key(&wire) {
-                    continue;
-                }
-                wire
-            } else if let Some(&(batch, wire)) = self.mine_observer_handoffs.get(&mine.entity) {
-                if self.observed_projectiles.contains(batch) {
-                    continue;
-                }
-                wire
-            } else {
-                mine.entity
-            };
-            if self.mine_retiring.contains_key(&entity)
-                || self.mine_seen.values().any(|view| view.wire == entity)
-            {
-                continue;
-            }
-            let view = MineView {
-                actor: mine.entity,
-                generation: mine.generation,
-                wire: entity,
-                create_sent: false,
-                records_in_flight: 0,
-            };
-            let team = crate::match_scene::team_bit(mine.team)
-                .map_err(|error| invalid(error.to_string()))?;
-            let mut create = Create::new(mine.definition, Vec::new());
-            let supports_skin = simulation.script_graphs().is_some_and(|g| {
-                g.entity_create_components(mine.definition)
-                    .has_skin_override
-            });
-            create.skin = if supports_skin {
-                mine.skin
-            } else {
-                SkinTheme::default()
-            };
-            create.position = mine.position.map(|axis| axis as f32);
-            let (yaw, body_pitch) = crate::game_combat::mine_room::surface_angles(mine.normal);
-            create.movement = Some(Movement {
-                position: mine.position,
-                yaw,
-                body_pitch,
-                ..Movement::default()
-            });
-            create.frame_lead = Some(0);
-            self.push(Record {
-                update: EntityUpdate {
-                    entity,
-                    operation: Some(Operation::Create(Box::new(create))),
-                    ..EntityUpdate::default()
-                },
-                delivery: Delivery::MineActor {
-                    view,
-                    destroy: false,
-                },
-            });
-            self.push(Record {
-                update: EntityUpdate {
-                    entity,
-                    operation: Some(Operation::Update(vec![WorldComponent {
-                        index: 26,
-                        fields: vec![Some(crate::world::ComponentValue::Id(team))],
-                    }])),
-                    ..EntityUpdate::default()
-                },
-                delivery: Delivery::MineActor {
-                    view,
-                    destroy: false,
-                },
-            });
-            self.mine_seen.insert(mine.entity, view);
-        }
-        self.mine_owner_handoffs
-            .retain(|actor, _| live.contains(actor));
-        self.mine_observer_handoffs
-            .retain(|actor, _| live.contains(actor));
-        Ok(())
-    }
-
     pub(in crate::game_replication) fn retire_biotic_views(
         &mut self,
         keep: impl Fn(&BioticView) -> bool,
@@ -1043,6 +900,14 @@ impl WorldDelivery {
                 }
                 FlightOutcome::Failed(token) => projectiles.cancel(token, &mut deliveries),
                 FlightOutcome::Handoff(token, actor) => {
+                    // The predicted flight ends at the handoff: its wire is
+                    // about to re-enter the stream as the deployed actor.
+                    // Releasing the token here retires the volley delivery
+                    // immediately (the fallback bound would keep the flight
+                    // alive for the full volley range and starve the plate's
+                    // registration — and with it the idle baseline — until
+                    // the bound expires).
+                    projectiles.flight_ended_at_with_explosion(token, 0, tick, true, None, false);
                     if let Some(wire) = projectiles.original_entity(token) {
                         self.mine_owner_handoffs.insert(actor, (token, wire));
                     }

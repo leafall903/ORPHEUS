@@ -432,6 +432,12 @@ impl RoomSimulation {
         if let Some(&entity) = self.actors_index().players_by_wire.get(&wire) {
             return self.world.get::<PlayerBodyState>(entity).map(|s| s.team);
         }
+        if let Some(mine) = crate::game_combat::mine_room::live_mine_probes(&self.world)
+            .into_iter()
+            .find_map(|(mine_wire, mine)| (mine_wire == wire).then_some(mine))
+        {
+            return Some(mine.team);
+        }
         None
     }
 
@@ -569,10 +575,7 @@ impl RoomSimulation {
         {
             return Ok(None);
         }
-        let barrier_probe = if policy.affects_enemies
-            && (!self.actors_index().pet_entities.is_empty()
-                || !self.actors_index().deployable_entities.is_empty())
-        {
+        let barrier_probe = if policy.affects_enemies && self.has_barrier_probe_targets() {
             self.probe_barrier_ray(
                 Some(context.team),
                 ffa,
@@ -1072,6 +1075,18 @@ impl RoomSimulation {
             }
         }
         self.extend_player_weapon_targets(queries, &mut targets);
+        // Deployed actors expose their authored receiver meshes as ordinary
+        // weapon targets; the shared admission rules below gate teams.
+        for wire in crate::game_combat::mine_room::live_mine_wires(&self.world) {
+            let Some(pose) = crate::game_combat::mine_room::mine_hurt_pose(&self.world, wire)
+            else {
+                continue;
+            };
+            let Some(team) = self.actor_team(wire) else {
+                continue;
+            };
+            targets.push(WeaponTarget { wire, team, pose });
+        }
         Ok(targets)
     }
 

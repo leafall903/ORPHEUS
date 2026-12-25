@@ -430,6 +430,62 @@ impl ProjectedSnapshot {
         self.callout
     }
 
+    /// The transmitted networked callout log of this projection.
+    #[cfg(test)]
+    pub(crate) fn callout_log(&self) -> &[FrameAction] {
+        &self.callouts
+    }
+
+    /// A copy of the projection with presenter-produced networked callouts
+    /// appended: re-encoding the merged frame transmits them as the delta
+    /// over the callouts the stream already saw.
+    pub(crate) fn with_appended_callouts(
+        &self,
+        callouts: impl IntoIterator<Item = FrameAction>,
+    ) -> Self {
+        let mut merged = self.clone();
+        merged.callouts.extend(callouts);
+        merged
+    }
+
+    /// T-0035 phase 18: the terminal presentation copy retires the actor's
+    /// active visual states — every state whose class carries a verified
+    /// state-exit codec (the author's `stec` activation record: the exit
+    /// payload the client consumes once when the state ends) and every
+    /// `STUStatescriptStateAnim` (the model's looping animation), so the
+    /// client leaves the idle presentation at the terminal event instead of
+    /// at the later `Destroy`. Non-visual states (health pool, trackers,
+    /// switches, UX presenter) and the payload streams are untouched.
+    pub(crate) fn with_visual_states_ended(
+        &self,
+        graphs: &orpheus_statescript::script_graph::GraphStore,
+        codecs: &orpheus_statescript::script_codecs::CodecTable,
+    ) -> Self {
+        let mut copy = self.clone();
+        for instance in copy.instances.values_mut() {
+            let instance = Arc::make_mut(instance);
+            let Some(graph) = graphs.graph(instance.graph) else {
+                continue;
+            };
+            for (raw, state) in &mut instance.states {
+                if !state.active {
+                    continue;
+                }
+                let Some(node) = graph.state(usize::from(*raw)) else {
+                    continue;
+                };
+                if node.class == "STUStatescriptStateAnim"
+                    || codecs
+                        .codec(&node.class)
+                        .is_some_and(orpheus_statescript::script_codecs::Codec::stec)
+                {
+                    state.active = false;
+                }
+            }
+        }
+        copy
+    }
+
     pub fn with_callout(mut self, callout: FrameCallout) -> Self {
         self.callouts.push(FrameAction {
             callout,
@@ -1062,9 +1118,104 @@ pub struct SceneProjection<'a> {
 }
 
 /// A room actor's immutable observer frame, shared by all its viewers.
+#[derive(Clone)]
 pub struct StaticSceneBaseline {
     pub snapshot: ProjectedSnapshot,
     pub payload: crate::bits::BitWriter,
+}
+
+impl StaticSceneBaseline {
+    /// T-0034 phase 18 diagnostic copy: see
+    /// [`ProjectedSnapshot::with_declared_variable`].
+    pub(crate) fn with_declared_variable(
+        &self,
+        graphs: &orpheus_statescript::script_graph::GraphStore,
+        variable: u32,
+        value: crate::script_wire::Value,
+    ) -> Self {
+        Self {
+            snapshot: self
+                .snapshot
+                .with_declared_variable(graphs, variable, value),
+            payload: self.payload.clone(),
+        }
+    }
+}
+
+impl ProjectedSnapshot {
+    /// T-0034 phase 18 diagnostic copy: where any projected instance's own
+    /// graph declares `variable` in `sync_vars` — instance scope fills
+    /// exactly those instances lacking it, entity scope fills the
+    /// snapshot's entity table once — with `value`. The source projection
+    /// and every other viewer stay untouched, and the one-shot delivery
+    /// gate admits this copy at most once per actor.
+    pub(crate) fn with_declared_variable(
+        &self,
+        graphs: &orpheus_statescript::script_graph::GraphStore,
+        variable: u32,
+        value: crate::script_wire::Value,
+    ) -> Self {
+        let mut copy = self.clone();
+        let mut entity_declared = false;
+        copy.instances = copy
+            .instances
+            .into_iter()
+            .map(|(slot, instance)| {
+                let Some(graph) = graphs.graph(instance.graph) else {
+                    return (slot, instance);
+                };
+                entity_declared |= graph
+                    .sync_vars
+                    .iter()
+                    .any(|entry| entry.0 == Some(variable) && entry.1 == 1 && entry.2 == 1);
+                let declared = graph
+                    .sync_vars
+                    .iter()
+                    .any(|entry| entry.0 == Some(variable) && entry.1 == 0 && entry.2 == 1);
+                if !declared || instance.variables.values.contains_key(&variable) {
+                    return (slot, instance);
+                }
+                let mut instance = Arc::unwrap_or_clone(instance);
+                instance.variables.values.insert(variable, value.clone());
+                (slot, Arc::new(instance))
+            })
+            .collect();
+        if entity_declared && !copy.variables.values.contains_key(&variable) {
+            copy.variables.values.insert(variable, value);
+        }
+        copy
+    }
+
+    /// T-0035 phase 23 diagnostic copy: clear the author's deployment
+    /// latch — the var the definition graph's entry sets `true` when the
+    /// actor deploys (Venom Mine: graph 0x0057 SetVar @32, instance scope,
+    /// and the presenter's stack push @15) — on the terminal presentation
+    /// copy only. Wherever the projected copy carries `variable` as
+    /// `Bool(true)` (instance tables or the entity table), it is replaced
+    /// with `Bool(false)`; any other value is left byte-identical, so a
+    /// baseline without the latch (or with it false already) frames exactly
+    /// the pre-phase-23 delta. The source projection and every other
+    /// viewer stay untouched.
+    pub(crate) fn with_deployment_latch_cleared(&self, variable: u32) -> Self {
+        let mut copy = self.clone();
+        for instance in copy.instances.values_mut() {
+            let instance = Arc::make_mut(instance);
+            if instance.variables.values.get(&variable)
+                == Some(&crate::script_wire::Value::Bool(true))
+            {
+                instance
+                    .variables
+                    .values
+                    .insert(variable, crate::script_wire::Value::Bool(false));
+            }
+        }
+        if copy.variables.values.get(&variable) == Some(&crate::script_wire::Value::Bool(true)) {
+            copy.variables
+                .values
+                .insert(variable, crate::script_wire::Value::Bool(false));
+        }
+        copy
+    }
 }
 
 pub struct SnapshotEncoder<'a> {

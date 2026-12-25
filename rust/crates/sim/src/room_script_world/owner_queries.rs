@@ -288,7 +288,19 @@ impl RoomScriptWorld<'_> {
         if self.spatial_frame().is_some() {
             return Some(false);
         }
-        None
+        // No spatial frame yet (body initialization, rooms without authored
+        // collision). The positive tables answer directly. A realm inside a
+        // running room owns the complete identity tables at this point, so
+        // an actor wire they cannot name was never mounted here and does
+        // not exist — answer false rather than faulting the authored
+        // initialiser, exactly as a spatial frame without the candidate
+        // would. A realm outside any room has no table to consult and
+        // stays unsupported (the accepted host-facts contract).
+        let _ = self.env().room_activity.as_ref()?;
+        if self.ecs_known_position(entity).is_some() {
+            return Some(true);
+        }
+        valid_entity(entity).then_some(false)
     }
 
     pub(super) fn owner_authored_position(&self, entity: u32) -> Option<[f64; 3]> {

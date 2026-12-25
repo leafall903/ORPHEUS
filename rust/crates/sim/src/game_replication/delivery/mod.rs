@@ -134,6 +134,7 @@ fn acknowledged_contact(
 mod body_lifecycle;
 mod bot_controllers;
 mod input_and_weapons;
+mod mine_terminal;
 pub(crate) mod notices;
 mod presentation;
 
@@ -224,6 +225,7 @@ impl WorldDelivery {
             mine_seen: HashMap::new(),
             mine_retiring: HashMap::new(),
             mine_owner_handoffs: HashMap::new(),
+            mine_end_projection: HashMap::new(),
             mine_observer_handoffs: HashMap::new(),
             observer_clean_identities: HashMap::new(),
         }
@@ -304,6 +306,7 @@ impl WorldDelivery {
         self.mine_seen.clear();
         self.mine_retiring.clear();
         self.mine_owner_handoffs.clear();
+        self.mine_end_projection.clear();
         self.mine_observer_handoffs.clear();
         self.observer_clean_identities.clear();
         self.bot_chunk_waited = false;
@@ -807,12 +810,20 @@ impl WorldDelivery {
                 }
             }
             Delivery::MineScene { view, last } => {
-                self.mine_seen.get(&view.actor).is_some_and(|live| {
+                let live = self.mine_seen.get(&view.actor).is_some_and(|live| {
                     live.generation == view.generation && live.wire == view.wire
-                }) && self
-                    .scene_views
-                    .get(&view.wire)
-                    .is_some_and(|stream| stream.pending().any(|(pending, _, _)| pending == last))
+                });
+                // A terminal projection stays resendable while its viewer's
+                // retiring record still exists (owner and observer alike); the
+                // record's own pending list bounds the resend and the destroy's
+                // acknowledgement ends the view, so no resend outlives the wire.
+                let retiring = self.mine_retiring.get(&view.wire).is_some_and(|retiring| {
+                    retiring.actor == view.actor && retiring.generation == view.generation
+                });
+                (live || retiring)
+                    && self.scene_views.get(&view.wire).is_some_and(|stream| {
+                        stream.pending().any(|(pending, _, _)| pending == last)
+                    })
             }
             Delivery::BioticFrame { last } => self.biotic_views.get(&entity).is_some_and(|view| {
                 !view.retiring
@@ -903,6 +914,29 @@ impl WorldDelivery {
                         } else {
                             stream.lost(last)
                         };
+                        if arrived {
+                            if let Delivery::MineScene { view, .. } = record.delivery {
+                                // The actor's scene stream is only open for
+                                // the viewer whose create carried the owner
+                                // link, so an acknowledged chunk with nothing
+                                // else pending acks exactly that record (the
+                                // idle baseline was already acknowledged to
+                                // open the stream). The stream state is read
+                                // after `arrived` so the acknowledged chunk
+                                // itself no longer counts as pending.
+                                if stream.pending().next().is_none() {
+                                    if let Some(retiring) =
+                                        self.mine_retiring.get_mut(&record.update.entity)
+                                    {
+                                        if retiring.actor == view.actor
+                                            && retiring.generation == view.generation
+                                        {
+                                            retiring.terminal_acked = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if delivery.advanced {
                             let _presented = self
                                 .pending_respawn_presentation

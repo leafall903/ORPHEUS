@@ -34,6 +34,18 @@ pub struct HurtPose {
     sentry: Option<HurtProfile>,
     ball: Option<HurtProfile>,
     stance: Option<SkeletalStance>,
+    receiver: Option<Arc<ReceiverPose>>,
+}
+
+/// Authored model-space mesh mounted at a world pose, used as the sole hurt
+/// volume for room receivers (deployables whose receiver metadata defines the
+/// hittable surface instead of calibrated capsules).
+#[derive(Debug)]
+pub(crate) struct ReceiverPose {
+    pub(crate) shape: Arc<super::receivers::ReceiverShape>,
+    pub(crate) position: Vec3,
+    pub(crate) yaw: i32,
+    pub(crate) pitch: i32,
 }
 
 impl From<TargetPose> for HurtPose {
@@ -44,6 +56,7 @@ impl From<TargetPose> for HurtPose {
             sentry: None,
             ball: None,
             stance: None,
+            receiver: None,
         }
     }
 }
@@ -52,6 +65,34 @@ impl HurtPose {
     pub fn with_stance(mut self, stance: SkeletalStance) -> Self {
         self.stance = Some(stance);
         self
+    }
+
+    /// The receiver mesh becomes the only hurt volume: capsule fallbacks do
+    /// not exist for entities that present a model-space receiver.
+    pub(crate) fn with_receiver(
+        movement: TargetPose,
+        shape: Arc<super::receivers::ReceiverShape>,
+        position: Vec3,
+        yaw: i32,
+        pitch: i32,
+    ) -> Self {
+        Self {
+            movement,
+            calibrated: None,
+            sentry: None,
+            ball: None,
+            stance: None,
+            receiver: Some(Arc::new(ReceiverPose {
+                shape,
+                position,
+                yaw,
+                pitch,
+            })),
+        }
+    }
+
+    pub(crate) fn has_receiver(&self) -> bool {
+        self.receiver.is_some()
     }
 
     pub fn feet(&self) -> Vec3 {
@@ -188,6 +229,11 @@ impl HurtPose {
             }
             return;
         }
+        if self.receiver.is_some() {
+            // A receiver mesh is the whole volume; legacy movement capsules
+            // belong to bodies and must not widen it.
+            return;
+        }
         visit(
             Capsule {
                 ends: self.movement.segment(),
@@ -253,40 +299,42 @@ impl HurtPose {
                     0.25
                 };
                 let neck_plane = head_low_y - head.capsule.radius * neck_drop;
-                if head_impact_y < neck_plane
-                    || (body.hit.distance < head.hit.distance && body_impact_y < neck_plane)
-                {
-                    body
-                } else if is_engine_profile {
-                    // On multi-capsule engine profiles, each bone has its own authored
-                    // capsule: nearest entry wins unless the body capsule actually
-                    // vertically overlaps the head sphere with a wider radius.
-                    let overlaps_head = body_top_y >= head_low_y - head.capsule.radius * 0.25
-                        && body.capsule.radius > head.capsule.radius;
-                    let front_margin = if overlaps_head {
-                        body.capsule.radius - head.capsule.radius
-                    } else {
-                        0.0
-                    };
-                    if head.hit.distance <= body.hit.distance + front_margin {
-                        head
-                    } else {
+                Some(
+                    if head_impact_y < neck_plane
+                        || (body.hit.distance < head.hit.distance && body_impact_y < neck_plane)
+                    {
                         body
-                    }
-                } else {
-                    let recessed_bonus = if head.capsule.radius < body.capsule.radius * 0.85 {
-                        0.12
+                    } else if is_engine_profile {
+                        // On multi-capsule engine profiles, each bone has its own authored
+                        // capsule: nearest entry wins unless the body capsule actually
+                        // vertically overlaps the head sphere with a wider radius.
+                        let overlaps_head = body_top_y >= head_low_y - head.capsule.radius * 0.25
+                            && body.capsule.radius > head.capsule.radius;
+                        let front_margin = if overlaps_head {
+                            body.capsule.radius - head.capsule.radius
+                        } else {
+                            0.0
+                        };
+                        if head.hit.distance <= body.hit.distance + front_margin {
+                            head
+                        } else {
+                            body
+                        }
                     } else {
-                        0.0
-                    };
-                    let front_margin =
-                        (body.capsule.radius - head.capsule.radius).max(0.0) + recessed_bonus;
-                    if head.hit.distance <= body.hit.distance + front_margin {
-                        head
-                    } else {
-                        body
-                    }
-                }
+                        let recessed_bonus = if head.capsule.radius < body.capsule.radius * 0.85 {
+                            0.12
+                        } else {
+                            0.0
+                        };
+                        let front_margin =
+                            (body.capsule.radius - head.capsule.radius).max(0.0) + recessed_bonus;
+                        if head.hit.distance <= body.hit.distance + front_margin {
+                            head
+                        } else {
+                            body
+                        }
+                    },
+                )
             }
             (Some(mut head), None) => {
                 let head_low_y = head.capsule.ends[0][1].min(head.capsule.ends[1][1]);
@@ -300,12 +348,46 @@ impl HurtPose {
                         head.head = false;
                     }
                 }
-                head
+                Some(head)
             }
-            (None, Some(body)) => body,
-            (None, None) => return None,
+            (None, Some(body)) => Some(body),
+            (None, None) => None,
         };
-        if self.active_profile().is_none() {
+        if let Some(receiver) = &self.receiver {
+            // The authored mesh is tested as a body region: no head geometry
+            // exists in receiver space, so criticals cannot apply.
+            if let Some((distance, normal)) = receiver.shape.cast(
+                receiver.position,
+                receiver.yaw,
+                receiver.pitch,
+                origin,
+                direction,
+                reach,
+            ) {
+                let hit = SurfaceHit { distance, normal };
+                let point = [
+                    origin[0] + direction[0] * distance,
+                    origin[1] + direction[1] * distance,
+                    origin[2] + direction[2] * distance,
+                ];
+                let candidate = HurtContact {
+                    capsule: Capsule {
+                        ends: [point, point],
+                        radius: 0.0,
+                    },
+                    hit,
+                    head: false,
+                };
+                if contact
+                    .as_ref()
+                    .is_none_or(|previous| distance < previous.hit.distance)
+                {
+                    contact = Some(candidate);
+                }
+            }
+        }
+        let mut contact = contact?;
+        if self.active_profile().is_none() && !self.has_receiver() {
             // Compatibility for bodies that have no separately measured combat profile.
             let impact_y = origin[1] + direction[1] * contact.hit.distance;
             contact.head = impact_y >= self.movement.feet[1] + self.movement.eye - HEAD_BELOW_EYE;
@@ -322,6 +404,26 @@ impl HurtPose {
                 best = Some((distance, capsule));
             }
         });
+        if let Some(receiver) = &self.receiver {
+            // Authored mesh: the surface point faces the sight origin, so the
+            // occlusion ray runs from that origin to the closest point.
+            let (distance, closest) = receiver.shape.nearest_surface(
+                receiver.position,
+                receiver.yaw,
+                receiver.pitch,
+                point,
+            )?;
+            let from_axis = std::array::from_fn(|axis| closest[axis] - origin[axis]);
+            let axis_distance = norm(from_axis);
+            if best.as_ref().is_none_or(|(prev, _)| distance < *prev) {
+                return Some(Surface {
+                    distance,
+                    axis_distance,
+                    from_axis,
+                    sight_reach: axis_distance,
+                });
+            }
+        }
         let (distance, capsule) = best?;
         let [a, b] = capsule.ends;
         let from_axis = segment_separation(origin, a, b);
@@ -620,6 +722,7 @@ impl HurtVolumeCatalog {
             sentry,
             ball,
             stance: None,
+            receiver: None,
         }
     }
 }
