@@ -721,30 +721,37 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                     let hlen = fwd[0].hypot(fwd[2]);
                     if hlen > 1e-4 {
                         let unit = [fwd[0] / hlen, 0.0, fwd[2] / hlen];
+                        let geom = self.world.hook_pull_geometry(site);
+                        let radius = geom.map_or(0.5, |g| g.radius);
+                        let step_h = geom.map_or(0.55, |g| g.step_down.clamp(0.35, 0.65));
+                        let eff_dist = if probe_dist < radius {
+                            radius + 0.25
+                        } else {
+                            probe_dist
+                        };
                         let origin = [pos[0], pos[1] + 0.8, pos[2]];
                         if let Some(Some(hit)) = self.world.spatial_ray_cast(
                             site,
                             self.machine.frame,
                             origin,
                             unit,
-                            probe_dist,
+                            eff_dist,
                         ) {
                             let nhlen = hit.normal[0].hypot(hit.normal[2]);
                             if hit.normal[1] < 0.45 && nhlen > 1e-4 {
                                 let cos_inc =
                                     -(unit[0] * hit.normal[0] + unit[2] * hit.normal[2]) / nhlen;
                                 if cos_inc >= max_angle_deg.to_radians().cos() {
-                                    // Low curbs (<= 0.55m) are stepped over; taller walls/obstacles
-                                    // trigger wall-slam.
-                                    let upper_origin = [pos[0], pos[1] + 0.55, pos[2]];
+                                    // Low curbs (<= step_h) are stepped over; taller walls trigger slam.
+                                    let curb = [pos[0], pos[1] + step_h + 0.1, pos[2]];
                                     let step_clear = self
                                         .world
                                         .spatial_ray_cast(
                                             site,
                                             self.machine.frame,
-                                            upper_origin,
+                                            curb,
                                             unit,
-                                            probe_dist,
+                                            eff_dist,
                                         )
                                         .flatten()
                                         .is_none();

@@ -231,12 +231,47 @@ impl WorldDelivery {
             let mut snapshot = match encoder.project(projection.snapshot, View::Owner) {
                 Ok(snapshot) => snapshot,
                 Err(error) => {
-                    orpheus_core::log_warn!(
-                        "remote_control",
-                        "temporary control initial projection skipped on {:08X}: {error}",
-                        control.lease.target
-                    );
-                    return Ok(());
+                    let selected: Vec<u16> = projection
+                        .snapshot
+                        .instances
+                        .keys()
+                        .copied()
+                        .filter(|&id| {
+                            let mut cur = Some(id);
+                            while let Some(cid) = cur {
+                                let Some(inst) = projection.snapshot.instances.get(&cid) else {
+                                    return false;
+                                };
+                                if inst.is_server_only()
+                                    || encoder.graphs.graph(inst.graph).is_none_or(|g| {
+                                        projection.snapshot.diagnostics.iter().any(|d| {
+                                            d.site.instance == cid
+                                                && crate::script_snapshot_wire::SnapshotEncoder::scene_diagnostic_blocks(g, d)
+                                        })
+                                    })
+                                {
+                                    return false;
+                                }
+                                cur = inst.parent.map(|p| p.0);
+                            }
+                            true
+                        })
+                        .collect();
+                    match encoder
+                        .project_owner_selected(projection.snapshot, &selected)
+                        .ok()
+                        .filter(|_| !selected.is_empty())
+                    {
+                        Some(snapshot) => snapshot,
+                        None => {
+                            orpheus_core::log_warn!(
+                                "remote_control",
+                                "temporary control initial projection skipped on {:08X}: {error}",
+                                control.lease.target
+                            );
+                            return Ok(());
+                        }
+                    }
                 }
             };
             snapshot.map_entity_references(|id| references.resolve(id));

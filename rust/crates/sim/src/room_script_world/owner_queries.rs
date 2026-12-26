@@ -1106,13 +1106,14 @@ impl RoomScriptWorld<'_> {
             return Some(Value::Null);
         }
         if entity != GAME_MODE_ENTITY {
-            if let Some(target) = self.owner_input().and_then(|o| {
+            if let Some(value) = self.owner_input().and_then(|o| {
                 o.deadeye_scene
                     .targets
                     .iter()
                     .find(|target| target.entity == entity)
+                    .and_then(|target| target.script_state.read(id))
             }) {
-                return target.script_state.read(id);
+                return Some(value);
             }
             if let Some(value) = self
                 .spatial_frame()

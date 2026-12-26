@@ -145,6 +145,7 @@ pub(super) struct RoomPet {
     pub(super) owner: u32,
     pub(super) authored_owner: Option<u32>,
     pub(super) owner_component: bool,
+    pub(super) actor_flags: u64,
     pub(super) ecs_entity: Entity,
     pub(super) team: u8,
     pub(super) definition: u64,
@@ -201,7 +202,7 @@ impl RoomPet {
         let mut update = entity_create_update_ext(
             wire,
             self.team,
-            HERO_BIT,
+            self.actor_flags,
             self.definition,
             self.attach,
             self.position,

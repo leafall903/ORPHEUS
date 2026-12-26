@@ -712,11 +712,12 @@ impl RoomScriptWorld<'_> {
             }
             return true;
         }
-        let previously_latched = self
+        let (previously_latched, prev_effect) = self
             .tags_mods()
             .and_then(|t| t.active_auras.get(&site))
-            .map(|(prev, _, _)| prev.clone())
-            .unwrap_or_default();
+            .map(|(prev, prev_eff, _)| (prev.clone(), *prev_eff))
+            .unwrap_or_else(|| (Vec::new(), effect));
+        let effect_changed = prev_effect != effect;
         let Some(tags) = self.tags_mods_mut() else {
             return false;
         };
@@ -724,18 +725,20 @@ impl RoomScriptWorld<'_> {
             .insert(site, (targets.to_vec(), effect, param));
         if let (Some(frame), Some(outbox)) = (frame.as_deref(), self.requests_mut()) {
             for &prev_target in &previously_latched {
-                if crate::script_expr::valid_entity(prev_target) && !targets.contains(&prev_target)
+                if crate::script_expr::valid_entity(prev_target)
+                    && (effect_changed || !targets.contains(&prev_target))
                 {
                     let _ = outbox.script_requests.queue_detach_aura_status(
                         frame,
                         prev_target,
                         site,
-                        effect,
+                        prev_effect,
                     );
                 }
             }
             for &target in targets {
-                if crate::script_expr::valid_entity(target) && !previously_latched.contains(&target)
+                if crate::script_expr::valid_entity(target)
+                    && (effect_changed || !previously_latched.contains(&target))
                 {
                     let _ = outbox.script_requests.queue_attach_aura_status(
                         frame,

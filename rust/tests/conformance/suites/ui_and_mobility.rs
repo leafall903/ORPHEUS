@@ -475,13 +475,14 @@ pub fn run_live_ui_and_mobility_suite() -> Result<PathBuf, String> {
             (0, 0, 0, yaw, pitch),
             (0, 0, 0, 0, 0),
         )?;
+        let h_end = query_actor_pos(debug_addr, h_body).unwrap_or(h_pos);
         let g_end = query_actor_pos(debug_addr, g_body).unwrap_or(g_start);
         let g_hp1 = query_actor_hp(debug_addr, g_body).unwrap_or(g_hp0);
         let disp = dist_xz(g_start, g_end);
         let dmg = g_hp0 - g_hp1;
         let pass = dmg > 0.0 && disp > 0.5;
         eprintln!(
-            "[Batch1] B1-DF-PUNCH-KB-01: pass={pass} teams=({h_team},{g_team}) dist={d_pair:.2} dmg={dmg:.1} disp_xz={disp:.2}"
+            "[Batch1] B1-DF-PUNCH-KB-01: pass={pass} teams=({h_team},{g_team}) dist={d_pair:.2} dmg={dmg:.1} disp_xz={disp:.2} atk={h_pos:?}->{h_end:?} vic={g_start:?}->{g_end:?}"
         );
         results.push(CaseResult {
             id: "B1-DF-PUNCH-KB-01",

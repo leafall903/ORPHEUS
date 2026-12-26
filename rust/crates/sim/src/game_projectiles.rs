@@ -336,6 +336,7 @@ struct PendingProjectile {
     release_at: Option<(u32, bool)>,
     release_point: Option<[f32; 3]>,
     authoritative_explosion: bool,
+    impact_count: u32,
     requires_report: bool,
 }
 
@@ -359,6 +360,7 @@ pub enum ProjectileDelivery {
         explosion_frame: Option<u32>,
         impact_point: Option<[f32; 3]>,
         authoritative_explosion: bool,
+        impact_count: u32,
     },
 }
 
@@ -373,6 +375,7 @@ impl ProjectileDelivery {
                 explosion_frame,
                 impact_point,
                 authoritative_explosion,
+                impact_count,
                 ..
             } => Ok(EntityUpdate {
                 entity,
@@ -382,12 +385,13 @@ impl ProjectileDelivery {
                 // coordinates when the blast was server-authoritative (e.g.
                 // post-bounce fuse expiry or rebounded explosion).
                 ch2: explosion_frame
-                    .map(
-                        |frame| match impact_point.filter(|_| authoritative_explosion) {
-                            Some(pos) => projectile_wire::release_at(frame, pos, 1),
-                            None => projectile_wire::release(frame, 1),
-                        },
-                    )
+                    .map(|frame| {
+                        let impacts = impact_count.max(1);
+                        match impact_point.filter(|_| authoritative_explosion) {
+                            Some(pos) => projectile_wire::release_at(frame, pos, impacts),
+                            None => projectile_wire::release(frame, impacts),
+                        }
+                    })
                     .transpose()?,
                 ..EntityUpdate::default()
             }),
@@ -456,6 +460,7 @@ impl OwnerProjectiles {
             release_at: None,
             release_point: None,
             authoritative_explosion: false,
+            impact_count: 1,
             requires_report,
         });
         Some(token)
@@ -589,6 +594,28 @@ impl OwnerProjectiles {
         point: Option<[f32; 3]>,
         authoritative_explosion: bool,
     ) {
+        self.flight_ended_at_with_explosion_and_impacts(
+            token,
+            travelled_ticks,
+            tick,
+            impact,
+            point,
+            authoritative_explosion,
+            1,
+        );
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn flight_ended_at_with_explosion_and_impacts(
+        &mut self,
+        token: ProjectileToken,
+        travelled_ticks: u32,
+        tick: u32,
+        impact: bool,
+        point: Option<[f32; 3]>,
+        authoritative_explosion: bool,
+        impact_count: u32,
+    ) {
         let Some(pending) = self
             .pending
             .iter_mut()
@@ -601,6 +628,7 @@ impl OwnerProjectiles {
                 point.filter(|point| impact && point.iter().all(|axis| axis.is_finite()));
             pending.authoritative_explosion =
                 authoritative_explosion && pending.release_point.is_some();
+            pending.impact_count = impact_count.max(1);
             pending.release_at = Some((
                 pending
                     .shot
@@ -677,6 +705,7 @@ impl OwnerProjectiles {
                             explosion_frame: impact_frame,
                             impact_point: impact_frame.and(pending.release_point),
                             authoritative_explosion: pending.authoritative_explosion,
+                            impact_count: pending.impact_count,
                         });
                         *state = Confirmation::Released;
                     }
@@ -744,6 +773,7 @@ fn retire(
                 explosion_frame: impact_frame.filter(|_| arrived),
                 impact_point: impact_frame.filter(|_| arrived).and(pending.release_point),
                 authoritative_explosion: pending.authoritative_explosion && arrived,
+                impact_count: pending.impact_count,
             });
         }
     }
@@ -903,6 +933,7 @@ mod tests {
                 explosion_frame: Some(original_at + RELEASE_AHEAD),
                 impact_point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             },]
         );
         tracker.create_arrived(token, original);
@@ -919,6 +950,7 @@ mod tests {
                 explosion_frame: Some(alias_at + RELEASE_AHEAD),
                 impact_point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             },]
         );
         assert!(!tracker.confirmation_current(token, alias));
@@ -971,6 +1003,7 @@ mod tests {
                     explosion_frame: Some(impact_tick + RELEASE_AHEAD),
                     impact_point: None,
                     authoritative_explosion: false,
+                    impact_count: 1,
                 },]
             );
             assert!(!tracker.confirmation_current(token, original));
@@ -995,6 +1028,7 @@ mod tests {
                         explosion_frame: Some(alias_release + RELEASE_AHEAD),
                         impact_point: None,
                         authoritative_explosion: false,
+                        impact_count: 1,
                     },]
                 );
             } else {
@@ -1041,6 +1075,7 @@ mod tests {
                 explosion_frame: None,
                 impact_point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             }]
         );
         tracker.create_arrived(token, entity);
@@ -1084,6 +1119,7 @@ mod tests {
                     explosion_frame,
                     impact_point: None,
                     authoritative_explosion: false,
+                    impact_count: 1,
                 },
                 ProjectileDelivery::Destroy {
                     token,
@@ -1091,6 +1127,7 @@ mod tests {
                     explosion_frame,
                     impact_point: None,
                     authoritative_explosion: false,
+                    impact_count: 1,
                 },
             ]
         );
@@ -1123,6 +1160,7 @@ mod tests {
                 explosion_frame: None,
                 impact_point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             },]
         );
         assert!(tracker.advance(due + 1).is_empty());
@@ -1181,6 +1219,7 @@ mod tests {
                 explosion_frame: None,
                 impact_point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             },]
         );
         assert!(!tracker.contains(token));
@@ -1275,6 +1314,7 @@ mod tests {
                 explosion_frame: Some(contact + RELEASE_AHEAD),
                 impact_point: Some(point),
                 authoritative_explosion: false,
+                impact_count: 1,
             }
         );
         assert!(tracker.advance(contact + 1).is_empty());
@@ -1289,6 +1329,7 @@ mod tests {
                 explosion_frame: Some(contact + 2 + RELEASE_AHEAD),
                 impact_point: Some(point),
                 authoritative_explosion: false,
+                impact_count: 1,
             }
         );
         for (offset, delivery) in [(0, first[0]), (2, second[0])] {
@@ -1361,6 +1402,7 @@ mod tests {
                     explosion_frame: Some(frame),
                     impact_point: Some(point),
                     authoritative_explosion: false,
+                    impact_count: 1,
                 }
                 .update()
                 .unwrap();
@@ -1385,6 +1427,7 @@ mod tests {
             explosion_frame: Some(5000),
             impact_point: Some(pos),
             authoritative_explosion: true,
+            impact_count: 1,
         }
         .update()
         .unwrap();
@@ -1399,12 +1442,28 @@ mod tests {
             explosion_frame: Some(5000),
             impact_point: Some(pos),
             authoritative_explosion: false,
+            impact_count: 1,
         }
         .update()
         .unwrap();
         assert_eq!(
             pred.ch2,
             Some(crate::projectile_wire::release(5000, 1).unwrap())
+        );
+
+        let bounced = ProjectileDelivery::Destroy {
+            token: ProjectileToken::server_only(3),
+            entity: 44,
+            explosion_frame: Some(5000),
+            impact_point: Some(pos),
+            authoritative_explosion: true,
+            impact_count: 3,
+        }
+        .update()
+        .unwrap();
+        assert_eq!(
+            bounced.ch2,
+            Some(crate::projectile_wire::release_at(5000, pos, 3).unwrap())
         );
     }
 }

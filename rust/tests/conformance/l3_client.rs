@@ -1565,42 +1565,75 @@ impl L3DuelSession {
         }
 
         let (yaw, pitch) = aim_angles(atk_srv, [vic_srv0[0], vic_srv0[1] + 1.0, vic_srv0[2]]);
+        let vic_hp0 =
+            read_actor_by_entity(self.debug_addr, self.client_entity).map(|(_, hp, _)| hp);
         let mut srv_disp = 0.0_f32;
         let mut server_samples: Vec<(f64, [f32; 3])> = Vec::new();
         let mut client_samples: Vec<Vec<(f64, [f32; 3])>> = vec![Vec::new(); self.pred_addrs.len()];
-        let hold_ms = u64::from(hold_ticks) * 16;
-        let t0 = Instant::now();
-        while t0.elapsed() < Duration::from_millis(sample_ms) {
-            let btn = if t0.elapsed() < Duration::from_millis(hold_ms) {
-                buttons
-            } else {
-                0
-            };
-            let _ = self.wire_client.pump_ticks(1, btn, 0, 0, yaw, pitch);
-            let cli_t_ms = t0.elapsed().as_secs_f64() * 1000.0;
-            let mut cli_reads: Vec<Option<[f32; 3]>> = Vec::with_capacity(self.pred_addrs.len());
-            for &addr in &self.pred_addrs {
-                cli_reads.push(
-                    self.sampler
-                        .read_vec3(addr)
-                        .ok()
-                        .filter(|&cp| is_sane_world_pos(cp, vic_srv0, 40.0)),
-                );
-            }
-            if let Some((sp, hp, _)) = read_actor_by_entity(self.debug_addr, self.client_entity) {
-                if hp <= 0.0 {
-                    break;
-                }
-                let srv_t_ms = t0.elapsed().as_secs_f64() * 1000.0;
-                srv_disp = srv_disp.max(dist_xz(vic_srv0, sp));
-                server_samples.push((srv_t_ms, sp));
-                for (ci, cp_opt) in cli_reads.into_iter().enumerate() {
-                    if let Some(cp) = cp_opt {
-                        client_samples[ci].push((cli_t_ms, cp));
+        let mut atk_trace: Vec<(u32, [f32; 3])> = Vec::new();
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        std::thread::scope(|s| {
+            let wire_ref = &mut self.wire_client;
+            let stop_ref = &stop;
+            let _driver = s.spawn(move || {
+                if hold_ticks > 10 {
+                    let _ = wire_ref.pump_ticks(hold_ticks, buttons, 0, 0, yaw, pitch);
+                    while !stop_ref.load(std::sync::atomic::Ordering::Acquire) {
+                        let _ = wire_ref.send_frame_with_messages(0, 0, 0, yaw, pitch);
+                        std::thread::sleep(Duration::from_millis(8));
+                        let _ = wire_ref.poll_drain();
+                    }
+                } else {
+                    let mut sent = 0u32;
+                    while !stop_ref.load(std::sync::atomic::Ordering::Acquire) {
+                        let btn = if sent < hold_ticks { buttons } else { 0 };
+                        sent = sent.saturating_add(1);
+                        let _ = wire_ref.send_frame_with_messages(btn, 0, 0, yaw, pitch);
+                        std::thread::sleep(Duration::from_millis(8));
+                        let _ = wire_ref.poll_drain();
                     }
                 }
+            });
+            let mut sample_idx = 0u32;
+            let t0 = Instant::now();
+            while t0.elapsed() < Duration::from_millis(sample_ms) {
+                sample_idx = sample_idx.saturating_add(1);
+                if matches!(sample_idx, 1 | 5 | 10 | 20) {
+                    if let Some((ap, _, _)) =
+                        read_actor_by_entity(self.debug_addr, self.wire_entity)
+                    {
+                        atk_trace.push((sample_idx, ap));
+                    }
+                }
+                let cli_t_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                let mut cli_reads: Vec<Option<[f32; 3]>> =
+                    Vec::with_capacity(self.pred_addrs.len());
+                for &addr in &self.pred_addrs {
+                    cli_reads.push(
+                        self.sampler
+                            .read_vec3(addr)
+                            .ok()
+                            .filter(|&cp| is_sane_world_pos(cp, vic_srv0, 40.0)),
+                    );
+                }
+                if let Some((sp, hp, _)) = read_actor_by_entity(self.debug_addr, self.client_entity)
+                {
+                    if hp <= 0.0 {
+                        break;
+                    }
+                    let srv_t_ms = t0.elapsed().as_secs_f64() * 1000.0;
+                    srv_disp = srv_disp.max(dist_xz(vic_srv0, sp));
+                    server_samples.push((srv_t_ms, sp));
+                    for (ci, cp_opt) in cli_reads.into_iter().enumerate() {
+                        if let Some(cp) = cp_opt {
+                            client_samples[ci].push((cli_t_ms, cp));
+                        }
+                    }
+                }
+                std::thread::sleep(Duration::from_millis(12));
             }
-        }
+            stop.store(true, std::sync::atomic::Ordering::Release);
+        });
         let interp_srv = |t_ms: f64| -> Option<[f32; 3]> {
             let first = server_samples.first()?;
             let last = server_samples.last()?;
@@ -1687,9 +1720,15 @@ impl L3DuelSession {
             "victim_disp srv={srv_disp:.2}m cli={cli_disp:.2}m matched={matched} lag_ms={best_lag_ms} mean={mean_cm:.1}cm max={max_err_cm:.1}cm alive=true"
         );
         if srv_disp < min_srv_disp || cli_disp < min_cli_disp {
+            let atk_end =
+                read_actor_by_entity(self.debug_addr, self.wire_entity).map(|(p, _, _)| p);
+            let vic_end = read_actor_by_entity(self.debug_addr, self.client_entity);
             return L3Result::fail(
                 "CLIENT_USABILITY_FAIL",
-                format!("VICTIM_NOT_DISPLACED(min={min_srv_disp:.1}/{min_cli_disp:.1}m) {summary}"),
+                format!(
+                    "VICTIM_NOT_DISPLACED(min={min_srv_disp:.1}/{min_cli_disp:.1}m) {summary} atk={atk_srv:?}->{atk_end:?} vic={vic_srv0:?} vic_hp={vic_hp0:?}->{:?} atk_trace={atk_trace:?}",
+                    vic_end.map(|(_, hp, _)| hp)
+                ),
             );
         }
         if mean_cm > 30.0 || max_err_cm > 100.0 {
@@ -1971,7 +2010,7 @@ pub fn run_batch1_l3_map(
                         atk_pos,
                         vic_pos,
                         BTN_SECONDARY,
-                        30,
+                        35,
                         1800,
                         1.5,
                         1.0,

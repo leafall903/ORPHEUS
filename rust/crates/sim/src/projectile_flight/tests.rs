@@ -805,11 +805,26 @@ fn authored_self_splash_reuses_damage_falloff_and_occlusion_without_blocking_the
     assert_eq!(fire(&fields, false).impacts.len(), 1);
     fields["m_D2D11CE9"]["m_49F60FB8"] = serde_json::json!(1);
     fields["m_D2D11CE9"]["m_2FE97560"] = serde_json::json!(0.5);
+    fields["m_D2D11CE9"]["m_8A3E3883"] = serde_json::json!(0.0);
     let impulse_only = fire(&fields, false);
     assert_eq!(impulse_only.impacts[1].entity, shooter.0);
     assert_eq!(impulse_only.impacts[1].damage, 0.0);
     assert_eq!(impulse_only.impacts[1].impulse, Some([0.0, 2.0, 0.0]));
     assert_eq!(fire(&fields, true).impacts.len(), 1);
+
+    // Retail Tracer Pulse Bomb: m_49F60FB8=1 with m_8A3E3883=null defaults to 1.0x self-damage.
+    fields["m_D2D11CE9"]["m_8A3E3883"] = Json::Null;
+    let tracer_self = fire(&fields, false);
+    assert_eq!(tracer_self.impacts[1].entity, shooter.0);
+    assert_eq!(
+        tracer_self.impacts[1].damage,
+        expected["enemy_damage"].as_f64().unwrap()
+    );
+
+    // Retail Junkrat Total Mayhem: m_49F60FB8=0 disables self-splash even when m_8A3E3883=0.5.
+    fields["m_D2D11CE9"]["m_49F60FB8"] = serde_json::json!(0);
+    fields["m_D2D11CE9"]["m_8A3E3883"] = serde_json::json!(0.5);
+    assert_eq!(fire(&fields, false).impacts.len(), 1);
 }
 
 #[test]

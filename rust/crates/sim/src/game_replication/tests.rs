@@ -3178,6 +3178,7 @@ fn room_flight_outcomes_release_only_the_current_owner_alias() {
                 impact: true,
                 point: None,
                 authoritative_explosion: false,
+                impact_count: 1,
             }
         } else {
             FlightOutcome::Failed(token)

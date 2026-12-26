@@ -100,6 +100,7 @@ impl RoomSimulation {
                         impact: false,
                         point: None,
                         authoritative_explosion: false,
+                        impact_count: 1,
                     });
                     self.complete_observed_projectile(entity, context.tick, false, None);
                     if let Some(server_wire) = self
@@ -429,6 +430,7 @@ impl RoomSimulation {
                         impact: false,
                         point: None,
                         authoritative_explosion: false,
+                        impact_count: 1,
                     });
                     continue;
                 }
@@ -578,6 +580,7 @@ impl RoomSimulation {
                             impact: false,
                             point: None,
                             authoritative_explosion: false,
+                            impact_count: 1,
                         });
                         self.complete_observed_projectile(
                             entity,
@@ -1051,16 +1054,26 @@ impl RoomSimulation {
                     {
                         continue;
                     }
-                    let has_rebounded = self
+                    let (has_rebounded, has_blast, impact_count) = self
                         .world
                         .get::<AdmittedFlight>(entity)
-                        .is_some_and(|active| active.flight.has_rebounded());
+                        .map_or((false, false, 1), |active| {
+                            (
+                                active.flight.has_rebounded(),
+                                active.flight.has_blast(),
+                                active.flight.terrain_rebounds().saturating_add(1),
+                            )
+                        });
                     outcomes.push(FlightOutcome::Ended {
                         token,
                         travelled: end.travelled,
                         impact: end.impact,
                         point: end.impact.then_some(end.point),
-                        authoritative_explosion: end.impact && (end.expired || has_rebounded),
+                        authoritative_explosion: end.impact
+                            && (end.expired
+                                || has_rebounded
+                                || (end.contact.is_some() && has_blast)),
+                        impact_count,
                     });
                 }
                 // A query exceeding the bounded ray budget cancels only this

@@ -263,9 +263,17 @@ impl RoomSimulation {
     }
 
     pub(super) fn run_status_script(&mut self, wire: u32, op: StatusScriptOp<'_>) -> Option<u16> {
-        self.try_status_script(wire, op)
-            .and_then(Result::ok)
-            .flatten()
+        match self.try_status_script(wire, op) {
+            Some(Ok(id)) => id,
+            Some(Err(err)) => {
+                orpheus_core::log_warn!(
+                    "status_scripts",
+                    "status script on {wire:08X} rolled back: {err}"
+                );
+                None
+            }
+            None => None,
+        }
     }
 
     fn try_status_script(

@@ -170,6 +170,18 @@ impl RoomSimulation {
                 .or_else(|| g.bodies().get(&definition))
                 .map(|b| b.components.clone())
         });
+        let actor_flags = if graphs_and_mode
+            .as_ref()
+            .and_then(|(g, _)| {
+                g.entity_body(definition)
+                    .or_else(|| g.bodies().get(&definition))
+            })
+            .is_some_and(|b| b.hero.is_some())
+        {
+            HERO_BIT
+        } else {
+            0
+        };
         // Solid mover-driven deployables (`STUContactSetComponent` + `STUPetComponent`
         // + mover/physics) must never be parented to the owner body; they spawn in
         // world space with Component 72 (`pet_owner`) and `WITH_MOVEMENT`.
@@ -242,10 +254,35 @@ impl RoomSimulation {
                 pet_model_attachment::evaluate_pet_script_controls(comp, &graphs, &mut host)
                     .is_some_and(|(hidden, ..)| hidden)
             });
+        let mut position = position;
+        if attach.is_none() && with_create_movement {
+            let orbit_clearance = component
+                .as_ref()
+                .and_then(|comp| comp.active_camera_orbit())
+                .filter(|orbit| orbit.ground_collision_lift && orbit.vertical_clearance.is_finite())
+                .map_or(0.0, |orbit| orbit.vertical_clearance.max(0.0));
+            let probe = [position[0], position[1] + 1.0, position[2]];
+            let site = crate::script_init::Site {
+                entity: pet_id,
+                instance: 0,
+                graph: 0,
+                node: None,
+            };
+            if let Some(distance) = self.spatial().spatial_frame.as_ref().and_then(|(_, f)| {
+                f.ray_cast(site, 0, probe, [0.0, -1.0, 0.0], 3.0)
+                    .flatten()
+                    .map(|hit| hit.distance)
+            }) {
+                let floor_y = probe[1] - distance + orbit_clearance;
+                if position[1] < floor_y {
+                    position[1] = floor_y;
+                }
+            }
+        }
         let Some(mut update) = entity_create_update_ext(
             pet_id,
             team,
-            HERO_BIT,
+            actor_flags,
             definition,
             attach,
             position,
@@ -295,6 +332,7 @@ impl RoomSimulation {
             RoomPet {
                 authored_owner: pet_owner,
                 owner_component,
+                actor_flags,
                 owner,
                 ecs_entity,
                 team,
@@ -362,10 +400,22 @@ impl RoomSimulation {
             definition,
             authored_body_vitals,
         );
+        let actor_flags = if graphs_and_mode
+            .as_ref()
+            .and_then(|(g, _)| {
+                g.entity_body(definition)
+                    .or_else(|| g.bodies().get(&definition))
+            })
+            .is_some_and(|b| b.hero.is_some())
+        {
+            HERO_BIT
+        } else {
+            0
+        };
         let Some(mut update) = entity_create_update_ext(
             pet_id,
             team,
-            HERO_BIT,
+            actor_flags,
             definition,
             None,
             position,
@@ -439,6 +489,7 @@ impl RoomSimulation {
             RoomPet {
                 authored_owner: None,
                 owner_component,
+                actor_flags,
                 owner,
                 ecs_entity,
                 team,
