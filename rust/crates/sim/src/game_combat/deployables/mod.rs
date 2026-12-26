@@ -12,11 +12,11 @@ use std::{
     time::Duration,
 };
 
-pub(super) use crate::game_hitscan::receivers;
 mod amplification;
 mod barriers;
 mod burn_zones;
 mod companion;
+pub(crate) mod receivers;
 
 #[cfg(test)]
 pub use burn_zones::PersistentBurnZone;
@@ -163,7 +163,7 @@ pub(crate) struct RoomPet {
     pub(super) solid_wall: bool,
     /// Optional parent pet wire ID for multi-pillar structures (e.g. Mei Ice Wall flanks).
     pub(super) parent_pet: Option<u32>,
-    /// Autonomous combat turret / companion (Torbj枚rn Turret / Ashe B.O.B.) fire cooldown in ticks.
+    /// Autonomous combat turret / companion (Torbj?rn Turret / Ashe B.O.B.) fire cooldown in ticks.
     pub(super) ai_fire_cooldown: u16,
     /// Opening charge ticks remaining for high-HP autonomous companions (B.O.B.).
     pub(super) charge_ticks: u16,
@@ -770,7 +770,7 @@ fn entity_create_update_ext(
             .unwrap_or([0.0; 3]);
         // Attached pets (e.g. Reinhardt/Brigitte barriers) use local transforms
         // relative to `movement_parent`: setting world `yaw` here double-rotates
-        // the shield (180° backwards when facing South).
+        // the shield (180? backwards when facing South).
         create.position = offset.map(|v| v as f32);
         create.rotation = [0.0, 0.0, 0.0, 1.0];
         create.movement = Some(Movement {

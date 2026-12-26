@@ -105,6 +105,11 @@ pub(super) enum Delivery {
         view: MineView,
         last: u32,
     },
+    MineNotice {
+        wire: u32,
+        last: u32,
+        destroy: bool,
+    },
     BioticFrame {
         last: u32,
     },
@@ -133,7 +138,9 @@ fn acknowledged_contact(
 
 mod body_lifecycle;
 mod bot_controllers;
+pub(in crate::game_replication) use mine_notice::MINE_NOTICE_MAX_CONCURRENT;
 mod input_and_weapons;
+mod mine_notice;
 mod mine_terminal;
 pub(crate) mod notices;
 mod presentation;
@@ -224,6 +231,9 @@ impl WorldDelivery {
             next_biotic_view: FIRST_BIOTIC_VIEW,
             mine_seen: HashMap::new(),
             mine_retiring: HashMap::new(),
+            mine_notices: Vec::new(),
+            mine_notice_projection: HashMap::new(),
+            next_notice: 0,
             mine_owner_handoffs: HashMap::new(),
             mine_end_projection: HashMap::new(),
             mine_observer_handoffs: HashMap::new(),
@@ -809,6 +819,7 @@ impl WorldDelivery {
                     })
                 }
             }
+            Delivery::MineNotice { .. } => self.notice_is_current(record),
             Delivery::MineScene { view, last } => {
                 let live = self.mine_seen.get(&view.actor).is_some_and(|live| {
                     live.generation == view.generation && live.wire == view.wire
@@ -864,6 +875,11 @@ impl WorldDelivery {
         let mut retry = Vec::new();
         for packet in report.packets {
             for record in packet.records {
+                if let Delivery::MineNotice { wire, .. } = record.delivery {
+                    if let Some(notice) = self.mine_notices.iter_mut().find(|n| n.wire == wire) {
+                        notice.records_in_flight = notice.records_in_flight.saturating_sub(1);
+                    }
+                }
                 if let Delivery::MineActor {
                     view,
                     destroy: false,
@@ -897,6 +913,9 @@ impl WorldDelivery {
                     );
                 }
                 match (packet.arrived, record.delivery) {
+                    (arrived, Delivery::MineNotice { .. }) => {
+                        self.notice_record_ack(record, arrived, &mut retry);
+                    }
                     (
                         arrived,
                         Delivery::SceneScript { last } | Delivery::MineScene { last, .. },
@@ -1304,13 +1323,30 @@ impl WorldDelivery {
                     {
                         return None;
                     }
+                    Delivery::MineNotice {
+                        destroy: true,
+                        wire,
+                        ..
+                    } if self
+                        .mine_notices
+                        .iter()
+                        .any(|notice| notice.wire == wire && notice.records_in_flight != 0) =>
+                    {
+                        return None;
+                    }
                     Delivery::ParticipantDestroy
                         if !self.created.contains(&record.update.entity) =>
                     {
                         return None;
                     }
-                    Delivery::SceneScript { last } | Delivery::MineScene { last, .. }
-                        if !self
+                    Delivery::SceneScript { last }
+                    | Delivery::MineScene { last, .. }
+                    | Delivery::MineNotice {
+                        last,
+                        destroy: false,
+                        ..
+                    } if last != 0
+                        && !self
                             .scene_views
                             .get(&record.update.entity)
                             .is_some_and(|stream| stream.ready_to_send(last)) =>

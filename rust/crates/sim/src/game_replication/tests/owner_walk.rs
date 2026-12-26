@@ -509,7 +509,7 @@ fn owner_static_trace_releases_on_scope_exit_and_recasts() {
 #[ignore = "requires an authorized 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
 fn full_kit_shipped_default_spawns_without_the_support_class_rejection() {
     // Live-shape regression: the shipped factory default (no policy opt-in
-    // anywhere) must take her full kit — including the support graph 0x001B
+    // anywhere) must take her full kit ? including the support graph 0x001B
     // whose unmodeled active-state classes rejected a body startup in the
     // field once. The rejection path (`body startup rejected`) fires before
     // the body exists, so an initialized, report-free script here is proof
@@ -567,10 +567,10 @@ fn full_kit_under_the_normal_policy_runs_the_pull_to_the_terminal_and_latches_th
     // walked on the authored clock (one commanded frame per step, like the
     // isolated lane). Measured facts pinned here:
     // * every admission predicate of the hook Ability (slot 36) passes on
-    //   authored data: the start button is logical 35 — command bit 0x008
-    //   in the dispatch table (no hero constant) — the cooldown variable 61
+    //   authored data: the start button is logical 35 ? command bit 0x008
+    //   in the dispatch table (no hero constant) ? the cooldown variable 61
     //   reads 0.0, the start/continue conditions (the INSTANCE-scoped stack
-    //   variable 9570 — the reference dynamic-ref scope bit m_60DB8F99 = 0
+    //   variable 9570 ? the reference dynamic-ref scope bit m_60DB8F99 = 0
     //   is instance, 1 is entity, expr.py:41) resolve true because the
     //   graph's own init-armed Stack (slot 44, position 99) binds it, fed
     //   by the init-armed chain SetVar(33) -> BooleanSwitch(80) ->
@@ -582,13 +582,13 @@ fn full_kit_under_the_normal_policy_runs_the_pull_to_the_terminal_and_latches_th
     //   MoveTo (slot 1) travels to the panel: the pose reaches z = 4.0 and
     //   the activation completes. (After the terminal the residual glide
     //   carries the pose past the panel under this lane's gravity-off,
-    //   frictionless mover settings — mover physics, not script.)
+    //   frictionless mover settings ? mover physics, not script.)
     // * the launch subgraph re-arms the listener (slot 3, activation 2)
     //   during the pull, and the movement terminal retires it again with
-    //   its member list — the authored teardown.
+    //   its member list ? the authored teardown.
     // * the press stays latched while the button is held (no authored hold
     //   button m_A368407D, no early-press window m_246438AD): every frame
-    //   sees the same single movement activation — a held button does not
+    //   sees the same single movement activation ? a held button does not
     //   re-start the pull. The release-then-fresh-press cycle (with and
     //   without an authored cooldown) is the renumbered pair contract
     //   `cooldown_var_admission_pair` in `script_init::tests::
@@ -826,15 +826,15 @@ fn full_kit_authored_relaunch_edges_pin_the_ability_start_path() {
     // Data-level truth of the relaunch path on the unspliced prepared pack:
     // the state-group boxes carry no plug API at all (editor grouping plus
     // the member list the reference `exit_subgraph` teardown consumes), so
-    // the relaunch chain's begin edges live on the ability's start plug —
-    // both edges present — while the listener, the gate wait, and the
+    // the relaunch chain's begin edges live on the ability's start plug ?
+    // both edges present ? while the listener, the gate wait, and the
     // launch trace have no plain begin edges: the re-begin entry is the
     // ability's press path (its press ring consumes a press only after the
     // cooldown and the start condition on stack variable 9570 pass), which
     // is exactly what the kit infrastructure starves under the production
     // policy (measured by the kit-gate scenario above) and what the
     // reference answers with its own component driver begin (`grapple.py`)
-    // — the same entry the lifecycle begin exposes.
+    // ? the same entry the lifecycle begin exposes.
     let (bytes, _group) = prepared_bundle(false);
     let bundle: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
     let graph = bundle["graphs"]
@@ -1381,7 +1381,7 @@ fn full_kit_under_the_normal_policy_reaches_the_authored_hook_chain() {
     // The reference normal policy (runtime.py: non-strict natives answer
     // typed null, unmodeled classes take the plain base lifecycle): the
     // press window must not fault, the hook must receive its press, and
-    // the authored wait/trace chain must run to completion — including the
+    // the authored wait/trace chain must run to completion ? including the
     // arrival query against a room with no spatial frame, which the
     // reference answers as a miss through the same typed-null path. Only
     // the always-loud data-loss reports (missing nodes, broken refs) could
@@ -1956,8 +1956,8 @@ fn prepared_hook_terminal_arms_the_listener_for_the_next_pull() {
     // terminal tears the subgraph down. Consecutive inputs observe exactly
     // that: the release retires the in-flight trace while the pull lives;
     // after the terminal the button is gone and fresh press cycles change
-    // nothing (no churn, no fault); the production lifecycle begin — the
-    // entry the authored box begin edge will take in the room feed —
+    // nothing (no churn, no fault); the production lifecycle begin ? the
+    // entry the authored box begin edge will take in the room feed ?
     // restarts the listener as a fresh activation, while the trace
     // relaunch stays pinned against the exact missing edges. Note the
     // first pull itself rode the init-armed gate Wait (its begin edge is
@@ -2019,9 +2019,9 @@ fn prepared_hook_terminal_arms_the_listener_for_the_next_pull() {
     // Natural re-arm first: with the listener retired, a full fresh press
     // cycle (down, hold, release) restarts nothing on its own. The state-
     // group boxes (the `STUStatescriptSubGraph` at `{item: 79/94}`) carry
-    // only the editor grouping fields in this build's export — the member
+    // only the editor grouping fields in this build's export ? the member
     // list used by the reference `exit_subgraph` teardown and no plug API
-    // at all — so no re-begin edge ever lived in them: the authored
+    // at all ? so no re-begin edge ever lived in them: the authored
     // re-begin entry is the ability's start check (the graph's
     // `m_680A2CB2` dispatch calls `button()` on the ability slot too),
     // whose press ring consumes a press only after the cooldown and the
@@ -2032,7 +2032,7 @@ fn prepared_hook_terminal_arms_the_listener_for_the_next_pull() {
     // support graphs; in this isolated lane they are absent and under the
     // production policy the reference returns its typed null there too, so
     // the reference production answer is its own component driver
-    // (`grapple.py` begins the launch node per press) — the entry the
+    // (`grapple.py` begins the launch node per press) ? the entry the
     // lifecycle begin exposes below. Neither data flow her kit touches
     // (0x0480000000000083 at nodes 27/456/5348, 0x04800000000000C0 at
     // node 48) waits on this path either: their only users are
@@ -2060,8 +2060,8 @@ fn prepared_hook_terminal_arms_the_listener_for_the_next_pull() {
         first_movement,
         "no natural relaunch while the authored start condition is unsatisfied"
     );
-    // The production lifecycle begin — the entry the reference component
-    // driver takes for exactly this question — re-arms the listener; it is
+    // The production lifecycle begin ? the entry the reference component
+    // driver takes for exactly this question ? re-arms the listener; it is
     // entry evidence, not a substitute recast: the movement activations
     // stay untouched through it.
     let instance = lane
@@ -2209,7 +2209,7 @@ fn owner_move_to_arrival_and_obstructions_use_the_production_pose() {
         assert!((pose.velocity[0] - 10.0).abs() < 0.001, "{pose:?}");
         // The drive must terminate on the pose grid: a press against the
         // solid obstacle ends Blocked (the plate-only variant of this
-        // fixture slowly tunnels — zero-thickness geometry has no fixed
+        // fixture slowly tunnels ? zero-thickness geometry has no fixed
         // point under a sustained drive; the box seats at face minus
         // capsule radius minus solver skin and reports Blocked).
         let mut press_poses = 0usize;
@@ -2327,7 +2327,7 @@ fn owner_move_to_rejects_real_completion_after_scope_release() {
     assert_eq!(h.state(2).unwrap().activation, 1);
 }
 
-/// One closed axis-aligned solid, twelve outward-wound triangles — the
+/// One closed axis-aligned solid, twelve outward-wound triangles ? the
 /// reference fixture's `box()` (test_grapple_ledge_anchor.py) verbatim in
 /// the z-forward lane orientation.
 #[allow(clippy::too_many_arguments)]
@@ -2546,7 +2546,7 @@ fn full_kit_direct_lip_routes_the_movement_to_the_validated_edge() {
                 None => first_move = Some(state.activation),
             }
             // While the pull owns the pose the feet may not exceed the
-            // standing spot's own height — the lift is the lip, never a
+            // standing spot's own height ? the lift is the lip, never a
             // hop above it (bug 2 is a lift-on-wall defect; a hop above
             // the destination would be a second one).
             max_flight_y = max_flight_y.max(lane.position()[1]);
@@ -2576,8 +2576,8 @@ fn full_kit_direct_lip_routes_the_movement_to_the_validated_edge() {
         "the attach normal is the wall face",
     );
     let destination = destination.expect("the promoted walk begins a movement");
-    // grapple.py `request_finish` T-0013: the rope sticks on the lip and
-    // the BODY walks to the standing point — a full footprint (2r = 0.7 m
+    //grapple.py `request_finish` : the rope sticks on the lip and
+    // the BODY walks to the standing point ? a full footprint (2r = 0.7 m
     // on this capsule) behind the face, so the arriving capsule is fully
     // supported on the shelf instead of half-buried in the wall.
     assert_close(
@@ -2689,8 +2689,8 @@ fn full_kit_pulls_a_mid_wall_hit_to_the_raw_anchor_without_a_lift() {
 #[ignore = "requires an authorized 104319 runtime pack at ORPHEUS_RUNTIME_DIR"]
 fn full_kit_keeps_the_direct_pull_behind_an_unrelated_occluder() {
     // The reference fin case: an unrelated slab stands on the eye-to-anchor
-    // line below the lip. The sight test rejects the candidate — proximity
-    // excuses nothing — and the pull lands on the fin's own face, never a
+    // line below the lip. The sight test rejects the candidate ? proximity
+    // excuses nothing ? and the pull lands on the fin's own face, never a
     // jump through the blocker.
     let mut lane = HookLane::full_kit_rim_fin();
     let want = direct_target(LIP_AIM_PITCH, 11.2, 1.55);
@@ -2963,7 +2963,7 @@ fn full_kit_unpromoted_flight_tip_stays_on_the_raw_ray() {
     }
 }
 
-// ————————————————————————————————————————————————————————————————
+// ????????????????????????????????????????????????????????????????
 // Prepared VenomMine lane: her full kit, one commanded E press, and
 // the production room-tick block (game_service's exact order:
 // step_mines, sync_mines, take_projectile_launches, advance_projectiles,
@@ -2971,7 +2971,7 @@ fn full_kit_unpromoted_flight_tip_stays_on_the_raw_ray() {
 // flies past the bot (actor pass-through), deploys on the wall, arms for
 // the authored second, detonates on the authored scan, and the window
 // settles through the same combat pipeline.
-// ————————————————————————————————————————————————————————————————
+// ????????????????????????????????????????????????????????????????
 
 /// The authored VenomMine contract of the prepared kit (1.74): health,
 /// arming and the two scans from the deployed actor graph, the window and
@@ -3162,7 +3162,7 @@ impl MineLane {
             .bodies
             .insert(id.entity, (id.generation, Lifetime::Live));
         // The reconcile pass answers to a viewer that received its own body
-        // create and its controller stream — the state every full-kit lane
+        // create and its controller stream ? the state every full-kit lane
         // reaches after the admission chunk.
         delivery.created.insert(id.entity);
         delivery.created.insert(OWNER);
@@ -3502,8 +3502,8 @@ impl MineLane {
 fn prepared_venom_mine_press_launches_the_authored_contract() {
     let mut lane = MineLane::full_kit(2.0);
     // The throw re-arms the recharge (the authored 15 s starts on the throw),
-    // and nothing in the mine's lifecycle — deploy, trigger, detonation or
-    // the poison window — moves the stamp again. There are no graph-side
+    // and nothing in the mine's lifecycle ? deploy, trigger, detonation or
+    // the poison window ? moves the stamp again. There are no graph-side
     // cooldown records: the HUD bar rides the standard ability recharge.
     let before = lane.mine_cooldown();
     let mut frames = 0;
@@ -4326,7 +4326,7 @@ fn prepared_venom_mine_without_target_geometry_is_not_hit_by_hitscan() {
     );
 }
 
-/// T-0035 phase 6 (pack): a real hostile hitscan from a distinct enemy wire
+///(pack): a real hostile hitscan from a distinct enemy wire
 /// resolves through the production `room.hitscan` against the mounted plate:
 /// the bullet is absorbed by the mesh (no returned actor impact), the pool
 /// dies, the owner stream carries the terminal `478` projection as the
@@ -4335,8 +4335,8 @@ fn prepared_venom_mine_without_target_geometry_is_not_hit_by_hitscan() {
 /// replacement through the shot path).
 /// The contract's terminal frame, mirroring exactly what `mine_terminal`
 /// merges at retirement: authored end flag, owner-cleared deployment latch
-/// (T-0035 phase 23; the fixture names it 1859), the authored end chain
-/// riding the projection, and ended visual states (phase 18) — framed as
+///(; the fixture names it 1859), the authored end chain
+/// riding the projection, and ended visual states (phase 18) ? framed as
 /// the second full on the acknowledged baseline stream. The untouched
 /// baseline bytes are written to `plain_out` on the way.
 fn authored_terminal_reference(
@@ -4347,7 +4347,7 @@ fn authored_terminal_reference(
     end_variable: u32,
     end_callouts: &[crate::script_init::FrameCallout],
     plain_out: &mut Vec<u8>,
-) -> Vec<u8> {
+) -> (Vec<u8>, Vec<u8>) {
     let encoder = crate::script_snapshot_wire::SnapshotEncoder::new(graphs, codecs);
     let patched = baseline.with_declared_variable(
         graphs,
@@ -4364,9 +4364,19 @@ fn authored_terminal_reference(
             }
         }))
         .with_visual_states_ended(graphs, codecs);
+    let control = {
+        let patched = baseline.with_declared_variable(
+            graphs,
+            end_variable,
+            crate::script_wire::Value::Bool(true),
+        );
+        patched
+            .with_deployment_latch_cleared(1859)
+            .for_scene_entity(mine_wire)
+            .with_visual_states_ended(graphs, codecs)
+    };
     let plain = baseline.for_scene_entity(mine_wire);
     let plain_payload = encoder.full(&plain).expect("the baseline re-encodes");
-    let merged_payload = encoder.full(&merged).expect("the terminal re-encodes");
     let mut replay = crate::script_stream::BodyStream::new(mine_wire);
     replay.create_arrived();
     let first_chunk = replay.full(&plain_payload, plain).expect("baseline full");
@@ -4379,15 +4389,45 @@ fn authored_terminal_reference(
         .into_bytes();
     let first = first_chunk.last;
     replay.arrived(first);
-    replay
-        .full(&merged_payload, merged)
-        .expect("terminal full")
-        .update
-        .chunk
-        .expect("a full chunk carries bytes")
-        .into_bytes()
+    // Recovery-era carrier: an acknowledged observer delta on the room
+    // frame grid ? what the terminal submission and the late pass emit.
+    let frame_delta =
+        |replay: &mut crate::script_stream::BodyStream<
+            crate::script_snapshot_wire::ProjectedSnapshot,
+        >,
+         snapshot: &crate::script_snapshot_wire::ProjectedSnapshot| {
+            encoder
+                .queue_delta(
+                    replay,
+                    snapshot,
+                    crate::script_stream::DeltaKind::Observer { resend: true },
+                    16,
+                )
+                .ok()
+                .flatten()
+                .expect("the terminal frames as an acknowledged observer delta")
+                .update
+                .chunk
+                .expect("the terminal delta carries bytes")
+                .into_bytes()
+        };
+    let terminal = frame_delta(&mut replay, &merged);
+    // Independent no-actions control: the same acknowledged rebase with the
+    // authored end callouts withheld.
+    let control = {
+        let mut replay = crate::script_stream::BodyStream::new(mine_wire);
+        replay.create_arrived();
+        let payload = encoder
+            .full(&baseline.for_scene_entity(mine_wire))
+            .expect("the baseline re-encodes");
+        let base = replay
+            .full(&payload, baseline.for_scene_entity(mine_wire))
+            .expect("control baseline full");
+        replay.arrived(base.last);
+        frame_delta(&mut replay, &control)
+    };
+    (terminal, control)
 }
-
 
 #[test]
 #[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
@@ -4539,7 +4579,8 @@ fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_s
             478,
             &outcome.end_callouts,
             &mut expected_plain,
-        );
+        )
+        .0;
         (expected_plain, expected_terminal)
     };
 
@@ -4592,7 +4633,7 @@ fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_s
 
     // Silent replacement: once the pool reopens, the next throw re-enters
     // the stream as a fresh lifecycle (the re-keyed wire of its own new
-    // predicted flight) and ships its own untouched baseline — the terminal
+    // predicted flight) and ships its own untouched baseline ? the terminal
     // bytes never reappear, and nothing rides the destroyed wire.
     let mut second_wire = None;
     let mut fresh_plain = None;
@@ -4660,7 +4701,12 @@ fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_s
     let second_wire =
         second_wire.expect("the replacement throw re-enters the owner's stream after the cooldown");
     let fresh_plain = fresh_plain.expect("the replacement actor freezes its own baseline");
-    let second_actor = lane.scene.simulation().live_mines().first().map(|actor| actor.entity);
+    let second_actor = lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .map(|actor| actor.entity);
     let view = second_actor.and_then(|actor| lane.delivery.mine_seen.get(&actor));
     eprintln!(
         "[t40] lifecycle: first_wire={mine_wire:#010x} second_wire={second_wire:#010x} \
@@ -4744,8 +4790,8 @@ fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_s
     lane.complete();
 }
 
-/// T-0035 phase 6 (pack): the real explosion resolves through the production
-/// combat pipeline — every hostile inside the authored poison radius settles
+///(pack): the real explosion resolves through the production
+/// combat pipeline ? every hostile inside the authored poison radius settles
 /// integer pulses from the owner over the full window, a hostile beyond the
 /// radius settles nothing at all, and an occluded hostile inside the radius
 /// proves the wall line-of-sight gate. The detonation itself records the
@@ -4755,7 +4801,7 @@ fn prepared_venom_mine_hostile_hitscan_destroys_it_without_poison_and_replaces_s
 fn prepared_venom_mine_explosion_settles_poison_only_inside_the_authored_radius() {
     let wall_z = 2.0;
     let contract = PREPARED_MINE;
-    // Bot geometry on the room side of the wall (plate lands at z≈1.98):
+    // Bot geometry on the room side of the wall (plate lands at z?1.98):
     // a lateral hostile at 3.0 m (past the 3 m trigger, inside the 4 m
     // poison), a farther hostile at 4.8 m (past both), and an occluded
     // hostile 2.5 m behind the wall face (inside the poison radius,
@@ -5268,7 +5314,7 @@ fn prepared_venom_mine_dies_only_to_hostile_splash_on_the_terrain() {
     let [mx, my, mz] = mine.position;
     assert!(ring > 3.0 - 1e-9 && ring < 4.0, "authored ring {ring}");
 
-    // Control 1 (self): lands 4 m out — past the ring — with the thrower
+    // Control 1 (self): lands 4 m out ? past the ring ? with the thrower
     // standing 1 m from the impact. Self splash is exactly what the authored
     // flag says: the shooter's vitals move only when the data admits it.
     let hostile_before = vitals(&lane, hostile);
@@ -5304,7 +5350,7 @@ fn prepared_venom_mine_dies_only_to_hostile_splash_on_the_terrain() {
     assert_eq!(stream_chunks(&lane), 1, "range alone does not destroy");
 
     // Control 3 (wall): inside the ring, but the grenade lands on the shelf's
-    // top side — the authored terrain occludes the plate below.
+    // top side ? the authored terrain occludes the plate below.
     throw_down(&mut lane, hostile, 1, [mx + 0.9, my, 4.5], [0.0, 0.0, -1.0]);
     assert_eq!(
         stream_chunks(&lane),
@@ -5345,12 +5391,12 @@ fn prepared_venom_mine_dies_only_to_hostile_splash_on_the_terrain() {
     // Open delta (reported, not weakened): on main@3a531860 the terrain
     // burst at this point reaches the receiver mesh exactly once (the
     // first hostile inside-ring burst settles the pool to the one-percent
-    // rest — a constant 1.0 per admitted 50-unit burst measured through the
+    // rest ? a constant 1.0 per admitted 50-unit burst measured through the
     // same barrier admission) and later bursts at the identical point deal
     // nothing; a direct burst on the drained pool settles it but the
     // terminal then rides the no-acknowledgement bound rather than the
     // release pass. Both halves trace to the `projectile_flight::splash`
-    // falloff/occlusion rewrite in the conformance batches — a blast-data
+    // falloff/occlusion rewrite in the conformance batches ? a blast-data
     // question for the batch owner, not a delivery defect of this WIP.
     // The lane stays pinned to the recovery-era contract until that data
     // is re-confirmed against the retail dump.
@@ -5397,7 +5443,8 @@ fn prepared_venom_mine_dies_only_to_hostile_splash_on_the_terrain() {
             478,
             &outcome.end_callouts,
             &mut expected_plain,
-        );
+        )
+        .0;
         (expected_plain, expected_terminal)
     };
     let mut terminal_at = None;
@@ -5701,7 +5748,7 @@ fn prepared_venom_mine_poison_kill_keeps_the_room_and_owner_running() {
     // 74 HP bot inside the scan: the 75-point window kills it mid-drain.
     // The room keeps scheduling through bot death and respawn (production
     // order: step_bots before the mine stage), and the owner stream never
-    // stalls — the live symptom was an owner script stop on first damage.
+    // stalls ? the live symptom was an owner script stop on first damage.
     let bot = mine_bot(1.0, 74.0).remove(0).entity;
     let mut lane = MineLane::armed_room(2.0, 1.0, 74.0);
     let mut frames = 0;
@@ -5758,7 +5805,7 @@ fn prepared_venom_mine_kill_survives_ruleset_mounted_bots_when_pack_enriched() {
     // lack the mercy member, and the typed-absent read (explicit Null,
     // never a fabricated zero) keeps the owner active through deploy,
     // trigger, the full poison window, death, respawn and the following
-    // recharge — cooldown monotone all the way. The lane self-skips on a
+    // recharge ? cooldown monotone all the way. The lane self-skips on a
     // bare pack; the partner's enriched extraction is tracked upstream.
     use crate::game_content::PRACTICE_RANGE_MODE;
     let mut lane = MineLane::spawn_with(Some(2.0), 1.0, 74.0, &["0x0BA8"]);
@@ -5926,7 +5973,7 @@ fn prepared_hook_airborne_jump_cancel_preserves_momentum_once() {
          {cancel_vel:?} -> {free:?}"
     );
 }
-/// T-0039 phase 4: the terminal projection of a real hostile-kill is delivered
+///: the terminal projection of a real hostile-kill is delivered
 /// to the owner stream as ONE distinct action (no loss, no double action:
 /// exactly one record carrying the terminal payload, no third payload ever),
 /// with the authored end chain and the cleared deployment latch riding the
@@ -6028,7 +6075,7 @@ fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
     }
     // One hostile burst through the barrier admission: the authored
     // absorption divides the raw amount, and an overkill shot clamps the
-    // dealt to the pool — exactly one health movement, exactly one
+    // dealt to the pool ? exactly one health movement, exactly one
     // terminal action. Chipping first and killing second would move the
     // health component between the presenter baseline and the terminal
     // frame, and the reference must match the single delivered delta.
@@ -6037,7 +6084,7 @@ fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
         .simulation()
         .mine_outcome(mine.entity, mine.generation)
         .expect("the killing burst settled through the shared admission");
-    let expected_terminal = {
+    let (expected_terminal, no_action_control) = {
         let (graphs, codecs) = lane
             .scene
             .simulation()
@@ -6054,11 +6101,16 @@ fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
             &mut plain,
         )
     };
+    assert_ne!(
+        expected_terminal, no_action_control,
+        "the authored callouts change the framed terminal delta"
+    );
     assert_eq!(
         outcome.end.kind,
         crate::game_combat::mine_room::MineEndKind::Destroyed
     );
-    let mut advance = lane.delivered.len(); // the killing burst rode the vector
+    let kill_mark = lane.delivered.len(); // the killing burst rode the vector
+    let mut advance = kill_mark;
     let mut destroyed = false;
     while frames < 2600 && !destroyed {
         lane.step(0);
@@ -6078,10 +6130,37 @@ fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
         destroyed,
         "the retired actor is destroyed on the owner stream"
     );
+    // First-emitted differential: the first payload-carrying record for the
+    // wire after the killing burst is the acknowledged terminal delta
+    // carrying the authored actions ? not the independent no-actions
+    // rebase, and not a late copy after the Destroy.
+    let first_after_kill = lane
+        .delivered
+        .iter()
+        .skip(kill_mark)
+        .find(|update| update.entity == mine_wire && update.chunk.is_some())
+        .and_then(|update| update.chunk.clone())
+        .map(crate::bits::BitWriter::into_bytes)
+        .expect("the retirement emits on the owner stream");
+    assert_eq!(
+        first_after_kill, expected_terminal,
+        "the first delivered record at removal is the terminal delta carrying \
+         the authored actions"
+    );
+    assert!(
+        !lane.delivered.iter().skip(kill_mark).any(|update| {
+            update.entity == mine_wire
+                && update
+                    .chunk
+                    .as_ref()
+                    .is_some_and(|chunk| chunk.clone().into_bytes() == no_action_control)
+        }),
+        "the no-actions rebase never rides the owner stream around removal"
+    );
     // The release pass parks the terminal projection and ships it on the
     // pass after the Destroy (the ack window owns the wire slot until
     // then): census the whole post-retirement stream once, with the
-    // observer-lane idiom — payload slices compared behind the stream
+    // observer-lane idiom ? payload slices compared behind the stream
     // serial, which differs between the reference encode and the delivered
     // resends.
     let mut terminal_records = 0usize;
@@ -6114,24 +6193,352 @@ fn prepared_venom_mine_terminal_delivers_without_loss_or_double_action() {
     );
     assert_eq!(
         distinct_payloads.len(),
-        3,
-        "the owner stream carries the baseline, the terminal projection and \
-         the presenter-release delta (a shot kill retires the presenter; the \
-         splash lane pins the no-third-action variant)"
+        2,
+        "the owner stream carries the baseline and the terminal delta: the ended \
+         presenter states ride the same retirement delta, so a shot kill produces no \
+         third action (the splash lane pins the same two-payload census)"
     );
-    // The terminal's content contract — the authored end-chain callouts,
-    // the cleared deployment latch and the set end flag — rides the
+    // The terminal's content contract ? the authored end-chain callouts,
+    // the cleared deployment latch and the set end flag ? rides the
     // byte-exact match above: `expected_terminal` was assembled by
     // `authored_terminal_reference` from exactly those three ingredients,
     // so one counted terminal record proves all of them. (The projection
-    // map itself is consumed by the in-pass release — the late pass frames
+    // map itself is consumed by the in-pass release ? the late pass frames
     // the projection in the retirement call, which is the contract this
     // branch fixes; a parked-entry inspection here would race its own
     // release window.)
 }
 
-/// T-0039 phase 4: the real-pack observer lane shows the other half of the
-/// contract — the terminal projection and the `Destroy` ride the observer's
+///: with the opt-in notice-host diagnostic, the owner's
+/// acknowledged terminal retires the deployed model on the next pass (no
+/// display window) and a distinct model-free helper takes the frozen
+/// passive state as one full projection with the controller link; the
+/// helper cleans up within its bounded window, the observer stream carries
+/// no helper record, and a replacement spawns none.
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_notice_host_takes_the_passive_state_from_the_actor() {
+    use crate::world::{ComponentValue, Operation};
+    let mut lane = MineLane::armed_room(2.0, 5.0, 100.0);
+    let host = lane
+        .scene
+        .simulation()
+        .script_graphs_and_codecs()
+        .expect("script catalog for the mine")
+        .0
+        .notice_host_definition(PREPARED_MINE.deploy_definition)
+        .expect("the prepared catalog declares exactly one notice host");
+    let mut frames = 0usize;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    while lane.scene.simulation().live_mines().is_empty() && frames < 640 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mine = *lane
+        .scene
+        .simulation()
+        .live_mines()
+        .first()
+        .expect("the mine deploys an actor");
+    let mut ready_at = mine.ready;
+    while lane.now <= ready_at + 2 && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        ready_at = lane.scene.simulation().live_mines()[0].ready;
+    }
+    let mine_position = lane.scene.simulation().live_mines()[0].position;
+    let (mine_wire, actor_link) = lane
+        .delivered
+        .iter()
+        .find_map(|update| match &update.operation {
+            Some(Operation::Create(create))
+                if create.definition == PREPARED_MINE.deploy_definition =>
+            {
+                let link = create
+                    .components
+                    .iter()
+                    .find_map(|component| {
+                        if component.index != 72 {
+                            None
+                        } else {
+                            match component.fields.as_slice() {
+                                [Some(ComponentValue::Entity(entity))] => Some(*entity),
+                                _ => None,
+                            }
+                        }
+                    })
+                    .expect("the owner-view actor create carries the controller link");
+                Some((update.entity, link))
+            }
+            _ => None,
+        })
+        .expect("the deployed actor rode the owner stream");
+    let dealt = lane
+        .scene
+        .simulation_mut()
+        .apply_test_damage(
+            mine.entity,
+            50.0,
+            crate::vitals::Death {
+                time: 0.0,
+                frame: lane.now + 1,
+                killer: 0xa000_0201,
+            },
+            std::time::Duration::ZERO,
+        )
+        .unwrap();
+    assert!(dealt, "the burst settles on the actor");
+    let outcome = lane
+        .scene
+        .simulation()
+        .mine_outcome(mine.entity, mine.generation)
+        .expect("the killing burst settled");
+    assert_eq!(
+        outcome.end.kind,
+        crate::game_combat::mine_room::MineEndKind::Destroyed
+    );
+
+    let mut scanned = lane.delivered.len();
+    let mut terminal_frame = None;
+    let mut actor_destroy = None;
+    let mut helper = None;
+    let mut helper_create_frame = None;
+    let mut helper_chunk = false;
+    let mut helper_destroy = None;
+    let mut helper_creates = 0usize;
+    let mut helper_chunks = 0usize;
+    while frames < 2600 {
+        lane.step(0);
+        frames += 1;
+        while scanned < lane.delivered.len() {
+            let update = &lane.delivered[scanned];
+            scanned += 1;
+            if let Some(Operation::Create(create)) = &update.operation {
+                if create.definition == host {
+                    helper_creates += 1;
+                    helper = Some(update.entity);
+                    helper_create_frame = Some(frames);
+                    assert!(
+                        create.movement.is_some(),
+                        "the helper is anchored at the deployed position"
+                    );
+                    assert_eq!(
+                        create.position,
+                        mine_position.map(|axis| axis as f32),
+                        "the helper rides the deployed position"
+                    );
+                    assert!(
+                        create.skin.guid == 0 && !create.skin.golden,
+                        "a model-free helper gets no skin theme"
+                    );
+                    assert!(
+                        create.components.iter().any(|component| {
+                            component.index == 72
+                                && matches!(component.fields.as_slice(),
+                                    [Some(ComponentValue::Entity(entity))]
+                                        if *entity == actor_link)
+                        }),
+                        "the helper carries the same controller link the actor did"
+                    );
+                }
+            }
+            if Some(update.entity) == helper {
+                if update.chunk.is_some() {
+                    helper_chunks += 1;
+                    helper_chunk = true;
+                }
+                if matches!(&update.operation, Some(Operation::Destroy)) {
+                    helper_destroy = Some(frames);
+                }
+            }
+            if update.entity == mine_wire {
+                if update.chunk.is_some() && terminal_frame.is_none() {
+                    terminal_frame = Some(frames);
+                } else if matches!(&update.operation, Some(Operation::Destroy))
+                    && terminal_frame.is_some()
+                {
+                    actor_destroy = Some(frames);
+                }
+            }
+        }
+        if helper_destroy.is_some() {
+            break;
+        }
+    }
+    let terminal_frame = terminal_frame.expect("the terminal delta rode the owner stream");
+    let actor_destroy = actor_destroy
+        .expect("the acknowledged terminal retires the actor without the display window");
+    assert!(
+        actor_destroy - terminal_frame <= 3,
+        "the model leaves within a few frames of its acknowledged terminal \
+         (terminal at frame {terminal_frame}, Destroy at {actor_destroy})"
+    );
+    assert_eq!(helper_creates, 1, "exactly one helper create");
+    assert!(
+        helper_chunk,
+        "the helper received its passive full projection"
+    );
+    assert_eq!(helper_chunks, 1, "the passive state is never replayed");
+    let helper_create_frame = helper_create_frame.expect("helper create measured");
+    assert!(
+        helper_create_frame.saturating_sub(actor_destroy) <= 3,
+        "the helper appears with the actor release, not later"
+    );
+    let helper_destroy = helper_destroy.expect("the helper retires within its window");
+    assert!(
+        helper_destroy.saturating_sub(helper_create_frame) >= 70,
+        "the helper holds the passive state for its bounded ~1500 ms window \
+         (created at frame {helper_create_frame}, destroyed at {helper_destroy})"
+    );
+    assert!(
+        lane.observed.iter().all(
+            |update| !matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == host)
+        ),
+        "the observer stream never sees the helper"
+    );
+
+    // Replacement: no terminal to acknowledge, therefore no second helper.
+    let mut replaced = false;
+    while !replaced && frames < 4000 {
+        let ready = lane.mine_cooldown_remaining() <= 0.0;
+        let buttons = if ready { MINE_PRESS } else { 0 };
+        lane.step(buttons);
+        frames += 1;
+        if lane.scene.simulation().live_mines().len() == 1 {
+            replaced = true;
+        }
+    }
+    assert!(replaced, "the replacement deploys");
+    assert_eq!(
+        helper_creates, 1,
+        "a replacement never spawns a notice host"
+    );
+}
+
+///: the same lifecycle for the TRIGGERED outcome through
+/// the production tick (the tracked bot detonates the armed actor): the
+/// passive state still moves to a helper, the model retires on the ack,
+/// and the owner terminal delta still precedes the `Destroy`.
+#[test]
+#[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
+fn prepared_venom_mine_notice_host_also_takes_the_triggered_outcome() {
+    use crate::world::Operation;
+    let mut lane = MineLane::full_kit(2.0);
+    let host = lane
+        .scene
+        .simulation()
+        .script_graphs_and_codecs()
+        .expect("script catalog for the mine")
+        .0
+        .notice_host_definition(PREPARED_MINE.deploy_definition)
+        .expect("the prepared catalog declares exactly one notice host");
+    let mut frames = 0usize;
+    for _ in 0..12 {
+        lane.step(MINE_PRESS);
+        frames += 1;
+    }
+    while lane.taken.is_empty() && frames < 240 {
+        lane.step(0);
+        frames += 1;
+    }
+    let mut deployed = None;
+    let mut mine_wire = None;
+    while (deployed.is_none() || mine_wire.is_none()) && frames < 640 {
+        lane.step(0);
+        frames += 1;
+        deployed = lane.scene.simulation().live_mines().first().copied();
+        mine_wire = lane
+            .delivered
+            .iter()
+            .find(|update| {
+                matches!(&update.operation, Some(Operation::Create(create))
+                    if create.definition == PREPARED_MINE.deploy_definition)
+            })
+            .map(|update| update.entity);
+    }
+    let mine = deployed.expect("the mine deploys");
+    let mine_wire = mine_wire.expect("the deployed actor rode the owner stream");
+    let mut scanned = lane.delivered.len();
+    // The visible bot detonates the actor exactly when it arms (full-kit
+    // lane), through the production tick ? no synthetic damage call. The
+    // outcome is captured the moment the actor leaves the live list: the
+    // delivery passes consume and prune it.
+    while frames < 1600 && !lane.scene.simulation().live_mines().is_empty() {
+        lane.step(0);
+        frames += 1;
+    }
+    assert_eq!(
+        lane.scene
+            .simulation()
+            .mine_outcome(mine.entity, mine.generation)
+            .expect("the trigger settled through the production tick")
+            .end
+            .kind,
+        crate::game_combat::mine_room::MineEndKind::Triggered,
+        "the outcome is the bot's authored detonation"
+    );
+    let mut terminal_before_destroy = false;
+    let mut actor_destroy = None;
+    let mut helper = None;
+    let mut helper_create = None;
+    let mut helper_chunks = 0usize;
+    while frames < 2600 {
+        lane.step(0);
+        frames += 1;
+        while scanned < lane.delivered.len() {
+            let update = &lane.delivered[scanned];
+            scanned += 1;
+            if let Some(Operation::Create(create)) = &update.operation {
+                if create.definition == host {
+                    helper = Some(update.entity);
+                    helper_create = Some(frames);
+                }
+            }
+            if Some(update.entity) == helper {
+                helper_chunks += usize::from(update.chunk.is_some());
+                assert!(
+                    helper_create.is_some_and(|frame| frame >= frames - 1),
+                    "the helper chunk can only follow its own create"
+                );
+            }
+            if update.entity == mine_wire {
+                if update.chunk.is_some() {
+                    if actor_destroy.is_none() {
+                        terminal_before_destroy = true;
+                    }
+                } else if matches!(&update.operation, Some(Operation::Destroy))
+                    && terminal_before_destroy
+                {
+                    actor_destroy = Some(frames);
+                }
+            }
+        }
+        if actor_destroy.is_some() && helper_create.is_some() {
+            break;
+        }
+    }
+    assert!(
+        terminal_before_destroy,
+        "the trigger notice rides the stream before the actor retires"
+    );
+    let actor_destroy = actor_destroy.expect("the acknowledged trigger retires the model at once");
+    assert!(
+        helper_create.is_some_and(|frame| frame.saturating_sub(actor_destroy) <= 3),
+        "the triggered outcome also moves the passive state to the helper"
+    );
+    assert_eq!(helper_chunks, 1, "one passive projection, never a replay");
+}
+
+///: the real-pack observer lane shows the other half of the
+/// contract ? the terminal projection and the `Destroy` ride the observer's
 /// stream in ONE delivery pass (no display withholding for viewers whose
 /// stream did not carry the presentation).
 #[test]
@@ -6222,8 +6629,8 @@ fn prepared_venom_mine_observer_gets_terminal_and_destroy_in_one_pass() {
     );
 }
 
-/// Phase-4 diagnostic (T-0033): the deployed mine's create now carries the
-/// pet-owner component 72 with the thrower's ACTUAL controller wire — and
+///Phase-4 diagnostic : the deployed mine's create now carries the
+/// pet-owner component 72 with the thrower's ACTUAL controller wire ? and
 /// only in the thrower's own stream. The observer stream keeps the
 /// component-less create, and a replacement deployment re-issues a fresh
 /// live link after the old actor is destroyed.
@@ -6283,7 +6690,7 @@ fn prepared_venom_mine_owner_view_receives_the_live_controller_link() {
         "the observer stream must keep the component-less create, \
          measured: {observer_links:?}"
     );
-    // HOLE-OW-1 (T-0038): the recorded team-update assertion was captured
+    //HOLE-OW-1 : the recorded team-update assertion was captured
     // truncated (closure body and assert header lost); removed to keep the
     // file parseable. See H.md.
     let wire = mine.entity;
@@ -6331,7 +6738,7 @@ fn prepared_venom_mine_owner_view_receives_the_live_controller_link() {
                 let mut fields = node.fields.to_string();
                 if fields.len() > 600 {
                     fields.truncate(600);
-                    fields.push('…');
+                    fields.push('?');
                 }
                 println!(
                     "[fixture] {id:04X}:{} class {} state {:?} client_only {} \
@@ -6353,13 +6760,13 @@ fn prepared_venom_mine_owner_view_receives_the_live_controller_link() {
     }
 }
 
-/// T-0035 phases 3/4 (pack): the deployed actor's hurt volume is the authored
-/// receiver mesh (12 model-space triangles, x ±0.241, y −0.0005..0.164,
-/// z ±0.253, mounted at the surface pose): hostile rays admit inside the mesh
+///phases 3/4 (pack): the deployed actor's hurt volume is the authored
+/// receiver mesh (12 model-space triangles, x ?0.241, y ?0.0005..0.164,
+/// z ?0.253, mounted at the surface pose): hostile rays admit inside the mesh
 /// silhouette and pass outside it; allied and own fire never touch the pool;
 /// the arming window gates the pool. A splash kill records exactly one
 /// `Destroyed` outcome (authored entity var 478) and the owner stream gets
-/// the terminal projection — the frozen baseline patched with var 478 —
+/// the terminal projection ? the frozen baseline patched with var 478 ?
 /// before the `Destroy`, the observer gets the projection alongside the same
 /// pass' `Destroy`, and nothing further is delivered for the retired wire.
 /// The occluded bot (2.5 m away, behind the wall) proves the trigger scan
@@ -6394,8 +6801,8 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
     }
     let mine = armed.expect("the mine deploys and arms");
 
-    // Occlusion control: the bot is inside the 3 m radius (4.5 − 1.98) but
-    // behind the range wall — the trigger scan must keep the actor alive.
+    // Occlusion control: the bot is inside the 3 m radius (4.5 ? 1.98) but
+    // behind the range wall ? the trigger scan must keep the actor alive.
     for _ in 0..150 {
         lane.step(0);
     }
@@ -6409,8 +6816,8 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
     };
 
     // Authored mesh geometry through the shared barrier probe. The wall face
-    // normal is [0,0,−1], so the mesh silhouette spans x ±0.241 and the
-    // vertical extent is z ±0.253 in model space — mounted, ±0.253 around
+    // normal is [0,0,?1], so the mesh silhouette spans x ?0.241 and the
+    // vertical extent is z ?0.253 in model space ? mounted, ?0.253 around
     // the actor centre and 0.164 m of thickness along the surface normal.
     let probe = |y: f64, team| {
         lane.scene.simulation().probe_barrier_ray(
@@ -6429,7 +6836,7 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
     );
     assert!(
         distance > position[2] + 2.0 - 0.20 && distance < position[2] + 2.0 + 0.01,
-        "the mesh answers at its mounted plane (ray starts at z = −2): \
+        "the mesh answers at its mounted plane (ray starts at z = ?2): \
          {distance} vs {position:?}"
     );
     assert!(
@@ -6460,7 +6867,7 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
     assert!(lane.scene.simulation().live_mines().len() == 1);
 
     // The owner stream's baseline framing before the event: every viewer,
-    // the thrower included, received the untouched shared snapshot — the
+    // the thrower included, received the untouched shared snapshot ? the
     // destroyed flag rides only the terminal projection at the real event.
     let mine_wire = lane
         .delivered
@@ -6555,7 +6962,8 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
             outcome.end.variable,
             &outcome.end_callouts,
             &mut expected_plain,
-        );
+        )
+        .0;
         assert_ne!(
             terminal, expected_plain,
             "the terminal differs from the plain baseline"
@@ -6633,9 +7041,9 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
     }
     assert_eq!(
         distinct_chunks.len(),
-        3,
-        "the baseline, one terminal projection, and the presenter-release delta \
-         (the terminal full is removed from the stream at release): \
+        2,
+        "the baseline and one terminal delta: the presenter teardown lands inside \
+         the retirement delta (no third action for the retired actor): \
          {:#?}",
         distinct_chunks
             .iter()
@@ -6670,7 +7078,7 @@ fn prepared_venom_mine_splash_uses_the_authored_mesh_and_notifies_before_destroy
                     if components.iter().any(|component| component.index == 51))
         })
         .count();
-    let _ = health_updates; // HP 1 → the killing hit retires before an intermediate pool snapshot
+    let _ = health_updates; // HP 1 ? the killing hit retires before an intermediate pool snapshot
     let comp_72_seen = lane.delivered.iter().any(|update| {
         matches!(&update.operation, Some(Operation::Create(create))
             if create.definition == PREPARED_MINE.deploy_definition
@@ -6754,14 +7162,14 @@ fn is_deployed(wire: u32) -> bool {
     crate::game_combat::mine_room::is_deployed_identity(wire)
 }
 
-/// T-0035 phase 4 (pack): the real trigger event. Through the production tick
+///(pack): the real trigger event. Through the production tick
 /// the visible bot inside the radius detonates the actor exactly when it
 /// arms; the detonation records exactly one `Triggered` outcome (authored
 /// instance var 2016 on the presenter instance), the owner stream carries
 /// the patched terminal projection before the actor's `Destroy`, and the
 /// observer receives the projection in the same pass as its `Destroy`.
 /// Before the event, the owner's baseline framing is the untouched shared
-/// snapshot — the end state is delivered at the event, never at spawn.
+/// snapshot ? the end state is delivered at the event, never at spawn.
 #[test]
 #[ignore = "requires the prepared 104319 pack (ORPHEUS_RUNTIME_DIR)"]
 fn prepared_venom_mine_real_trigger_notifies_before_the_actor_retires() {
@@ -6877,7 +7285,7 @@ fn prepared_venom_mine_real_trigger_notifies_before_the_actor_retires() {
         .expect("script catalog for the mine");
     let (expected_plain, expected_terminal) = {
         let mut plain = Vec::new();
-        let terminal = authored_terminal_reference(
+        let (terminal, control) = authored_terminal_reference(
             mine_wire,
             &baseline,
             graphs,
@@ -6886,8 +7294,13 @@ fn prepared_venom_mine_real_trigger_notifies_before_the_actor_retires() {
             &outcome.end_callouts,
             &mut plain,
         );
-        (plain, terminal)
+        assert_ne!(
+            terminal, control,
+            "the authored callouts change the framed terminal delta"
+        );
+        (plain, (terminal, control))
     };
+    let (expected_terminal, no_action_control) = expected_terminal;
     assert_ne!(
         expected_terminal, expected_plain,
         "the trigger flag changes the framed projection"
@@ -6906,6 +7319,10 @@ fn prepared_venom_mine_real_trigger_notifies_before_the_actor_retires() {
     assert!(
         owner_chunks.contains(&expected_terminal),
         "the owner receives the authored Triggered projection"
+    );
+    assert!(
+        !owner_chunks.contains(&no_action_control),
+        "no no-actions rebase stands in for the triggered delta on the owner stream"
     );
     let destroy_at = lane
         .delivered

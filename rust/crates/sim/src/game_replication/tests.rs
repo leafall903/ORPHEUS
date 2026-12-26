@@ -179,6 +179,9 @@ fn mine_baseline_transmits_the_viewer_rekeyed_snapshot() {
             terminal_acked: false,
             terminal_submitted_at: None,
             terminal_noack_at: 0,
+            notice_position_bits: [0; 3],
+            notice_team: 0,
+            notice_definition: 0,
         };
         delivery.mine_seen.insert(source, view);
         delivery
@@ -212,6 +215,9 @@ fn retired_mine_create_ack_must_not_acknowledge_a_reused_wire() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     let new = MineView {
         generation: bevy_ecs::entity::Entity::from_raw(2),
@@ -394,7 +400,7 @@ fn deployable_terminal_contract_fixture_drives_the_delivery_matrix() {
         "../../../../../fixtures/behavior/deployable-terminal-v1.json"
     ))
     .unwrap();
-    assert_eq!(fixture["version"].as_u64(), Some(4));
+    assert_eq!(fixture["version"].as_u64(), Some(6));
     assert_eq!(
         fixture["visual_states"]["deployment_latch"]["variable"].as_u64(),
         Some(1859),
@@ -545,10 +551,24 @@ struct TerminalPair {
     parked_latch_cleared: bool,
     park_release_ms: u64,
     destroyed_seen: bool,
+    /// When set, this is the release the test asserts instead of the
+    ///matrix's default grid-ceiling expectation (diagnostic).
+    expect_release_ms: Option<u64>,
+    /// Room clock (milliseconds) the terminal was submitted at; post-settle
+    /// advances are measured from it.
+    base_ms: u64,
 }
 
 impl TerminalPair {
     fn open(owner_view: bool) -> Self {
+        Self::open_with_hosts(owner_view, &[])
+    }
+
+    /// The synthetic store declares exactly `hosts` notice-host candidates
+    /// (model-free scriptable pets with the attachment policy pair). Zero
+    /// or several candidates exercise the fallback; exactly one enables
+    /// the notice-host lifecycle.
+    fn open_with_hosts(owner_view: bool, hosts: &[u64]) -> Self {
         use crate::script_snapshot_wire::StaticSceneBaseline;
         use crate::script_wire::{Value as ScriptValue, Variables};
 
@@ -569,9 +589,22 @@ impl TerminalPair {
             .unwrap();
         simulation.fixture_deploy_mine(id, [0.0; 3], 100);
         let actor = simulation.live_mines()[0];
-        let graphs =
-            GraphStore::from_json(br#"{"version":1,"bodies":{},"missing":[],"graphs":[]}"#)
-                .unwrap();
+        let entities: Vec<String> = hosts
+            .iter()
+            .map(|host| {
+                format!(
+                    "\"0x{host:016X}\":{{\"name\":\"notice host\",\"graphs\":[],\
+                     \"weapons\":[],\"components\":[\"STUEffectComponent\",\
+                     \"STUPetComponent\",\"STUStatescriptComponent\",\"STU_50BA775C\"]}}"
+                )
+            })
+            .collect();
+        let store_json = format!(
+            "{{\"version\":1,\"bodies\":{{}},\"missing\":[],\"graphs\":[],\
+             \"entities\":{{{}}}}}",
+            entities.join(",")
+        );
+        let graphs = GraphStore::from_json(store_json.as_bytes()).unwrap();
         let codecs = CodecTable::from_json(r#"{"classes":{}}"#).unwrap();
         simulation.config_mut().script_graphs = Some((std::sync::Arc::new(graphs), 0));
         simulation.set_script_codecs(std::sync::Arc::new(codecs));
@@ -602,6 +635,9 @@ impl TerminalPair {
             terminal_acked: false,
             terminal_submitted_at: None,
             terminal_noack_at: 0,
+            notice_position_bits: [0; 3],
+            notice_team: 0,
+            notice_definition: 0,
         };
         show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
         delivery.mine_seen.insert(actor.entity, view);
@@ -623,6 +659,8 @@ impl TerminalPair {
             parked_latch_cleared: false,
             park_release_ms: u64::MAX,
             destroyed_seen: false,
+            expect_release_ms: None,
+            base_ms: 0,
         };
         pair.collect(true);
         pair.initial_chunks = pair.chunks().len();
@@ -655,6 +693,75 @@ impl TerminalPair {
             120,
             Duration::ZERO,
         );
+    }
+
+    /// Deploy a second mine on the same owner and give it the same shared
+    /// baseline and owner-view presentation, so several retirement lanes
+    /// can share one delivery (overlap rules). Returns its identity for
+    /// `kill_second`.
+    fn deploy_second(&mut self, wire: u32) -> crate::game_combat::mine_room::DeployedMine {
+        use crate::script_snapshot_wire::SnapshotEncoder;
+        use crate::script_snapshot_wire::StaticSceneBaseline;
+        use crate::script_wire::{Value as ScriptValue, Variables};
+
+        self.simulation
+            .fixture_deploy_mine(avatar(1, 1), [1.0, 0.0, 0.0], 100);
+        let actor = *self
+            .simulation
+            .live_mines()
+            .iter()
+            .find(|mine| mine.entity != self.actor.entity)
+            .expect("the second deployed mine is live");
+        let (graphs, codecs) = self.simulation.script_graphs_and_codecs_owned().unwrap();
+        let encoder = SnapshotEncoder::new(&graphs, &codecs);
+        let snapshot = ProjectedSnapshot::scene(
+            actor.entity,
+            Variables::from([(41, ScriptValue::Entity(1))]),
+        );
+        let baseline = StaticSceneBaseline {
+            payload: encoder.full(&snapshot).unwrap(),
+            snapshot,
+        };
+        self.delivery.created.insert(wire);
+        let view = MineView {
+            actor: actor.entity,
+            generation: actor.generation,
+            wire,
+            create_sent: true,
+            records_in_flight: 0,
+            owner_view: true,
+            terminal_pending: false,
+            terminal_acked: false,
+            terminal_submitted_at: None,
+            terminal_noack_at: 0,
+            notice_position_bits: [0; 3],
+            notice_team: 0,
+            notice_definition: 0,
+        };
+        show_fixture_mine(&mut self.simulation, actor.entity, baseline.clone());
+        self.delivery.mine_seen.insert(actor.entity, view);
+        self.delivery
+            .present_mine_baseline(view, &baseline, &encoder)
+            .unwrap();
+        self.collect(true);
+        actor
+    }
+
+    fn kill_mine(&mut self, actor: crate::game_combat::mine_room::DeployedMine) {
+        self.simulation.damage_barrier_or_deployable(
+            actor.entity,
+            false,
+            50.0,
+            0xa000_0201,
+            120,
+            Duration::ZERO,
+        );
+    }
+
+    fn destroyed_seen_for(&self, wire: u32) -> bool {
+        self.records.iter().any(|update| {
+            update.entity == wire && matches!(&update.operation, Some(Operation::Destroy))
+        })
     }
 
     /// Drive the terminal retirement on the room clock: pass 1 submits (and
@@ -702,7 +809,7 @@ impl TerminalPair {
             self.parked_callouts = parked.callout_log().len();
             // The synthetic lane's snapshot carries its variables in the
             // entity table and declares none via graph sync_vars: the flag
-            // write is gated away (T-0034 phase 18) and the latch clear is a
+            //write is gated away and the latch clear is a
             // documented no-op on a latch-less baseline, so both presence
             // reads are absence here. The pack lanes (owner_walk) prove the
             // declared paths end-to-end against the real graph.
@@ -719,6 +826,7 @@ impl TerminalPair {
                 &mut self.simulation.world,
                 (submitted + elapsed) as u32,
             );
+            self.delivery.expire_mine_notices(submitted + elapsed);
             if elapsed >= self.park_release_ms {
                 self.park_projection = None;
             }
@@ -732,7 +840,9 @@ impl TerminalPair {
         }
         let release_ms =
             release_ms.expect("the withheld Destroy releases on the frame grid at the bound");
-        let want = bound.max(16).div_ceil(16) * 16;
+        let want = self
+            .expect_release_ms
+            .unwrap_or_else(|| bound.max(16).div_ceil(16) * 16);
         assert_eq!(
             release_ms, want,
             "the terminal-to-destroy span must be the first room-frame tick at or \
@@ -804,31 +914,367 @@ impl TerminalPair {
         // the only chunk so far must equal the encoder's plain baseline.
         self.chunks().len() == 1
     }
+
+    /// Push the room clock to `elapsed_ms` past submission (the helper's
+    /// bounded release window) and run the same sync/collect passes the
+    /// room uses.
+    fn advance(&mut self, elapsed_ms: u64, arrived: bool) {
+        let clock = self.base_ms + elapsed_ms;
+        crate::game_combat::mine_room::fixture_clock(&mut self.simulation.world, clock as u32);
+        self.delivery.expire_mine_notices(clock);
+        self.delivery.sync_mines(&mut self.simulation).unwrap();
+        self.collect(arrived);
+    }
 }
 
-/// T-0035 phase 20: the diagnostic override replaces the accepted display
-/// hold for this process; zero retires the actor on the room frame right
-/// after the terminal acknowledgement, keeping every projection behaviour
-/// (and the no-acknowledgement bound untouched).
+/// The notice host is resolved from unique catalog evidence: with exactly
+/// one model-free, root-free scriptable pet declared, the acknowledged
+/// owner terminal releases the model at once and moves the passive HUD
+/// state to a distinct, owner-only helper that cleans up within the
+/// window. With no candidate, or with an ambiguous pair of candidates,
+/// the held presentation keeps its display window and no helper exists.
+/// The no-acknowledgement bound is never shortened, observers never see
+/// a helper, and a replacement spawns none.
 #[test]
-fn phase20_display_override_shortens_the_hold_without_changing_the_projection() {
-    let fixture: serde_json::Value = serde_json::from_str(include_str!(
-        "../../../../../fixtures/behavior/deployable-terminal-v1.json"
-    ))
-    .unwrap();
-    let display_ms = fixture["terminal_display_ms"].as_u64().unwrap();
-    let noack_ms = fixture["terminal_noack_ms"].as_u64().unwrap();
-    let mut pair = TerminalPair::open(true);
-    WorldDelivery::set_mine_terminal_display_override(0);
-    pair.kill();
-    let span = pair.settle(false, 0, noack_ms, 478);
-    WorldDelivery::set_mine_terminal_display_override(u64::MAX);
+fn notice_host_resolution_takes_the_passive_state_without_weakening_retirement() {
+    use crate::world::{ComponentValue, Operation};
+    const HOST: u64 = 0x0400_0000_0000_03E2;
+    const OTHER_HOST: u64 = 0x0400_0000_0000_04E2;
+
+    let mut owner = TerminalPair::open_with_hosts(true, &[HOST]);
+    owner.expect_release_ms = Some(16);
+    owner.kill();
+    let span = owner
+        .settle(false, 1500, 3000, 478)
+        .expect("owner lane measures the acknowledged span");
     assert_eq!(
-        span,
-        Some(16),
-        "a zero override releases on the next room frame, not at {display_ms} ms"
+        span, 16,
+        "a uniquely resolved notice host retires the model on the first pass after \
+         the acknowledgement, not after the display window"
     );
-    assert!(pair.destroyed(), "the override still retires the view");
+    let helpers: Vec<&EntityUpdate> = owner
+        .records
+        .iter()
+        .filter(|update| {
+            matches!(&update.operation, Some(Operation::Create(create))
+                if create.definition == HOST)
+        })
+        .collect();
+    assert_eq!(
+        helpers.len(),
+        1,
+        "exactly one helper create rides the owner stream"
+    );
+    let helper = helpers[0].entity;
+    assert_ne!(helper, owner.wire, "the helper is a distinct identity");
+    if let Some(Operation::Create(create)) = &helpers[0].operation {
+        assert_eq!(
+            create.position, [0.0; 3],
+            "the helper rides the deployed position"
+        );
+        assert!(
+            create.movement.is_some(),
+            "the helper is anchored like the actor"
+        );
+        assert!(
+            create.skin.guid == 0 && !create.skin.golden,
+            "a model-free helper gets no skin theme"
+        );
+        assert!(
+            create.components.iter().any(|component| {
+                component.index == 72
+                    && matches!(component.fields.as_slice(),
+                        [Some(ComponentValue::Entity(entity))] if *entity == OWNER)
+            }),
+            "the helper carries the controller link, owner view only"
+        );
+    }
+    let helper_chunks = owner
+        .records
+        .iter()
+        .filter(|update| update.entity == helper && update.chunk.is_some())
+        .count();
+    assert_eq!(
+        helper_chunks, 1,
+        "the passive terminal state is one full projection, never an action replay"
+    );
+    let chunk_index = owner
+        .records
+        .iter()
+        .position(|update| update.entity == helper && update.chunk.is_some())
+        .expect("the helper chunk rode the stream");
+    owner.replace();
+    assert!(
+        owner
+            .records
+            .iter()
+            .skip(chunk_index + 1)
+            .all(|update| update.entity != helper),
+        "the replacement has no terminal to acknowledge and adds no helper record"
+    );
+    owner.advance(16 + 1504, true);
+    assert_eq!(
+        owner
+            .records
+            .iter()
+            .filter(|update| {
+                update.entity == helper && matches!(update.operation, Some(Operation::Destroy))
+            })
+            .count(),
+        1,
+        "the helper retires once, after its chunk, within the bounded window"
+    );
+    assert!(
+        owner.records.iter().position(|update| {
+            update.entity == helper && matches!(update.operation, Some(Operation::Destroy))
+        }) > Some(chunk_index),
+        "the helper Destroy follows its projection"
+    );
+    assert!(
+        owner.delivery.mine_notices.is_empty(),
+        "the reserved wire releases on the acknowledged cleanup"
+    );
+
+    let mut observer = TerminalPair::open_with_hosts(false, &[HOST]);
+    observer.kill();
+    observer.settle(false, 0, 3000, 478);
+    assert!(
+        observer.destroyed(),
+        "the observer retired in the submission pass exactly as before; the \
+         settle helper asserts its projection preceded the Destroy"
+    );
+    assert!(
+        !observer
+            .records
+            .iter()
+            .any(|update| matches!(&update.operation,
+                Some(Operation::Create(create)) if create.definition == HOST)),
+        "the helper is owner-only"
+    );
+
+    let mut lost = TerminalPair::open_with_hosts(true, &[HOST]);
+    lost.kill();
+    let span = lost
+        .settle(true, 1500, 3000, 478)
+        .expect("owner lane measures the no-acknowledgement span");
+    assert_eq!(
+        span, 3008,
+        "the diagnostic never shortens the no-acknowledgement bound"
+    );
+    assert!(
+        lost.records.iter().any(|update| matches!(&update.operation,
+                Some(Operation::Create(create)) if create.definition == HOST)),
+        "the expired terminal still owes the passive state to the helper"
+    );
+    lost.advance(3008 + 16 + 1504, true);
+    assert!(
+        lost.delivery.mine_notices.is_empty(),
+        "the lost variant also cleans up"
+    );
+
+    let mut missing = TerminalPair::open(true);
+    missing.kill();
+    let span = missing
+        .settle(false, 1500, 3000, 478)
+        .expect("owner lane with no candidate measures its span");
+    assert_eq!(
+        span, 1504,
+        "without a catalog candidate the held presentation keeps its display window"
+    );
+    assert!(
+        !missing
+            .records
+            .iter()
+            .any(|update| matches!(&update.operation,
+                Some(Operation::Create(create)) if create.definition == HOST)),
+        "no helper without a unique catalog candidate"
+    );
+
+    let mut ambiguous = TerminalPair::open_with_hosts(true, &[HOST, OTHER_HOST]);
+    ambiguous.kill();
+    let span = ambiguous
+        .settle(false, 1500, 3000, 478)
+        .expect("owner lane with an ambiguous catalog measures its span");
+    assert_eq!(
+        span, 1504,
+        "two candidate definitions fall back to the held presentation"
+    );
+    assert!(
+        !ambiguous
+            .records
+            .iter()
+            .any(|update| matches!(&update.operation,
+                Some(Operation::Create(create))
+                    if create.definition == HOST || create.definition == OTHER_HOST)),
+        "an ambiguous catalog spawns no helper"
+    );
+}
+
+/// Overlapping retired actors cannot overwrite or orphan a live helper:
+/// each concurrent notice owns its wire until its own acknowledged cleanup,
+/// a stale retry for an already cleared helper changes nothing, a lost
+/// `Destroy` is forced out by that notice's own timeout without touching
+/// the others, and when every slot is taken the retirement falls back to
+/// the held display window. Selection itself is independent of which
+/// definition was deployed.
+#[test]
+fn overlapping_mine_notices_are_bounded_and_independent() {
+    use crate::game_replication::delivery::MINE_NOTICE_MAX_CONCURRENT;
+    use crate::world::Operation;
+    const HOST: u64 = 0x0400_0000_0000_03E2;
+
+    let mut pair = TerminalPair::open_with_hosts(true, &[HOST]);
+    // Selection does not depend on the deployed definition identity.
+    let graphs = pair
+        .simulation
+        .script_graphs_and_codecs()
+        .expect("catalog")
+        .0
+        .clone();
+    assert_eq!(graphs.notice_host_definition(0), Some(HOST));
+    assert_eq!(
+        graphs.notice_host_definition(HOST),
+        None,
+        "the deployed definition itself is never its own notice host"
+    );
+
+    let first = pair.actor;
+    pair.kill();
+    pair.delivery.sync_mines(&mut pair.simulation).unwrap();
+    pair.collect(true); // first terminal acknowledged
+    pair.base_ms = pair
+        .delivery
+        .mine_retiring
+        .get(&pair.wire)
+        .and_then(|view| view.terminal_submitted_at)
+        .expect("the terminal rode the submission pass");
+    pair.advance(16, true); // release: model Destroy + first helper
+    assert_eq!(pair.delivery.mine_notices.len(), 1);
+    let helper_one = pair.delivery.mine_notices[0].wire;
+
+    let second = pair.deploy_second(0xa000_0404);
+    pair.kill_mine(second);
+    pair.delivery.sync_mines(&mut pair.simulation).unwrap();
+    pair.collect(true);
+    pair.base_ms = pair
+        .delivery
+        .mine_retiring
+        .get(&0xa000_0404)
+        .and_then(|view| view.terminal_submitted_at)
+        .expect("the second terminal rode the submission pass");
+    pair.advance(16, true); // second release while the first is live
+    assert_eq!(
+        pair.delivery.mine_notices.len(),
+        2,
+        "the second notice cannot overwrite the live first helper"
+    );
+    let helper_two = pair.delivery.mine_notices[1].wire;
+    assert_eq!(pair.delivery.mine_notices[0].wire, helper_one);
+    assert_ne!(helper_two, helper_one);
+
+    // Both release windows expire: the two Destroys queue on their own
+    // clocks and nothing clears while no acknowledgement arrives.
+    pair.advance(1504 + 16 + 16, false);
+    assert_eq!(pair.delivery.mine_notices.len(), 2);
+    assert!(
+        pair.destroyed_seen_for(helper_one) && pair.destroyed_seen_for(helper_two),
+        "both helpers had their Destroy queued"
+    );
+
+    // An acknowledged Destroy clears exactly that helper; the live other
+    // notice is untouched.
+    pair.delivery.clear_mine_notice(helper_one);
+    assert_eq!(pair.delivery.mine_notices.len(), 1);
+    assert_eq!(
+        pair.delivery.mine_notices[0].wire, helper_two,
+        "clearing one notice leaves the other intact"
+    );
+
+    // The second helper's Destroy is never acknowledged: its own cap must
+    // clear it; a stale ack afterwards matches nothing.
+    pair.advance(4512 + 3008 + 64, false);
+    assert!(
+        pair.delivery
+            .mine_notices
+            .iter()
+            .all(|n| n.wire != helper_two),
+        "the capped notice clears on its own timeout"
+    );
+    pair.delivery.clear_mine_notice(helper_two); // stale retry: no-op
+    assert!(pair.delivery.mine_notices.is_empty());
+
+    // Over-cap fallback: fill the concurrent budget with notices that never
+    // expire, and verify the next retirement keeps its held presentation
+    // instead of overwriting or orphaning a live helper.
+    let slots = MINE_NOTICE_MAX_CONCURRENT - pair.delivery.mine_notices.len();
+    for index in 0..slots {
+        let offset = u32::try_from(index).unwrap_or(0);
+        pair.delivery
+            .mine_notices
+            .push(crate::game_replication::MineNotice {
+                wire: 0xd100_0f00 + offset,
+                create_sent: true,
+                records_in_flight: 1,
+                release_at: u64::MAX,
+                destroy_pushed: false,
+                destroy_sent: false,
+            });
+    }
+    let creates_before = pair
+        .records
+        .iter()
+        .filter(|update| matches!(&update.operation, Some(Operation::Create(_))))
+        .count();
+    let third = pair.deploy_second(0xa000_0505);
+    pair.kill_mine(third);
+    pair.delivery.sync_mines(&mut pair.simulation).unwrap();
+    pair.collect(true); // terminal acknowledged
+    pair.advance(16, true);
+    assert!(
+        !pair.destroyed_seen_for(0xa000_0505),
+        "a full notice budget does not early-release the actor"
+    );
+    pair.base_ms = pair
+        .delivery
+        .mine_retiring
+        .get(&0xa000_0505)
+        .and_then(|view| view.terminal_submitted_at)
+        .expect("the third terminal rode the submission pass");
+    pair.advance(1504 + 32, true);
+    assert!(
+        pair.destroyed_seen_for(0xa000_0505),
+        "the held presentation keeps the display window and still retires"
+    );
+    let creates_after = pair
+        .records
+        .iter()
+        .filter(|update| matches!(&update.operation, Some(Operation::Create(_))))
+        .count();
+    assert_eq!(
+        creates_after, creates_before,
+        "the fallback presents no helper"
+    );
+    assert_eq!(pair.delivery.mine_notices.len(), MINE_NOTICE_MAX_CONCURRENT);
+
+    // Validation happens before enqueue: a publish with no encoder and a
+    // full budget changes nothing.
+    let queued_before = pair.records.len();
+    let bogus = crate::script_snapshot_wire::ProjectedSnapshot::scene(
+        first.entity,
+        crate::script_wire::Variables::from([(41, crate::script_wire::Value::Entity(1))]),
+    );
+    assert!(
+        !pair
+            .delivery
+            .publish_mine_notice(HOST, [0.0; 3], 0, &bogus, None, 0)
+            .unwrap(),
+        "a refused publish reports itself"
+    );
+    assert_eq!(
+        pair.records.len(),
+        queued_before,
+        "a refused publish enqueues nothing"
+    );
 }
 
 /// Give a fixture actor (deployed without a presentation host) the shared
@@ -905,6 +1351,9 @@ fn hostile_damage_destroys_the_mine_once_and_terminal_awaits_ack() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     delivery.mine_seen.insert(actor.entity, view);
     show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
@@ -928,7 +1377,7 @@ fn hostile_damage_destroys_the_mine_once_and_terminal_awaits_ack() {
     assert_eq!(dealt, 1.0, "the authored pool caps the applied damage at 1");
     assert!(simulation.live_mines().is_empty(), "the actor retired");
     // Production stage order: the hitscan (input) stage of tick 120 records
-    // the outcome and the mine step of that same tick follows it — the step
+    // the outcome and the mine step of that same tick follows it ? the step
     // must keep the current tick's record for this tick's delivery pass.
     use crate::{mover_settings::MoverCatalog, scene_assets::BotQueries};
     let ground = fixture_ground();
@@ -990,7 +1439,7 @@ fn hostile_damage_destroys_the_mine_once_and_terminal_awaits_ack() {
     delivery.acknowledge(outcome(retry, true), Duration::ZERO);
     // The acknowledged projection still holds the `Destroy` for the contract
     // display window: one room frame below the bound the release pass must
-    // not have run. The room clock is 120×16 ms (the step above).
+    // not have run. The room clock is 120?16 ms (the step above).
     crate::game_combat::mine_room::fixture_clock(&mut simulation.world, 120 * 16 + 1488);
     delivery.sync_mines(&mut simulation).unwrap();
     assert!(
@@ -1167,7 +1616,7 @@ fn stale_mine_outcomes_are_bounded_by_their_tick() {
 }
 
 /// A viewer that is not the owner receives the terminal projection and the
-/// `Destroy` in the same pass — the wire is released, no ghost survives — and
+/// `Destroy` in the same pass ? the wire is released, no ghost survives ? and
 /// a replacement deployment without an outcome retires silently.
 #[test]
 fn observer_terminal_rides_the_destroy_and_replacement_stays_silent() {
@@ -1223,6 +1672,9 @@ fn observer_terminal_rides_the_destroy_and_replacement_stays_silent() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     observer.mine_seen.insert(first.entity, view);
     show_fixture_mine(&mut simulation, first.entity, baseline.clone());
@@ -1307,6 +1759,9 @@ fn observer_terminal_rides_the_destroy_and_replacement_stays_silent() {
             terminal_acked: false,
             terminal_submitted_at: None,
             terminal_noack_at: 0,
+            notice_position_bits: [0; 3],
+            notice_team: 0,
+            notice_definition: 0,
         },
     );
     simulation.fixture_deploy_mine(id, [2.0, 0.0, 0.0], 122);
@@ -1388,6 +1843,9 @@ fn unacknowledged_mine_terminal_expires_within_the_bounded_window() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     delivery.mine_seen.insert(actor.entity, view);
     show_fixture_mine(&mut simulation, actor.entity, baseline.clone());
@@ -1472,6 +1930,9 @@ fn retired_mine_scene_receipts_do_not_advance_reused_wire_stream() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     let new = MineView {
         generation: bevy_ecs::entity::Entity::from_raw(2),
@@ -1921,6 +2382,9 @@ fn observer_clean_frames_skip_until_actor_identities_move() {
         terminal_acked: false,
         terminal_submitted_at: None,
         terminal_noack_at: 0,
+        notice_position_bits: [0; 3],
+        notice_team: 0,
+        notice_definition: 0,
     };
     world.mine_seen.insert(0xc018_0001, view);
     world.created.insert(0xa000_0303);

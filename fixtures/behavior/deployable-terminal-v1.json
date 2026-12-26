@@ -1,7 +1,7 @@
 {
-  "version": 4,
+  "version": 6,
   "notes": [
-    "Terminal-event delivery contract for room deployable actors (T-0035).",
+ "Terminal-event delivery contract for room deployable actors.",
     "Numbers: the presenter end-state variables and the pack entity are from",
     "the prepared 104319 pack (the Venom Mine definition graph 0x0057 bound",
     "to entity 0x0400...00AE; 0x09BB is Junkrat's trap copy):",
@@ -24,7 +24,18 @@
     "deploy and never clears it; the owner's terminal presentation copy",
     "flips that latch true -> false (instance scope), proven as a delta",
     "differential (LATCH_DIFFERENTIAL) and by presence in the delivered idle",
-    "baseline on both terminal kinds. Observers, gameplay and effects keep"
+    "baseline on both terminal kinds. Observers, gameplay and effects keep",
+    "the latch held.",
+    "Carrier (version 5): the owner's terminal projection rides the standard",
+    "acknowledged observer delta (resend-eligible, framed on the room grid)",
+    "on the retirement pass itself, so the authored actions replay at the",
+    "event; the display hold and the 1504/3008 ms release bounds are",
+    "unchanged. A viewer whose stream cannot carry the delta yet keeps the",
+    "snapshot parked for the late pass, which frames the same delta form.",
+    "Lifetime (version 6): each owner-only notice host is resolved from",
+    "unique catalog role evidence (never an environment switch), owns its",
+    "identity until its own acknowledged or capped cleanup, and concurrent",
+    "hosts are bounded with a fall back to the held display window."
   ],
   "end_variables": {
     "triggered": 2016,

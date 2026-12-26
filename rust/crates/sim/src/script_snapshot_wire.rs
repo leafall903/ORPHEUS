@@ -448,7 +448,7 @@ impl ProjectedSnapshot {
         merged
     }
 
-    /// T-0035 phase 18: the terminal presentation copy retires the actor's
+    ///: the terminal presentation copy retires the actor's
     /// active visual states — every state whose class carries a verified
     /// state-exit codec (the author's `stec` activation record: the exit
     /// payload the client consumes once when the state ends) and every
@@ -1125,7 +1125,7 @@ pub struct StaticSceneBaseline {
 }
 
 impl StaticSceneBaseline {
-    /// T-0034 phase 18 diagnostic copy: see
+    ///diagnostic copy: see
     /// [`ProjectedSnapshot::with_declared_variable`].
     pub(crate) fn with_declared_variable(
         &self,
@@ -1143,7 +1143,7 @@ impl StaticSceneBaseline {
 }
 
 impl ProjectedSnapshot {
-    /// T-0034 phase 18 diagnostic copy: where any projected instance's own
+    ///diagnostic copy: where any projected instance's own
     /// graph declares `variable` in `sync_vars` — instance scope fills
     /// exactly those instances lacking it, entity scope fills the
     /// snapshot's entity table once — with `value`. The source projection
@@ -1186,7 +1186,7 @@ impl ProjectedSnapshot {
         copy
     }
 
-    /// T-0035 phase 23 diagnostic copy: clear the author's deployment
+    ///diagnostic copy: clear the author's deployment
     /// latch — the var the definition graph's entry sets `true` when the
     /// actor deploys (Venom Mine: graph 0x0057 SetVar @32, instance scope,
     /// and the presenter's stack push @15) — on the terminal presentation

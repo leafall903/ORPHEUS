@@ -12,11 +12,27 @@ impl WorldDelivery {
         }
         for &index in indexes {
             let record = &self.queued[index];
-            if let Delivery::SceneScript { last } | Delivery::MineScene { last, .. } =
-                record.delivery
+            if let Delivery::SceneScript { last }
+            | Delivery::MineScene { last, .. }
+            | Delivery::MineNotice { last, .. } = record.delivery
             {
-                if let Some(stream) = self.scene_views.get_mut(&record.update.entity) {
-                    stream.sent(last);
+                if last != 0 {
+                    if let Some(stream) = self.scene_views.get_mut(&record.update.entity) {
+                        stream.sent(last);
+                    }
+                }
+            }
+            if let Delivery::MineNotice { .. } = record.delivery {
+                if let Some(notice) = self
+                    .mine_notices
+                    .iter_mut()
+                    .find(|notice| notice.wire == record.update.entity)
+                {
+                    notice.create_sent |=
+                        matches!(record.update.operation, Some(Operation::Create(_)));
+                    notice.destroy_sent |=
+                        matches!(record.update.operation, Some(Operation::Destroy));
+                    notice.records_in_flight = notice.records_in_flight.saturating_add(1);
                 }
             }
             if let Delivery::MineActor {

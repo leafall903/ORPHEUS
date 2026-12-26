@@ -4,74 +4,34 @@
 //! end-callout projection riding the entity's last record, and the bare
 //! `Destroy` fallback all live here.
 
+use super::MINE_NOTICE_MAX_CONCURRENT;
 use super::*;
 
 /// Minimum simulation time (milliseconds) the owner's stream holds the
 /// terminal projection before its `Destroy`, counted from the first
-/// submission, whatever the acknowledgement does.
+/// submission, whatever the acknowledgement does. A notice host with
+/// unique catalog evidence takes the passive state over instead, and the
+/// hold is skipped for that owner's acknowledged terminal.
 pub(in crate::game_replication) const MINE_TERMINAL_DISPLAY_MS: u64 = 1500;
 /// Independent no-acknowledgement bound (simulation milliseconds): an
-/// unacknowledged terminal expires here and the no-acknowledgement bound
-/// below; the display hold itself is resolved through `display_ms` so the
-/// phase-20 diagnostic can zero it.
+/// unacknowledged terminal expires here regardless of the display hold.
 pub(in crate::game_replication) const MINE_TERMINAL_NOACK_MS: u64 = 3000;
 
-/// The author's deployment latch of the Venom Mine definition graph
-/// (T-0035 phase 23): graph 0x0057 Entry @0 runs SetVar @32 writing
-/// `true` into dynamic var 1859 (instance scope, sync-declared in the
-/// graph's variable table), and the presenter never clears it — it marks
-/// "deployed" for the held-item cosmetic. The owner's terminal
-/// presentation copy flips this latch to `false` (see
+/// The room frame grid the authored callout stamps use; terminal deltas are
+/// framed on it (same grid the display hold and its release rounding obey).
+const MINE_TERMINAL_FRAME_GRID_MS: u32 = 16;
+
+/// The author's deployment latch of the Venom Mine definition graph:
+/// graph 0x0057 Entry @0 runs SetVar @32 writing `true` into dynamic var
+/// 1859 (instance scope, sync-declared in the graph's variable table), and
+/// the presenter never clears it ? it marks "deployed" for the held-item
+/// cosmetic. The owner's terminal presentation copy flips this latch to
+/// `false` (see
 /// [`crate::script_snapshot_wire::ProjectedSnapshot::with_deployment_latch_cleared`]);
 /// gameplay, callouts and the observer copy are untouched.
 const MINE_DEPLOYMENT_LATCH: u32 = 1859;
 
-/// T-0035 phase 20 diagnostic (server-stand only): zero (or any explicit
-/// value of) `ORPHEUS_MINE_TERMINAL_DISPLAY_MS` replaces the accepted
-/// production default [`MINE_TERMINAL_DISPLAY_MS`] for this process, read
-/// once. The diagnostic stand sets it to zero to retire the actor on the
-/// pass after the terminal acknowledgement while keeping the 3 s
-/// no-acknowledgement fallback and every projection behaviour.
-static MINE_TERMINAL_DISPLAY_OVERRIDE: std::sync::atomic::AtomicU64 =
-    std::sync::atomic::AtomicU64::new(u64::MAX);
-
-pub(in crate::game_replication) fn mine_terminal_display_ms() -> u64 {
-    static DIAGNOSTIC: std::sync::OnceLock<Option<u64>> = std::sync::OnceLock::new();
-    let diagnostic = *DIAGNOSTIC.get_or_init(|| {
-        let parsed = parse_mine_terminal_display(
-            std::env::var("ORPHEUS_MINE_TERMINAL_DISPLAY_MS").ok(),
-        );
-        if let Some(ms) = parsed {
-            orpheus_core::log_info!(
-                "mine",
-                "diagnostic display hold override active: {ms} ms (ORPHEUS_MINE_TERMINAL_DISPLAY_MS)"
-            );
-        }
-        parsed
-    });
-    let override_ms = MINE_TERMINAL_DISPLAY_OVERRIDE.load(std::sync::atomic::Ordering::Relaxed);
-    if override_ms != u64::MAX {
-        return override_ms;
-    }
-    diagnostic.unwrap_or(MINE_TERMINAL_DISPLAY_MS)
-}
-
-/// The diagnostic value accepted by [`mine_terminal_display_ms`]: a plain
-/// unsigned-integer milliseconds value; anything else is ignored.
-fn parse_mine_terminal_display(raw: Option<String>) -> Option<u64> {
-    raw?.trim().parse::<u64>().ok()
-}
-
 impl WorldDelivery {
-    /// T-0035 phase 20 diagnostic hook: install (or with `u64::MAX`
-    /// restore) the display-hold override for this process. Test-only; the
-    /// server stand uses the `ORPHEUS_MINE_TERMINAL_DISPLAY_MS` environment
-    /// variable read once per process in [`mine_terminal_display_ms`].
-    #[cfg(test)]
-    pub(in crate::game_replication) fn set_mine_terminal_display_override(override_ms: u64) {
-        MINE_TERMINAL_DISPLAY_OVERRIDE.store(override_ms, std::sync::atomic::Ordering::Relaxed);
-    }
-
     /// The actor's `Destroy` record, shared by the immediate and the
     /// terminal-acknowledged retirement paths.
     pub(in crate::game_replication) fn push_mine_destroy(
@@ -85,8 +45,8 @@ impl WorldDelivery {
         ) {
             // The terminal never reached the viewer (the no-acknowledgement
             // bound expired with the delta still unacknowledged, or the
-            // baseline never landed): re-frame the same delta — same
-            // authored callout serials, resend-eligible semantics — one
+            // baseline never landed): re-frame the same delta ? same
+            // authored callout serials, resend-eligible semantics ? one
             // last time beside the `Destroy`. An acknowledged terminal is
             // never repeated: its callouts already executed client-side.
             let again = encoder.and_then(|encoder| {
@@ -152,10 +112,60 @@ impl WorldDelivery {
         self.scene_views.remove(&view.wire);
         self.created.remove(&view.wire);
         self.mine_end_projection.remove(&view.wire);
+        self.mine_notice_projection.remove(&view.wire);
         if view.create_sent {
             self.mine_retiring.insert(view.wire, view);
             self.push_mine_destroy(view, None);
         }
+    }
+
+    /// Submit the owner's terminal projection as the standard acknowledged
+    /// observer delta (resend-eligible until the client answers). Returns
+    /// whether the delta rode out; a stream without an acknowledged base
+    /// cannot carry it, and the caller parks the snapshot for the late pass.
+    pub(in crate::game_replication) fn submit_mine_terminal_delta(
+        &mut self,
+        view: MineView,
+        snapshot: &crate::script_snapshot_wire::ProjectedSnapshot,
+        encoder: &SnapshotEncoder<'_>,
+    ) -> io::Result<bool> {
+        let Some(stream) = self.scene_views.get_mut(&view.wire) else {
+            return Ok(false);
+        };
+        if stream.base().is_none() {
+            return Ok(false);
+        }
+        let Some(chunk) = encoder
+            .queue_delta(
+                stream,
+                snapshot,
+                crate::script_stream::DeltaKind::Observer { resend: true },
+                MINE_TERMINAL_FRAME_GRID_MS,
+            )
+            .ok()
+            .flatten()
+        else {
+            // No observable delta (nothing declared moved, no callouts):
+            // fall back to the full rebase so the terminal projection still
+            // precedes the withheld `Destroy` (phase-18 contract). A real
+            // pack always carries its authored end chain, so it rides the
+            // delta above; the fallback only covers callout-free graphs.
+            return self
+                .present_mine_terminal(view, snapshot, encoder)
+                .map(|()| true);
+        };
+        ensure_script_chunk_fits(
+            &chunk.update,
+            "mine terminal delta exceeds the datagram budget",
+        )?;
+        self.push(Record {
+            update: chunk.update,
+            delivery: Delivery::MineScene {
+                view,
+                last: chunk.last,
+            },
+        });
+        Ok(true)
     }
 
     /// Sync the deployable actors of one room tick: creations, baselines,
@@ -174,34 +184,80 @@ impl WorldDelivery {
         // The `Destroy` behind a terminal projection releases under two
         // independent conditions: the projection was acknowledged AND it
         // has ridden the stream for at least `mine_terminal_display_ms()`
-        // since its first submission (the accepted 1500 ms default; the
-        // phase-20 diagnostic may replace it); or the independent
-        // no-acknowledgement bound `MINE_TERMINAL_NOACK_MS` (counted from
-        // the first pass that saw the retirement) expired. Game removal is
-        // immediate either way: only the owner's notice display is held.
+        // since its first submission (the accepted 1500 ms display window,
+        // counted only while the terminal projection is the owner's whole
+        // notice); or the independent no-acknowledgement bound
+        // `MINE_TERMINAL_NOACK_MS` (counted from the first pass that saw
+        // the retirement) expired. Game removal is immediate either way:
+        // only the owner's notice display is held.
         let scripts = simulation.script_graphs_and_codecs();
         let encoder = scripts
             .as_ref()
             .map(|(graphs, codecs)| SnapshotEncoder::new(graphs, codecs));
+        let graphs_for_notice = scripts.map(|(graphs, _)| graphs);
+        let mut notice_slots = MINE_NOTICE_MAX_CONCURRENT.saturating_sub(self.mine_notices.len());
         let due: Vec<_> = self
             .mine_retiring
             .values()
-            .copied()
             .filter(|view| {
+                let notice_ready = self.mine_notice_projection.contains_key(&view.wire)
+                    && graphs_for_notice.is_some_and(|graphs| {
+                        graphs
+                            .notice_host_definition(view.notice_definition)
+                            .is_some()
+                    });
                 view.terminal_pending
                     && (view.terminal_acked
-                        && view.terminal_submitted_at.is_some_and(|at| {
-                            clock_ms.saturating_sub(at) >= mine_terminal_display_ms()
-                        })
+                        && (
+                            // The parked passive snapshot for this very
+                            // wire means the notice host will present it ?
+                            // release the model on the acknowledgement
+                            // instead of counting the display window, as
+                            // long as a concurrent-notice slot is free;
+                            // otherwise the held presentation keeps its
+                            // window (bounded overlap, nothing overwritten).
+                            // The no-acknowledgement bound expires
+                            // unacknowledged terminals either way.
+                            notice_ready && {
+                                let free = notice_slots > 0;
+                                notice_slots -= usize::from(free);
+                                free
+                            } || view.terminal_submitted_at.is_some_and(|at| {
+                                clock_ms.saturating_sub(at) >= MINE_TERMINAL_DISPLAY_MS
+                            })
+                        )
                         || clock_ms >= view.terminal_noack_at)
             })
+            .copied()
             .collect();
         for mut view in due {
             view.terminal_pending = false;
             view.terminal_acked = false;
+            let passive = view
+                .owner_view
+                .then(|| self.mine_notice_projection.remove(&view.wire))
+                .flatten();
             self.mine_retiring.insert(view.wire, view);
             self.push_mine_destroy(view, encoder.as_ref());
+            if let (Some(passive), Some(host)) = (
+                passive,
+                graphs_for_notice
+                    .and_then(|graphs| graphs.notice_host_definition(view.notice_definition)),
+            ) {
+                let position = view
+                    .notice_position_bits
+                    .map(|bits| f32::from_bits(bits) as f64);
+                self.publish_mine_notice(
+                    host,
+                    position,
+                    view.notice_team,
+                    &passive,
+                    encoder.as_ref(),
+                    clock_ms,
+                )?;
+            }
         }
+        self.expire_mine_notices(clock_ms);
         let gone: Vec<_> = self
             .mine_seen
             .values()
@@ -251,6 +307,25 @@ impl WorldDelivery {
                 outcome.end.variable,
                 crate::script_wire::Value::Bool(true),
             );
+            // The owner's passive terminal state (flag, latch, ended
+            // visual states ? no authored callouts) is parked for the
+            // notice host, which presents it as a plain full projection,
+            // when the catalog resolves exactly one. A replacement
+            // retires bare and never reaches this branch, so it never
+            // spawns a helper.
+            if view.owner_view
+                && graphs
+                    .notice_host_definition(view.notice_definition)
+                    .is_some()
+            {
+                let passive = patched
+                    .snapshot
+                    .clone()
+                    .with_deployment_latch_cleared(MINE_DEPLOYMENT_LATCH)
+                    .for_scene_entity(view.wire)
+                    .with_visual_states_ended(graphs, codecs);
+                self.mine_notice_projection.insert(view.wire, passive);
+            }
             // The authored end chain ran at recording time; merge its
             // callouts into this viewer's terminal snapshot. The delta
             // carrier selects them by their authored serials against the
@@ -259,7 +334,7 @@ impl WorldDelivery {
             // flag delta, and a viewer whose baseline has not been
             // acknowledged parks the snapshot for the late pass below.
             let merged = {
-                // T-0035 phase 23 (owner presentation only): clear the
+                //(owner presentation only): clear the
                 // author's deployment latch on the terminal copy so the
                 // client leaves the deployed-idle presentation at the
                 // event; observers keep the latch exactly as before.
@@ -292,8 +367,16 @@ impl WorldDelivery {
             // displaying) and gets the bare `Destroy`.
 
             if view.owner_view {
-                self.present_mine_terminal(view, &merged, encoder)?;
-                self.mine_end_projection.insert(view.wire, merged);
+                // The projection rides the acknowledged scene delta (the
+                // same carrier the late pass and the scene-script channel
+                // use): authored actions replay at the retirement event,
+                // and the withheld `Destroy` still obeys the display
+                // window below. A viewer whose stream cannot take the
+                // delta yet keeps the snapshot parked for the late pass.
+                let submitted = self.submit_mine_terminal_delta(view, &merged, encoder)?;
+                if !submitted {
+                    self.mine_end_projection.insert(view.wire, merged);
+                }
                 view.terminal_pending = true;
                 view.terminal_acked = false;
                 view.terminal_submitted_at = submitted.then_some(clock_ms);
@@ -326,7 +409,7 @@ impl WorldDelivery {
             };
             // A viewer with an acknowledged baseline may already have had
             // its watermark cleared by that ack (`awaiting_owner_startup`:
-            // acknowledged traffic, no current base) — that viewer is owed
+            // acknowledged traffic, no current base) ? that viewer is owed
             // the projection right now. Only a viewer that never received
             // any baseline at all is skipped here.
             if stream.base().is_none() && !stream.awaiting_owner_startup() {
@@ -343,7 +426,7 @@ impl WorldDelivery {
                         stream,
                         &snapshot,
                         crate::script_stream::DeltaKind::Observer { resend: true },
-                        16, // the room frame grid the authored callout stamps use
+                        MINE_TERMINAL_FRAME_GRID_MS,
                     )
                     .ok()
                     .flatten()
@@ -380,7 +463,7 @@ impl WorldDelivery {
                     if let Some(baseline) = simulation.mine_baseline(mine.entity).as_deref() {
                         if let Some((graphs, codecs)) = simulation.script_graphs_and_codecs() {
                             let encoder = SnapshotEncoder::new(graphs, codecs);
-                            // Every viewer — the thrower included — receives
+                            // Every viewer ? the thrower included ? receives
                             // the untouched shared frozen baseline: end states
                             // ride only the terminal projection, at the event.
                             self.present_mine_baseline(view, baseline, &encoder)?;
@@ -429,6 +512,10 @@ impl WorldDelivery {
                 terminal_acked: false,
                 terminal_submitted_at: None,
                 terminal_noack_at: 0,
+                notice_position_bits: mine.position.map(|axis| (axis as f32).to_bits()),
+                notice_team: crate::match_scene::team_bit(mine.team)
+                    .map_err(|error| invalid(error.to_string()))?,
+                notice_definition: mine.definition,
             };
             let team = crate::match_scene::team_bit(mine.team)
                 .map_err(|error| invalid(error.to_string()))?;
@@ -494,14 +581,4 @@ impl WorldDelivery {
             .retain(|actor, _| live.contains(actor));
         Ok(())
     }
-}
-#[cfg(test)]
-#[test]
-fn mine_terminal_display_parses_unsigned_integers() {
-    assert_eq!(parse_mine_terminal_display(Some("0".to_owned())), Some(0));
-    assert_eq!(
-        parse_mine_terminal_display(Some("1500".to_owned())),
-        Some(1500)
-    );
-    assert_eq!(parse_mine_terminal_display(None), None);
 }

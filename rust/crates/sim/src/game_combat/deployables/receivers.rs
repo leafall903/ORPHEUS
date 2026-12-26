@@ -10,13 +10,13 @@ use crate::{
 type Vec3 = [f64; 3];
 
 #[derive(Debug)]
-pub(in crate::game_combat) struct ReceiverShape {
-    pub(super) policy: RaycastReceiver,
+pub(crate) struct ReceiverShape {
+    pub(crate) policy: RaycastReceiver,
     triangles: TriangleIndex,
 }
 
 impl ReceiverShape {
-    pub(super) fn from_definition(graphs: &GraphStore, definition: u64) -> Option<Arc<Self>> {
+    pub(crate) fn from_definition(graphs: &GraphStore, definition: u64) -> Option<Arc<Self>> {
         Self::new(graphs.raycast_receiver(definition)?.clone()).map(Arc::new)
     }
 
@@ -30,7 +30,9 @@ impl ReceiverShape {
         Some(Self { policy, triangles })
     }
 
-    pub(in crate::game_combat) fn local_bounds(&self) -> Option<([f64; 3], [f64; 3])> {
+    /// Axis-aligned bounds of the receiver mesh in model space (upstream
+    /// `local_bounds` ported to the relocated module for `debug_snapshot`).
+    pub(crate) fn local_bounds(&self) -> Option<([f64; 3], [f64; 3])> {
         let mut iter = self.policy.triangles.iter().flat_map(|tri| tri.iter());
         let first = *iter.next()?;
         let mut min = first;
@@ -46,7 +48,7 @@ impl ReceiverShape {
 
     /// Return the actual surface intersection. Team eligibility and response
     /// policy belong to the caller; a pass-through query may use the same mesh.
-    pub(super) fn cast(
+    pub(crate) fn cast(
         &self,
         position: Vec3,
         yaw: i32,
@@ -92,13 +94,128 @@ fn basis(yaw: i32, pitch: i32) -> [Vec3; 3] {
     ]
 }
 
-pub(super) fn attached_origin(position: Vec3, yaw: i32, offset: Vec3) -> Vec3 {
+pub(crate) fn attached_origin(position: Vec3, yaw: i32, offset: Vec3) -> Vec3 {
     // Create transmits the attachment's offset in the parent's model space.
     // The parent body root uses yaw; the receiver keeps its own script pitch.
     let [right, up, forward] = basis(yaw, 0);
     std::array::from_fn(|axis| {
         position[axis] + right[axis] * offset[0] + up[axis] * offset[1] + forward[axis] * offset[2]
     })
+}
+
+impl ReceiverShape {
+    /// Nearest world-space surface point and its distance to `point`.
+    pub(crate) fn nearest_surface(
+        &self,
+        position: Vec3,
+        yaw: i32,
+        pitch: i32,
+        point: Vec3,
+    ) -> Option<(f64, Vec3)> {
+        if !point.into_iter().all(f64::is_finite) {
+            return None;
+        }
+        let basis = basis(yaw, pitch);
+        let dot = |a: Vec3, b: Vec3| a.iter().zip(b).map(|(a, b)| a * b).sum();
+        let offset = std::array::from_fn(|axis| point[axis] - position[axis]);
+        let local = basis.map(|axis| dot(offset, axis));
+        let unproject = |local: Vec3| {
+            std::array::from_fn(|axis| {
+                position[axis]
+                    + local[0] * basis[0][axis]
+                    + local[1] * basis[1][axis]
+                    + local[2] * basis[2][axis]
+            })
+        };
+        let mut best: Option<(f64, Vec3)> = None;
+        for triangle in &self.policy.triangles {
+            let (distance, closest) = point_triangle_distance(&local, triangle);
+            if best.is_none_or(|(previous, _)| distance < previous) {
+                best = Some((distance, unproject(closest)));
+            }
+        }
+        best
+    }
+}
+
+/// Exact distance from a point to a triangle, with the closest surface point
+/// (Ericson, *Real-Time Collision Detection*, ?5.1.5).
+fn point_triangle_distance(point: &Vec3, triangle: &[Vec3; 3]) -> (f64, Vec3) {
+    let sub = |a: &[f64; 3], b: &[f64; 3]| std::array::from_fn(|axis| a[axis] - b[axis]);
+    let dot = |a: &[f64; 3], b: &[f64; 3]| a.iter().zip(b).map(|(a, b)| a * b).sum::<f64>();
+    let cross = |a: &[f64; 3], b: &[f64; 3]| {
+        [
+            a[1] * b[2] - a[2] * b[1],
+            a[2] * b[0] - a[0] * b[2],
+            a[0] * b[1] - a[1] * b[0],
+        ]
+    };
+    let add = |a: &[f64; 3], b: &[f64; 3]| std::array::from_fn(|axis| a[axis] + b[axis]);
+    let scale = |a: &[f64; 3], k: f64| std::array::from_fn(|axis| a[axis] * k);
+    let len = |a: &[f64; 3]| dot(a, a).sqrt();
+    // Vertices relative to the query point.
+    let [va, vb, vc] = [
+        sub(&triangle[0], point),
+        sub(&triangle[1], point),
+        sub(&triangle[2], point),
+    ];
+    let edge_ab = sub(&vb, &va);
+    let edge_ac = sub(&vc, &va);
+    let normal = cross(&edge_ab, &edge_ac);
+    let area = dot(&normal, &normal);
+    if area <= f64::EPSILON {
+        let nearest = [va, vb, vc]
+            .into_iter()
+            .min_by(|left, right| {
+                dot(left, left)
+                    .partial_cmp(&dot(right, right))
+                    .unwrap_or(core::cmp::Ordering::Equal)
+            })
+            .unwrap_or(va);
+        return (len(&nearest), add(point, &nearest));
+    }
+    // Region A: Voronoi around vertex v0.
+    let d1 = dot(&edge_ab, &va);
+    let d2 = dot(&edge_ac, &va);
+    if d1 <= 0.0 && d2 <= 0.0 {
+        return (len(&va), add(point, &va));
+    }
+    // Region B.
+    let d3 = dot(&edge_ab, &vb);
+    let d4 = dot(&edge_ac, &vb);
+    if d3 >= 0.0 && d4 <= d3 {
+        return (len(&vb), add(point, &vb));
+    }
+    // Region C.
+    let d5 = dot(&edge_ab, &vc);
+    let d6 = dot(&edge_ac, &vc);
+    if d6 >= 0.0 && d5 <= d6 {
+        return (len(&vc), add(point, &vc));
+    }
+    // Region AB / AC / BC.
+    let vn = d3 * d2 - d1 * d4;
+    if vn <= 0.0 && d1 <= 0.0 && d3 >= 0.0 {
+        let t = d1 / (d1 - d3);
+        let closest = add(&va, &scale(&edge_ab, t));
+        return (len(&closest), add(point, &closest));
+    }
+    let vn2 = d5 * d4 - d3 * d6;
+    if vn2 <= 0.0 && d4 <= d6 {
+        let t = d4 / (d4 - d6);
+        let closest = add(&va, &scale(&edge_ac, t));
+        return (len(&closest), add(point, &closest));
+    }
+    let vn3 = d1 * d6 - d5 * d2;
+    if vn3 <= 0.0 && d5 - d1 >= 0.0 {
+        let t = (d5 - d1) / ((d5 - d1) + (d2 - d6));
+        let closest = std::array::from_fn(|axis| vc[axis] + (vb[axis] - vc[axis]) * t);
+        return (len(&closest), add(point, &closest));
+    }
+    // Inside the face: project onto the plane.
+    let distance = dot(&normal, &va).abs() / area.sqrt();
+    let projected =
+        std::array::from_fn(|axis| va[axis] - normal[axis] * (dot(&normal, &va) / area));
+    (distance, add(point, &projected))
 }
 
 #[cfg(test)]
@@ -170,7 +287,9 @@ mod tests {
 
     #[test]
     fn room_receivers_keep_surface_shape_across_health_and_lifetime() {
-        use crate::{game_combat::RoomSimulation, game_projectiles::ImpactSpawn, vitals::Vitals};
+        use crate::game_combat::RoomSimulation;
+        use crate::game_projectiles::ImpactSpawn;
+        use crate::vitals::Vitals;
         let fixture = fixture();
         let policy = json!({"model":"000000007101.00C","resource":"000000007102.098",
             "triangles":fixture["panel"],"default_flags":7});

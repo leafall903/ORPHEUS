@@ -497,6 +497,7 @@ impl GraphStore {
             )?,
             enemies: bundle.junkenstein.validate()?,
             missing: bundle.missing,
+            notice_hosts: OnceLock::new(),
         })))
     }
 
