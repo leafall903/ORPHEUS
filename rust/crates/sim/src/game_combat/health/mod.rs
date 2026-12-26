@@ -902,7 +902,28 @@ impl RoomSimulation {
                 };
                 if triggered_freeze {
                     let freeze_ticks = secs_to_ticks(stun_secs.unwrap_or(1.3));
-                    self.apply_actor_stun(target_wire, tick, freeze_ticks);
+                    let freeze_graph_id = graph
+                        .nodes
+                        .iter()
+                        .find(|n| n.class == "STUStatescriptActionPlayScript")
+                        .and_then(|n| {
+                            crate::script_graph::asset_guid(&n.fields["m_graph"]["m_graph"])
+                                .or_else(|| crate::script_graph::asset_guid(&n.fields["m_graph"]))
+                        })
+                        .and_then(|guid| self.config().status_scripts.graph_for(guid))
+                        .unwrap_or(graph_id);
+                    if self.hold_actor(target_wire, tick, freeze_ticks, Control::Stun) {
+                        self.attach_control_script(
+                            target_wire,
+                            Some(freeze_graph_id),
+                            source_wire,
+                            Control::Stun,
+                            tick,
+                            freeze_ticks,
+                        );
+                    } else {
+                        self.apply_actor_stun(target_wire, tick, freeze_ticks);
+                    }
                     self.emit_status_vfx_feedback(source_wire, target_wire);
                     self.award_retail_score_event(
                         source_wire,
@@ -917,6 +938,14 @@ impl RoomSimulation {
                             Self::sim_now_secs(tick),
                         );
                     }
+                } else {
+                    self.attach_timed_recipient_effect(
+                        source_wire,
+                        target_wire,
+                        effect_guid,
+                        tick,
+                        62,
+                    );
                 }
             }
             return;

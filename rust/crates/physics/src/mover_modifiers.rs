@@ -329,13 +329,15 @@ impl ActiveModifiers {
         vel_zero || throttles_zero
     }
 
-    pub fn throttles(&self, right: f64, forward: f64) -> (f64, f64) {
-        if self
-            .scalars
+    pub fn input_disabled(&self) -> bool {
+        self.scalars
             .iter()
             .any(|(_, modifier)| modifier.index == INPUT_ENABLE_SLOT)
             && self.intent(INPUT_ENABLE_SLOT, 1.0) <= 0.5
-        {
+    }
+
+    pub fn throttles(&self, right: f64, forward: f64) -> (f64, f64) {
+        if self.input_disabled() {
             return (0.0, 0.0);
         }
         if !self

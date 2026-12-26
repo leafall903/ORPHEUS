@@ -887,15 +887,17 @@ impl WorldDelivery {
                     impact,
                     point,
                     authoritative_explosion,
+                    impact_count,
                 } => {
                     let travelled = (travelled / TICK_PERIOD.as_secs_f64()).ceil() as u32;
-                    projectiles.flight_ended_at_with_explosion(
+                    projectiles.flight_ended_at_with_explosion_and_impacts(
                         token,
                         travelled,
                         tick,
                         impact,
                         point.map(|point| point.map(|axis| axis as f32)),
                         authoritative_explosion,
+                        impact_count,
                     );
                 }
                 FlightOutcome::Failed(token) => projectiles.cancel(token, &mut deliveries),
@@ -1099,10 +1101,10 @@ impl WorldDelivery {
                 .runtime
                 .as_deref()
                 .filter(|runtime| runtime.has_deadeye())
-                .map(|_| state.team)
+                .map(|_| (state.team, state.id.entity))
         });
-        if let Some(team) = needs_deadeye {
-            if let Ok(deadeye) = scene.deadeye_scene(team) {
+        if let Some((team, body_entity)) = needs_deadeye {
+            if let Ok(deadeye) = scene.deadeye_scene_for(team, Some(body_entity)) {
                 if let Some(runtime) = scene
                     .simulation_mut()
                     .player_body_mut(id)

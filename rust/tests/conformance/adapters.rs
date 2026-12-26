@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::io::{BufRead, BufReader};
 use std::net::{SocketAddrV4, TcpListener, UdpSocket};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -50,6 +50,9 @@ pub struct SpawnOptions {
 pub struct ManagedServer {
     pub endpoints: ServerEndpoints,
     child: Child,
+    // Keep the server's stdin open. The test harness itself may run without an
+    // interactive stdin, and ORPHEUS treats EOF as a request to stop serving.
+    _stdin: Option<ChildStdin>,
     _data_dir: TempDir,
     logs: Arc<Mutex<VecDeque<String>>>,
 }
@@ -131,10 +134,13 @@ impl ManagedServer {
             }
         };
 
-        cmd.stdout(Stdio::piped()).stderr(Stdio::piped());
+        cmd.stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
         let mut child = cmd
             .spawn()
             .map_err(|e| format!("spawn {}: {e}", kind.display_name()))?;
+        let stdin = child.stdin.take();
 
         let logs = Arc::new(Mutex::new(VecDeque::with_capacity(200)));
         if let Some(stdout) = child.stdout.take() {
@@ -167,6 +173,7 @@ impl ManagedServer {
                 runtime_dir: runtime_dir.to_path_buf(),
             },
             child,
+            _stdin: stdin,
             _data_dir: data_dir,
             logs,
         })

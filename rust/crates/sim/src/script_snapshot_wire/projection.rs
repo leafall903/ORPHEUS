@@ -99,6 +99,14 @@ impl<'a> SnapshotEncoder<'a> {
         self.project_with_exclusions(snapshot, view, None, None, None)
     }
 
+    pub fn project_owner_selected(
+        &self,
+        snapshot: &Snapshot,
+        selected: &[u16],
+    ) -> Result<ProjectedSnapshot, SnapshotError> {
+        self.project_with_exclusions(snapshot, View::Owner, None, Some(selected), None)
+    }
+
     pub(crate) fn project_observer_instance(
         &self,
         snapshot: &Snapshot,

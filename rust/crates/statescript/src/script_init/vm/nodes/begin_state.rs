@@ -794,6 +794,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 }
             }
             "STU_431F3FCC"
+                if !node.server_only
+                    && !field(&node.fields, "m_3273B2AB").is_null()
+                    && !field(&node.fields, "m_A76A8CF6").is_null()
+                    && !field(&node.fields, "m_targets").is_null()
+                    && node.field("m_params[0].m_B5051BCE").is_some()
+                    && node.field("m_targets.$").and_then(|v| v.as_str())
+                        != Some("STU_B3E67A36") =>
+            {
+                StateKind::DeadeyeEffects
+            }
+            "STU_431F3FCC"
                 if registration.shape(
                     node.field("m_A76A8CF6.m_A76A8CF6")
                         .and_then(asset_guid)
@@ -807,12 +818,6 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             "STU_431F3FCC" => {
                 if node.server_only {
                     StateKind::Plain
-                } else if !field(&node.fields, "m_3273B2AB").is_null()
-                    && !field(&node.fields, "m_A76A8CF6").is_null()
-                    && !field(&node.fields, "m_targets").is_null()
-                    && !field(&node.fields, "m_params").is_null()
-                {
-                    StateKind::DeadeyeEffects
                 } else if !generic_player
                     && node.is_state()
                     && node.links("m_subgraphPlug").next().is_none()
@@ -1003,6 +1008,16 @@ fn classify_generic_player_state(node: &Node) -> Option<StateKind> {
             StateKind::GenericContactSweep
         }
         "STU_23A00A53" => StateKind::Plain,
+        "STU_431F3FCC"
+            if !node.server_only
+                && !field(&node.fields, "m_3273B2AB").is_null()
+                && !field(&node.fields, "m_A76A8CF6").is_null()
+                && !field(&node.fields, "m_targets").is_null()
+                && node.field("m_params[0].m_B5051BCE").is_some()
+                && node.field("m_targets.$").and_then(|v| v.as_str()) != Some("STU_B3E67A36") =>
+        {
+            StateKind::DeadeyeEffects
+        }
         "STU_431F3FCC" => StateKind::TargetAura { effect: 0 },
         "STU_CB4905E9" => StateKind::TargetSubScript { child: None },
         "STU_A9C4FF83" => StateKind::ConstantAccel,

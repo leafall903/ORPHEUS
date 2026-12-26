@@ -4024,6 +4024,7 @@ fn projectile_flights_keep_peer_generation_and_report_terminal_outcomes() {
             impact: false,
             point: None,
             authoritative_explosion: false,
+            impact_count: 1,
         }]
             if *observed == token && (*travelled - 0.04).abs() < 1e-12
     ));
@@ -6609,6 +6610,7 @@ fn pet_and_deployable_spatial_targets_expose_absent_instead_of_unavailable_scrip
         RoomPet {
             authored_owner: None,
             owner_component: false,
+            actor_flags: 0,
             hidden_by_script: false,
             owner: 0xA000_0001,
             ecs_entity: pet_ecs,

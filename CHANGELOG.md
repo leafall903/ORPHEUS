@@ -33,6 +33,28 @@ This log records tested changes and their acceptance status. Entries are grouped
   (destroyed, triggered); the lifecycle was accepted on the original
   104319 client.
 
+## v0.2.4 (2026-12-26)
+
+### Bug Fixes / 问题修复
+- **Stage 0 live regressions & slope/tight-corner parity (`S0-01`–`S0-07`):**
+  - **Railing top-surface walking, slopes & tight corners (`S0-01`):** Tracked actually-contacted breakable manifolds and sweep hits (`active_breakable_contacts` in `contact_body.rs`) and restored `saved_budget` before re-running `move_capsule_with_blockers` *only* when a breakable was actually broken (`mover/mod.rs`, `game_bots/mod.rs`). Fixes screen/camera bouncing caused by unconditional double-solve `budget` collapse and GJK `SimplexCache` corruption on slopes and tight corners. Also advances `self.last_command` on `HullContactError`.
+  - **Cassidy Deadeye target lock (`S0-02`) & cross-entity variable reads:** Restored `StateKind::DeadeyeEffects` reachability by tightening its guard in `begin_state.rs` (excluding `STU_B3E67A36` / empty `m_params` so Reinhardt Charge `0071:24/35/94` continues routing to `TargetAura`). Included living enemy human players in `deadeye_scene_for`, and fixed `owner_entity_variable` (`owner_queries.rs`) to fall through to `frame.actor_variable` when `deadeye_scene.targets` lacks a variable (fixing Doomfist Rocket Punch `0D07` rollback on `UnavailableEntityVariable 10959`).
+  - **Reinhardt Charge wall-stop & victim `PINNED` UX (`S0-03`):** Extended `STU_FBFF5DE7` wall-slam probe distance past the actor capsule radius when `probe_dist < radius` (`kinematics_status.rs`), used `step_down` for curb checks, restored `!graphs.is_client_only_graph(request.graph)` in `owner_play_script`, and logged rolled-back status scripts via `orpheus_core::log_warn!`.
+  - **Junkrat RIP-Tire 3P camera & floor clearance (`S0-04`):** Consumed `temporary_control_camera_orbit` clearance in `temporary_control_spawn_position`, floor-clamped unattached mover-driven pets prior to `OP_CREATE`, streamed `temporary_control_movement` once created, and added `project_owner_selected` fallback for Graph 563 camera delivery.
+  - **Mei freeze VFX, Blizzard Snowball & Cryo-Freeze alignment (`S0-05`):** Excluded projectiles with termination handlers from sticky-mine handling so Mei Snowball (`0x0946`) emits `PROJECTILE_TERMINATED` (`0x059d`); wired chill recipient aura/freeze child graph; passed `actor_flags = 0` for non-hero `RoomPet`s; added `input_disabled_for_snapshot` and `is_rooted_for_snapshot` (`Slot 17..=19`) authoritative `ch3` streaming in `frame_send.rs`, eliminating the `124cm` Cryo-Freeze pushout (`B3-MEI-CC-01`: `mean=0.8cm`, `max=8.8cm`, `lag=0`).
+  - **Junkrat Frag explosion VFX (`S0-06`) & Tracer Pulse Bomb self-damage (`S0-07`):** Threaded `impact_count = terrain_rebounds + 1` through `FlightOutcome::Ended` -> `Destroy` -> `projectile_wire::release_at`/`release` and fixed `authoritative_explosion` for impact blasts; handled tri-state `m_49F60FB8` so Pulse Bomb deals full self-damage while explicit `0.0` (Junkrat) stays immune.
+- **Live L3 harness reliability:** Drained buffered packets before `start_tick` in `GameClient::pump_ticks`/`pump_ticks_pair`, switched `L3DuelSession::probe_victim_displacement` to a scoped input-driver thread so HTTP polling cannot starve 62.5 Hz charge holds, and added trajectory diagnostics on failure.
+
+### 中文更新说明（v0.2.4）
+- **完成阶段 0 全部 7 项实机回归修复与斜坡/狭小夹角弹跳修复（`S0-01`–`S0-07`）：**
+  - **栏杆顶面行走、斜坡与狭小夹角弹跳（`S0-01`）：** 在 `contact_body.rs` 中精确记录真实接触/扫掠命中的可破坏物（`active_breakable_contacts`），仅在确实打碎可破坏物时才恢复 `saved_budget` 并重算胶囊移动（`mover/mod.rs`、`game_bots/mod.rs`），彻底消除每帧无条件双重求解导致斜坡与墙角画面弹跳的问题。
+  - **麦克雷午时已到锁敌（`S0-02`）与跨实体变量读取：** 收紧 `begin_state.rs` 中 `StateKind::DeadeyeEffects` 守卫（排除 `STU_B3E67A36`/空 `m_params` 以保证大锤冲锋 `0071` 正常路由到 `TargetAura`）；`deadeye_scene_for` 纳入敌方真人玩家；修复 `owner_queries.rs` 的 `owner_entity_variable` 在 `deadeye_scene.targets` 缺失变量时错误提前返回 `None` 导致铁拳重拳 `0D07`（变量 `10959`）回滚的问题。
+  - **大锤冲锋撞墙停止与 `PINNED` 提示（`S0-03`）：** `STU_FBFF5DE7` 在 `probe_dist < radius` 时扩展至胶囊半径外探测并按 `step_down` 判定路沿；`owner_play_script` 恢复 `!graphs.is_client_only_graph`；状态脚本回滚输出 `log_warn!`。
+  - **狂鼠轮胎第三人称视角与贴地高度（`S0-04`）：** 消费 `temporary_control_camera_orbit` 清除高度、对未挂载移动宠物执行 `OP_CREATE` 前贴地修正、创建后即刻流式同步 `temporary_control_movement`，并为相机图补充 `project_owner_selected` 回退投影。
+  - **小美冰冻特效、暴风雪雪球与急冻冰箱对齐（`S0-05`）：** 含终止处理的投射物不再误走黏雷分支（雪球 `0x0946` 正确派发 `0x059d`）；完善冰冻光环与子图提取；非英雄 `RoomPet` 不再写入 `HERO_BIT`；在 `frame_send.rs` 中对 `input_disabled` / `is_rooted`（`Slot 17..=19`）下发权威 `ch3` 位置回正，将 `B3-MEI-CC-01` 实机误差从 `21.7cm/124.0cm` 降至 `0.8cm/8.8cm`（`lag=0`）。
+  - **狂鼠榴弹爆炸特效（`S0-06`）与猎空脉冲炸弹自伤（`S0-07`）：** 在弹道结束 → `Destroy` → `release_at`/`release` 全链路透传 `impact_count = terrain_rebounds + 1` 并修复 `authoritative_explosion`；按三态 `m_49F60FB8` 恢复脉冲炸弹自伤并保留狂鼠免疫。
+- **L3 实机夹具稳健性：** `pump_ticks`/`pump_ticks_pair` 开头先执行 `poll_drain()` 防止过期 `start_tick`；`probe_victim_displacement` 使用独立 `std::thread::scope` 线程发包，防止 HTTP 轮询饿死蓄力指令流。
+
 ## v0.2.3 (2026-12-24)
 
 ### Bug Fixes / 问题修复

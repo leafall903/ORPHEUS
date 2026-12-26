@@ -373,6 +373,7 @@ pub enum FlightOutcome {
         impact: bool,
         point: Option<Vec3>,
         authoritative_explosion: bool,
+        impact_count: u32,
     },
     Failed(ProjectileToken),
     /// World-contact deployment and the actor that replaces this flight.

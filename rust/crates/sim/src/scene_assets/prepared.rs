@@ -791,13 +791,22 @@ impl PreparedScene {
         &self,
         team: u8,
     ) -> Result<crate::script_player::DeadeyeScene, CombatError> {
+        self.deadeye_scene_for(team, None)
+    }
+
+    pub fn deadeye_scene_for(
+        &self,
+        team: u8,
+        exclude_entity: Option<u32>,
+    ) -> Result<crate::script_player::DeadeyeScene, CombatError> {
         let queries = BotQueries::new(
             self.map.free_for_all,
             &self.movers,
             &self.ground,
             self.contacts.as_ref(),
         );
-        let targets = self
+        let mut health_map = self.simulation.body_healths()?;
+        let mut targets: Vec<crate::script_player::DeadeyeTarget> = self
             .simulation
             .living_enemies(team)?
             .map(|(bot, health)| crate::script_player::DeadeyeTarget {
@@ -808,8 +817,39 @@ impl PreparedScene {
                 health,
             })
             .collect();
+        for (&wire, &ecs_entity) in &self.simulation.actors_index().players_by_wire {
+            if Some(wire) == exclude_entity {
+                continue;
+            }
+            let Some(player) = self
+                .simulation
+                .world
+                .get::<crate::game_combat::PlayerBodyState>(ecs_entity)
+            else {
+                continue;
+            };
+            if !player.alive() {
+                continue;
+            }
+            let hostile = self.map.free_for_all || player.team != team;
+            if !hostile {
+                continue;
+            }
+            let hp = player.vitals().map_or(0.0, |v| v.total());
+            if hp <= 0.0 {
+                continue;
+            }
+            health_map.insert(wire, hp);
+            targets.push(crate::script_player::DeadeyeTarget {
+                velocity: Some(player.mover.pose().velocity),
+                script_state: self.simulation.body_script_state(wire),
+                entity: wire,
+                pose: player.target_pose(),
+                health: hp,
+            });
+        }
         Ok(crate::script_player::DeadeyeScene {
-            health: Some(self.simulation.body_healths()?),
+            health: Some(health_map),
             targets,
             collision: Some(Arc::clone(&self.combat_rays)),
             view_subjects: self.simulation.boss_view_subjects()?,

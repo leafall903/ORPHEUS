@@ -946,6 +946,7 @@ impl GameClient {
         yaw: u16,
         pitch: i16,
     ) -> Result<(), String> {
+        let _ = self.poll_drain();
         let start_tick = self.telemetry.server_tick;
         let deadline = Instant::now() + Duration::from_millis(u64::from(ticks) * 60 + 2500);
         while self.telemetry.server_tick.saturating_sub(start_tick) < ticks
@@ -2035,6 +2036,8 @@ pub fn pump_ticks_pair(
     a_in: (u16, i8, i8, u16, i16),
     b_in: (u16, i8, i8, u16, i16),
 ) -> Result<(), String> {
+    let _ = a.poll_drain();
+    let _ = b.poll_drain();
     let a_start = a.telemetry.server_tick;
     let b_start = b.telemetry.server_tick;
     let deadline = Instant::now() + Duration::from_millis(u64::from(ticks) * 60 + 3000);

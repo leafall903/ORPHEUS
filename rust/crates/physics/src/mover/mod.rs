@@ -334,6 +334,16 @@ impl Mover {
         self.character_collision_at(frame)
     }
 
+    pub fn input_disabled_for_snapshot(&self, admitted_at: u32) -> bool {
+        let frame = self.pose.frame.unwrap_or(admitted_at).wrapping_add(1);
+        self.modifiers.at(frame).input_disabled()
+    }
+
+    pub fn is_rooted_for_snapshot(&self, admitted_at: u32) -> bool {
+        let frame = self.pose.frame.unwrap_or(admitted_at).wrapping_add(1);
+        self.modifiers.at(frame).is_rooted()
+    }
+
     fn character_collision_at(&self, frame: u32) -> bool {
         self.modifiers
             .at(frame)
@@ -482,10 +492,14 @@ impl Mover {
     /// Whether the mover currently has an active server-driven displacement,
     /// tether, or scripted velocity change.
     pub fn has_active_server_displacement(&self) -> bool {
+        let frame = self.pose.frame.unwrap_or(0);
         self.scripted_motion.is_some()
             || !self.script_velocity_changes.is_empty()
             || !self.velocity_changes.is_empty()
             || self.tether.is_some()
+            || !self.character_collision_at(frame)
+            || self.modifiers.at(frame).input_disabled()
+            || self.modifiers.at(frame).is_rooted()
     }
 
     pub fn queue_swept_displacement(
@@ -724,7 +738,10 @@ impl Mover {
                     command.yaw = yaw;
                 }
             }
-            self.step_pose(rays, command, dt, blockers)?;
+            if let Err(err) = self.step_pose(rays, command, dt, blockers) {
+                self.last_command = Some(command);
+                return Err(err);
+            }
             self.corrected_input = corrected_input;
             after_pose(self, command);
             stepped += 1;
@@ -1205,32 +1222,34 @@ impl Mover {
         } else {
             (displacement, [x, y, z])
         };
-        // Smash through contacted breakable railings during scripted dashes / high-speed knockback.
-        let movement = if drive.is_some() || x * x + z * z > 100.0 {
-            let _ = self.body.move_capsule_with_blockers(
+        let break_all = drive.is_some() || x * x + z * z > 100.0;
+        let saved_budget = self.body.budget();
+        let (mut capsule_end, mut touching, mut actor_contact) = {
+            let m = self.body.move_capsule_with_blockers(
                 displacement,
                 dt,
                 blockers.solid_walls,
                 blockers.soft_actors,
             )?;
-            let _ = self.body.break_contacted_breakables();
-            self.body.teleport(start);
-            self.body.move_capsule_with_blockers(
-                displacement,
-                dt,
-                blockers.solid_walls,
-                blockers.soft_actors,
-            )?
-        } else {
-            self.body.move_capsule_with_blockers(
-                displacement,
-                dt,
-                blockers.solid_walls,
-                blockers.soft_actors,
-            )?
+            (m.position, m.touching, m.actor_contact)
         };
-        let actor_contact = movement.actor_contact;
-        let [mut x, mut y, mut z] = clip_velocity(velocity, movement.planes).map(f64::from);
+        if self
+            .body
+            .break_contacted_breakables_matching(|n| break_all || n[1] > 0.5)
+            > 0
+        {
+            self.body.set_budget(saved_budget);
+            self.body.teleport(start);
+            let m = self.body.move_capsule_with_blockers(
+                displacement,
+                dt,
+                blockers.solid_walls,
+                blockers.soft_actors,
+            )?;
+            (capsule_end, touching, actor_contact) = (m.position, m.touching, m.actor_contact);
+        }
+        let planes = self.body.last_move_planes();
+        let [mut x, mut y, mut z] = clip_velocity(velocity, planes).map(f64::from);
         let tether_liftoff =
             grounded && limited.is_some() && y > crate::mover_kinematics::LAND_SPEED;
         if tether_liftoff {
@@ -1243,24 +1262,21 @@ impl Mover {
                 (x, y, z) = (x * factor, 0.0, z * factor);
             }
         }
-        self.posture.flags =
-            (self.posture.flags & !TOUCHING) | (u32::from(movement.touching) * TOUCHING);
+        self.posture.flags = (self.posture.flags & !TOUCHING) | (u32::from(touching) * TOUCHING);
         // Preserve wall-ride / wall-climb vertical glide when touching a wall with
         // reduced gravity so Lúcio/Genji/Hanzo are not dragged down by wall friction.
-        if !grounded && movement.touching && settings.gravity_scale <= 0.25 && y < 0.0 {
+        if !grounded && touching && settings.gravity_scale <= 0.25 && y < 0.0 {
             y = 0.0;
         }
         let active_base = *self.mover_override.as_ref().unwrap_or(&self.base);
         let lift =
             pogo(&active_base, self.posture.crouched()) as f32 + self.posture.spring_offset();
         #[cfg(any(test, feature = "inspector"))]
-        let contact_planes: Vec<[f64; 3]> = movement
-            .planes
+        let contact_planes: Vec<[f64; 3]> = planes
             .iter()
             .take(orpheus_core::motion::MAX_DEBUG_MOVER_NORMALS)
             .map(|plane| plane.normal.map(f64::from))
             .collect();
-        let mut capsule_end = movement.position;
         if drive.is_some() && displacement[1] < 0.0 {
             let [end_x, end_y, end_z] = capsule_end;
             let foot_y = f64::from(end_y - lift);

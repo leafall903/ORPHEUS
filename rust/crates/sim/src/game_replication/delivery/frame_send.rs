@@ -227,14 +227,13 @@ impl WorldDelivery {
         }
         if let (Some(sim), Some(control)) = (
             simulation.as_deref(),
-            self.temporary_control.as_ref().filter(|c| {
-                c.active && c.possession_acked && self.created.contains(&c.lease.target)
-            }),
+            self.temporary_control
+                .as_ref()
+                .filter(|c| c.active && self.created.contains(&c.lease.target)),
         ) {
             if let Some(mut pose) = sim.temporary_control_movement(control.lease.target) {
-                if pose.frame.is_some_and(|f| f > tick) {
-                    pose.frame = Some(tick);
-                }
+                let f = pose.frame.unwrap_or(tick).min(tick);
+                pose.frame = Some(f);
                 movements.push(EntityUpdate {
                     entity: control.lease.target,
                     movement: Some(pose),
@@ -243,15 +242,41 @@ impl WorldDelivery {
                 detached_priority += 1;
             }
         }
-        let owner_index = correction.map(|correction| {
-            let index = movements.len();
-            movements.push(EntityUpdate {
-                entity: correction.entity(),
-                movement: Some(correction.pose()),
-                ..EntityUpdate::default()
+        let owner_index = correction
+            .map(|correction| {
+                let index = movements.len();
+                movements.push(EntityUpdate {
+                    entity: correction.entity(),
+                    movement: Some(correction.pose()),
+                    ..EntityUpdate::default()
+                });
+                index
+            })
+            .or_else(|| {
+                if reliable_only {
+                    return None;
+                }
+                let (sim, body) = simulation.as_deref().zip(self.body)?;
+                if !self.created.contains(&body.id.entity) {
+                    return None;
+                }
+                let state = sim.player_body(body.id)?;
+                if state.mover.character_collision_for_snapshot(tick)
+                    && !state.mover.input_disabled_for_snapshot(tick)
+                    && !state.mover.is_rooted_for_snapshot(tick)
+                {
+                    return None;
+                }
+                let mut pose = state.mover.pose();
+                pose.frame = Some(pose.frame.unwrap_or(tick).min(tick));
+                let index = movements.len();
+                movements.push(EntityUpdate {
+                    entity: body.id.entity,
+                    movement: Some(pose),
+                    ..EntityUpdate::default()
+                });
+                Some(index)
             });
-            index
-        });
         let priority_movements = detached_priority + usize::from(owner_index.is_some());
         let mut queued = self.ready();
         let is_bot_chunk = |item: &Ready<'_>| {

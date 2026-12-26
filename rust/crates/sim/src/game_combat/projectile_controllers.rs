@@ -416,7 +416,12 @@ impl RoomSimulation {
             dep.projectile_velocity = if impact { [0.0; 3] } else { velocity };
             dep.projectile_controller_stopped = true;
             ecs_to_sync = Some(dep.ecs_entity);
-            if impact && !expired && is_remote_sticky && has_remote_activation && dep.pull.is_none()
+            if impact
+                && !expired
+                && is_remote_sticky
+                && has_remote_activation
+                && !has_termination
+                && dep.pull.is_none()
             {
                 dep.retain_while_remote_active = true;
                 retain_sticky = true;

@@ -51,6 +51,7 @@ pub struct CharacterBody {
     budget: u32,
     constraints: Vec<Constraint>,
     planes: Vec<ContactPlane>,
+    active_breakable_contacts: Vec<(usize, Vec3)>,
 }
 
 impl fmt::Debug for CharacterBody {
@@ -77,6 +78,7 @@ impl CharacterBody {
             budget: MAX_ROUNDS,
             constraints: Vec::new(),
             planes: Vec::new(),
+            active_breakable_contacts: Vec::new(),
         }
     }
 
@@ -88,20 +90,28 @@ impl CharacterBody {
         self.breakables.as_deref()
     }
 
-    /// Mark all breakable placements currently overlapping/contacted by this capsule
-    /// as broken and drop their cached contacts/pairs immediately.
-    pub fn break_contacted_breakables(&mut self) -> usize {
+    pub fn budget(&self) -> u32 {
+        self.budget
+    }
+
+    pub fn set_budget(&mut self, budget: u32) {
+        self.budget = budget.clamp(1, MAX_ROUNDS);
+    }
+
+    /// Mark breakable placements that produced an actual contact manifold on the
+    /// last move matching `pred(normal)` as broken and drop their cached pairs.
+    pub fn break_contacted_breakables_matching(&mut self, pred: impl Fn(Vec3) -> bool) -> usize {
         let Some(breakables) = self.breakables.as_deref() else {
             return 0;
         };
         let mut newly_broken = Vec::new();
-        for (id, _) in &self.contacts {
-            if let Some(placement) = self.world.shape(*id).and_then(|s| s.breakable_placement()) {
-                if !breakables.is_broken(placement) {
-                    newly_broken.push(placement);
-                }
+        for &(placement, normal) in &self.active_breakable_contacts {
+            if pred(normal) && !breakables.is_broken(placement) {
+                newly_broken.push(placement);
             }
         }
+        newly_broken.sort_unstable();
+        newly_broken.dedup();
         let broken = newly_broken.len();
         if broken > 0 {
             for placement in newly_broken {
@@ -119,8 +129,16 @@ impl CharacterBody {
                     .and_then(|s| s.breakable_placement())
                     .is_none_or(|p| !breakables.is_broken(p))
             });
+            self.active_breakable_contacts
+                .retain(|(p, _)| !breakables.is_broken(*p));
         }
         broken
+    }
+
+    /// Mark all breakable placements that actually contacted this capsule on the
+    /// last move as broken and drop their cached contacts/pairs immediately.
+    pub fn break_contacted_breakables(&mut self) -> usize {
+        self.break_contacted_breakables_matching(|_| true)
     }
 
     pub fn set_contact_layer(&mut self, world: Arc<ContactWorld>) {
@@ -365,10 +383,15 @@ impl CharacterBody {
         let target = add(add(scale([0.0; 3], dt), current), displacement);
         let mut passes_total = 0;
         let mut actor_contact = false;
+        self.active_breakable_contacts.clear();
         for _ in 0..rounds {
             self.update_pairs();
             self.constraints.clear();
-            for (_, contact) in &mut self.contacts {
+            for (shape_id, contact) in &mut self.contacts {
+                let breakable = self
+                    .world
+                    .shape(*shape_id)
+                    .and_then(|s| s.breakable_placement());
                 let sign = contact.normal_sign();
                 let manifolds = contact.manifolds(self.pose)?;
                 for (normal, points) in manifolds.iter() {
@@ -377,6 +400,9 @@ impl CharacterBody {
                     } else {
                         normal.map(|axis| -axis)
                     };
+                    if let Some(placement) = breakable {
+                        self.active_breakable_contacts.push((placement, normal));
+                    }
                     self.constraints
                         .push(contact_constraint(current, normal, points));
                 }
@@ -555,6 +581,14 @@ impl CharacterBody {
         if translation != [0.0; 3] {
             for (id, contact) in &mut self.contacts {
                 if let Some(candidate) = contact.cast(self.pose, swept, translation)? {
+                    if candidate < 1.0 {
+                        if let Some(placement) =
+                            self.world.shape(*id).and_then(|s| s.breakable_placement())
+                        {
+                            self.active_breakable_contacts
+                                .push((placement, [0.0, 0.0, 0.0]));
+                        }
+                    }
                     fraction = minps(fraction, candidate);
                     if TRACE && candidate == fraction {
                         proxy_id = Some(*id);

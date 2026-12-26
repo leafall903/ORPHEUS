@@ -39,7 +39,6 @@ impl RoomSimulation {
         .then_some((pet.definition, pet.position, pet.yaw, pet.team))
     }
 
-    #[allow(dead_code)]
     pub(crate) fn temporary_control_camera_orbit(
         &self,
         target: u32,
@@ -85,7 +84,11 @@ impl RoomSimulation {
                 })
             });
         if let Some(distance) = hit_distance {
-            let floor_y = probe[1] - distance;
+            let clearance = self
+                .temporary_control_camera_orbit(target)
+                .filter(|orbit| orbit.ground_collision_lift && orbit.vertical_clearance.is_finite())
+                .map_or(0.0, |orbit| orbit.vertical_clearance.max(0.0));
+            let floor_y = probe[1] - distance + clearance;
             if position[1] < floor_y {
                 position[1] = floor_y;
             }

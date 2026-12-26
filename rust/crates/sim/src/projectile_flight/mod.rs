@@ -164,19 +164,31 @@ impl ProjectileBallistics {
                 }
             }
             rings.sort_by(|a, b| a.0.total_cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)));
-            let scale = authored_number(config.get("m_8A3E3883"), 0.0, &mut evaluate)?;
-            let self_knockback = &config["m_49F60FB8"];
-            let self_knockback_enabled = self_knockback.as_bool() == Some(true)
-                || self_knockback.as_u64() == Some(1)
-                || (!self_knockback.is_null()
-                    && self_knockback.is_object()
-                    && evaluate(self_knockback)
-                        .ok()
-                        .is_some_and(|v| crate::script_expr::truthy(&v)));
-            let self_knockback_scale = if self_knockback_enabled {
-                authored_number(config.get("m_2FE97560"), 1.0, &mut evaluate).unwrap_or(1.0) as f32
+            let raw_owner = &config["m_49F60FB8"];
+            let affects_owner = if raw_owner.is_null() {
+                None
+            } else if let Some(b) = raw_owner.as_bool() {
+                Some(b)
+            } else if let Some(n) = raw_owner.as_u64() {
+                Some(n != 0)
+            } else if raw_owner.is_object() {
+                evaluate(raw_owner)
+                    .ok()
+                    .map(|v| crate::script_expr::truthy(&v))
             } else {
-                0.0
+                None
+            };
+            let (scale, self_knockback_scale) = match affects_owner {
+                Some(true) => (
+                    authored_number(config.get("m_8A3E3883"), 1.0, &mut evaluate)?,
+                    authored_number(config.get("m_2FE97560"), 1.0, &mut evaluate).unwrap_or(1.0)
+                        as f32,
+                ),
+                Some(false) => (0.0, 0.0),
+                None => (
+                    authored_number(config.get("m_8A3E3883"), 0.0, &mut evaluate)?,
+                    0.0,
+                ),
             };
             Some(Blast {
                 hit,
@@ -193,7 +205,7 @@ impl ProjectileBallistics {
                 },
                 knockback: Knockback::from_authored_with_parent(
                     &config["m_modifyHealth"],
-                    self_knockback_enabled.then_some(config),
+                    (affects_owner == Some(true)).then_some(config),
                     &mut evaluate,
                 ),
                 detonate_on_expiry: config
@@ -532,6 +544,12 @@ impl ProjectileFlight {
 
     pub(crate) fn has_rebounded(&self) -> bool {
         self.terrain_rebounds > 0
+    }
+    pub(crate) fn terrain_rebounds(&self) -> u32 {
+        self.terrain_rebounds
+    }
+    pub(crate) fn has_blast(&self) -> bool {
+        self.ballistics.blast.is_some()
     }
 
     pub(crate) fn is_piercing(&self) -> bool {

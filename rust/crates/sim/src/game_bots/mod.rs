@@ -325,44 +325,42 @@ impl PatrolCollision {
         self.body.teleport(start);
         let delta = sub(standing_origin(to, self.lift), start);
         let mut clip = None;
-        let movement = if velocity_after_contacts.is_some() {
-            let _ = self
-                .body
-                .move_capsule_against(delta, dt as f32, actor_capsules);
-            let _ = self.body.break_contacted_breakables();
-            self.body.teleport(start);
+        let saved_budget = self.body.budget();
+        let step_once = |body: &mut crate::contact_body::CharacterBody, clip: &mut _| {
             if self.trace.is_some() {
-                self.body
-                    .move_capsule_against_traced(delta, dt as f32, actor_capsules, &mut clip)
+                body.move_capsule_against_traced(delta, dt as f32, actor_capsules, clip)
             } else {
-                self.body
-                    .move_capsule_against(delta, dt as f32, actor_capsules)
+                body.move_capsule_against(delta, dt as f32, actor_capsules)
             }
-        } else if self.trace.is_some() {
-            self.body
-                .move_capsule_against_traced(delta, dt as f32, actor_capsules, &mut clip)
-        } else {
-            self.body
-                .move_capsule_against(delta, dt as f32, actor_capsules)
+            .map(|m| m.position)
         };
-        let after = match movement {
-            Ok(moved) => {
+        let mut outcome = step_once(&mut self.body, &mut clip);
+        if outcome.is_ok()
+            && velocity_after_contacts.is_some()
+            && self.body.break_contacted_breakables() > 0
+        {
+            self.body.set_budget(saved_budget);
+            self.body.teleport(start);
+            outcome = step_once(&mut self.body, &mut clip);
+        }
+        let after = match outcome {
+            Ok(position) => {
+                let planes = self.body.last_move_planes();
                 if let Some(velocity) = velocity_after_contacts {
-                    *velocity = clip_velocity(velocity.map(|axis| axis as f32), moved.planes)
-                        .map(f64::from);
+                    *velocity =
+                        clip_velocity(velocity.map(|axis| axis as f32), planes).map(f64::from);
                 }
-                let after = if moved.position == add(start, delta) {
+                let after = if position == add(start, delta) {
                     to
                 } else {
-                    let [x, y, z] = moved.position.map(f64::from);
+                    let [x, y, z] = position.map(f64::from);
                     [x, y - f64::from(self.lift), z]
                 };
                 #[cfg(any(test, feature = "inspector", feature = "test-support"))]
                 if let Some(trace) = &mut self.trace {
                     trace.last_normals.clear();
                     trace.last_normals.extend(
-                        moved
-                            .planes
+                        planes
                             .iter()
                             .take(crate::game_debug::MAX_DEBUG_MOVER_NORMALS)
                             .map(|plane| crate::game_debug::DebugContactNormal {
