@@ -37,7 +37,7 @@ use crate::{
     match_scene::{HERO_BIT, team_filter_component},
     script_expr::{self, EmptyContext, valid_entity},
     script_graph::{GraphStore, asset_guid, graph_asset_index},
-    script_init::{Component, MAX_INIT_WORK, PlayScript, ReportedShot, Root, Site},
+    script_init::{Component, MAX_INIT_WORK, PlayScript, Root, Site},
     script_wire::{Value, Variables},
     vitals::{Death, Vitals},
     world::{Create, EntityUpdate, Movement, Operation},
