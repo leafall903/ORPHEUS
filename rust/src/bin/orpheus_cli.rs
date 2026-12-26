@@ -35,7 +35,8 @@ pub(crate) const HOST_USAGE: &str =
        [--log-level <level>] [--workshop-script <ow-file>] [--mod-script <lua-file>] [--dry-run]
 
 Dedicated LAN/host server launcher. Defaults --host to 0.0.0.0 so LAN players can
-connect with `orpheus join <host-ip>:<stall-port>`.";
+connect with `orpheus join <host-ip>:<stall-port>`. Use --host with a specific LAN
+or overlay address such as a Tailscale IPv4 address to bind only that address.";
 
 pub(crate) const JOIN_USAGE: &str =
     "Usage: orpheus join [<host>[:<stall-port>]] [--host <ipv4>] [--stall-port <port>]
@@ -44,8 +45,8 @@ pub(crate) const JOIN_USAGE: &str =
        [--max-fps <30..=300>] [--tournament] [--dry-run]
 
 Connects a local Overwatch 1.74 client to a local or LAN ORPHEUS server using the
-pure-Rust owwfd_relay.dll. Pass --dry-run to inspect resolved launch arguments
-without spawning Overwatch.exe.";
+pure-Rust owwfd_relay.dll. Shared IPv4 addresses in 100.64.0.0/10 are supported.
+Pass --dry-run to inspect resolved launch arguments without spawning Overwatch.exe.";
 
 pub(crate) const SCRIPT_QUERY_USAGE: &str =
     "Usage: orpheus script-query [--runtime <dir>] [--game <ow1-dir-or-exe>]

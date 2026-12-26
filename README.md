@@ -50,6 +50,11 @@ orpheus doctor                      # Check client install, cache, and ports
 cargo test --locked --workspace     # Run test suite (no game files required)
 ```
 
+On a trusted Tailscale network, run `orpheus host --host 100.64.0.1` on the host
+and `orpheus join 100.64.0.1:1119` on the guest, using the host's Tailscale IPv4
+in place of the example address. The guest must already have network access to
+the host through Tailscale and the host firewall.
+
 For Linux / Steam Proton manual injection, see [docs/PROTON_HELPER.md](docs/PROTON_HELPER.md).
 
 ## Documentation & License

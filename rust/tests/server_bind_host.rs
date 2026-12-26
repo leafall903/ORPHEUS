@@ -24,7 +24,7 @@ fn help_documents_the_concrete_bind_option() {
     assert!(output.status.success());
     let help = String::from_utf8(output.stdout).unwrap();
     assert!(help.contains("[--host <ipv4>]"));
-    assert!(help.contains("private or loopback IPv4"));
+    assert!(help.contains("private, loopback, or shared IPv4"));
 }
 
 #[test]
@@ -43,7 +43,7 @@ fn cli_refuses_non_concrete_and_malformed_bind_addresses() {
         assert!(!output.status.success(), "--host {value} accepted");
         let stderr = String::from_utf8(output.stderr).unwrap();
         assert!(
-            stderr.contains("must name a concrete private or loopback IPv4"),
+            stderr.contains("must name a concrete private, loopback, or shared IPv4"),
             "--host {value}: unexpected error {stderr}"
         );
     }
@@ -69,6 +69,23 @@ fn bind_host_accepts_concrete_addresses_and_defaults_stay_loopback() {
 }
 
 #[test]
+fn shared_ipv4_range_is_accepted_at_both_boundaries() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!(
+        "../../fixtures/behavior/server-bind-host-v1.json"
+    ))
+    .unwrap();
+    for value in fixture["accepted"].as_array().unwrap() {
+        let address = value.as_str().unwrap();
+        assert_eq!(bind_host(address).unwrap().to_string(), address);
+    }
+    for value in fixture["rejected"].as_array().unwrap() {
+        let address = value.as_str().unwrap();
+        let error = bind_host(address).expect_err(address);
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+    }
+}
+
+#[test]
 fn startup_rejects_non_concrete_hosts_before_touching_state() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("local-state");
@@ -76,7 +93,11 @@ fn startup_rejects_non_concrete_hosts_before_touching_state() {
     config.host = Ipv4Addr::UNSPECIFIED;
     let error = Server::start(config).err().expect("unspecified bind");
     assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
-    assert!(error.to_string().contains("private or loopback IPv4"));
+    assert!(
+        error
+            .to_string()
+            .contains("private, loopback, or shared IPv4")
+    );
     assert!(!state.exists());
 }
 

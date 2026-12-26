@@ -1335,10 +1335,11 @@ fn addr(host: Ipv4Addr, port: u16) -> SocketAddrV4 {
     SocketAddrV4::new(host, port)
 }
 
-/// Parse a private or loopback IPv4 address for `--host`.
+/// Parse a local-network IPv4 address for `--host`.
 ///
 /// # Errors
-/// Rejects malformed addresses and addresses outside RFC 1918 or loopback.
+/// Rejects malformed addresses and addresses outside RFC 1918, loopback, or
+/// RFC 6598 shared address space, which is used by overlays such as Tailscale.
 /// The OS checks local assignment when the server binds.
 pub fn bind_host(value: &str) -> io::Result<Ipv4Addr> {
     let host: Ipv4Addr = value.trim().parse().map_err(|_| invalid_bind_host(value))?;
@@ -1346,7 +1347,7 @@ pub fn bind_host(value: &str) -> io::Result<Ipv4Addr> {
     Ok(host)
 }
 
-/// Parse a private, loopback, or wildcard (`0.0.0.0`) IPv4 address for `orpheus host --host`.
+/// Parse a local-network IPv4 or wildcard (`0.0.0.0`) address for `orpheus host --host`.
 pub fn bind_host_or_wildcard(value: &str) -> io::Result<Ipv4Addr> {
     let host: Ipv4Addr = value.trim().parse().map_err(|_| invalid_bind_host(value))?;
     check_server_bind_host(host, true)?;
@@ -1376,7 +1377,8 @@ fn check_server_bind_host(host: Ipv4Addr, allow_wildcard: bool) -> io::Result<()
 }
 
 fn check_bind_host(host: Ipv4Addr) -> io::Result<()> {
-    if !host.is_private() && !host.is_loopback() {
+    let shared_address = matches!(host.octets(), [100, 64..=127, ..]);
+    if !host.is_private() && !host.is_loopback() && !shared_address {
         return Err(invalid_bind_host(&host.to_string()));
     }
     Ok(())
@@ -1385,7 +1387,9 @@ fn check_bind_host(host: Ipv4Addr) -> io::Result<()> {
 fn invalid_bind_host(value: &str) -> io::Error {
     io::Error::new(
         io::ErrorKind::InvalidInput,
-        format!("--host must name a concrete private or loopback IPv4 address, got {value:?}"),
+        format!(
+            "--host must name a concrete private, loopback, or shared IPv4 address (100.64.0.0/10), got {value:?}"
+        ),
     )
 }
 
