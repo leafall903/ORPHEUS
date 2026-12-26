@@ -399,6 +399,31 @@ impl RoomSimulation {
             // Also resolve live room pets and deployables (barriers, turrets, Ice Wall,
             // Immortality Field) so beams, melee, and AoE `ModifyHealth` can damage them.
             if let HealthEffect::Damage(amount) = effect {
+                if crate::game_combat::mine_room::mine_is_live(&self.world, wire) {
+                    // Deployed actors carry a live ECS health pool and the
+                    // authored end-state binding: native damage processing
+                    // records the terminal outcome and retires the actor.
+                    let source_team = self.actor_team(source.killer);
+                    let ffa = self.config().free_for_all;
+                    let dealt = crate::game_combat::mine_room::damage_mine_ecs(
+                        &mut self.world,
+                        wire,
+                        amount,
+                        source.killer,
+                        source_team,
+                        ffa,
+                        source,
+                    );
+                    let killed = !crate::game_combat::mine_room::mine_is_live(&self.world, wire);
+                    return Ok(Some(SettledHealth {
+                        delta: -dealt,
+                        killed,
+                        // The deployed actor has no possession: the generic
+                        // elimination fire never applies.
+                        elim_fire: 0,
+                        named_pool_losses: Vec::new(),
+                    }));
+                }
                 let is_pet = self.actors_index().pet_entities.contains_key(&wire);
                 let is_dep = !is_pet && self.actors_index().deployable_entities.contains_key(&wire);
                 if is_pet || is_dep {

@@ -1,5 +1,16 @@
 use super::*;
 
+/// Splash-occlusion probes (the ray cast at zero probe radius) start from a
+/// point standing on the burst surface: the flight offsets the origin a few
+/// microns off the plane it just hit, so that same plane re-crosses a ray
+/// aimed at a target on or behind it within a millimetre of travel. Counting
+/// that re-cross as occlusion would make every surface-mounted burst see
+/// only its own front half-space; hits inside this skin (either ray end)
+/// are therefore not occluders. Genuinely intervening geometry (a floor or
+/// shelf plane between the two actors) crosses the sight ray centimetres in,
+/// outside the skin, and stays occlusive.
+const SPLASH_SURFACE_STANDOFF: f64 = 1e-3;
+
 impl RoomSimulation {
     pub fn advance_projectiles(
         &mut self,
@@ -287,33 +298,48 @@ impl RoomSimulation {
                     &candidates,
                     shooter,
                     |origin, direction, reach, radius| {
-                        let world_hit =
-                            queries.projectile_wall(origin, direction, reach, radius)?;
+                        let splash_probe = radius == 0.0;
+                        // A splash-occlusion probe is not occluded by surfaces
+                        // at either endpoint of the sight ray: the burst
+                        // standoff it starts from, or the target surface it is
+                        // aimed at. Only geometry strictly in between counts.
+                        let standoff = |distance: f64, limit: f64| {
+                            !splash_probe
+                                || (distance > SPLASH_SURFACE_STANDOFF
+                                    && distance < limit - SPLASH_SURFACE_STANDOFF)
+                        };
+                        let world_hit = queries
+                            .projectile_wall(origin, direction, reach, radius)?
+                            .filter(|hit| standoff(hit.distance, reach));
                         let limit = world_hit.map_or(reach, |w| w.distance);
                         if let Some((b_wire, b_is_pet, b_dist, b_normal)) =
                             barrier_probe_fn(origin, direction, limit)
                         {
-                            if let Some((defender, m_dist)) = Self::probe_absorption_matrix_volumes(
-                                &absorption_volumes,
-                                owner.entity,
-                                Some(context.team),
-                                ffa,
-                                origin,
-                                direction,
-                                b_dist,
-                            ) {
-                                hit_barrier = None;
-                                absorbed_by = Some((defender, m_dist));
+                            if standoff(b_dist, limit) {
+                                if let Some((defender, m_dist)) =
+                                    Self::probe_absorption_matrix_volumes(
+                                        &absorption_volumes,
+                                        owner.entity,
+                                        Some(context.team),
+                                        ffa,
+                                        origin,
+                                        direction,
+                                        b_dist,
+                                    )
+                                {
+                                    hit_barrier = None;
+                                    absorbed_by = Some((defender, m_dist));
+                                    return Ok(Some(crate::static_ray::SurfaceHit {
+                                        distance: m_dist,
+                                        normal: [-direction[0], -direction[1], -direction[2]],
+                                    }));
+                                }
+                                hit_barrier = Some((b_wire, b_is_pet, b_dist));
                                 return Ok(Some(crate::static_ray::SurfaceHit {
-                                    distance: m_dist,
-                                    normal: [-direction[0], -direction[1], -direction[2]],
+                                    distance: b_dist,
+                                    normal: b_normal,
                                 }));
                             }
-                            hit_barrier = Some((b_wire, b_is_pet, b_dist));
-                            return Ok(Some(crate::static_ray::SurfaceHit {
-                                distance: b_dist,
-                                normal: b_normal,
-                            }));
                         }
                         if let Some((defender, m_dist)) = Self::probe_absorption_matrix_volumes(
                             &absorption_volumes,
@@ -324,12 +350,14 @@ impl RoomSimulation {
                             direction,
                             limit,
                         ) {
-                            hit_barrier = None;
-                            absorbed_by = Some((defender, m_dist));
-                            return Ok(Some(crate::static_ray::SurfaceHit {
-                                distance: m_dist,
-                                normal: [-direction[0], -direction[1], -direction[2]],
-                            }));
+                            if standoff(m_dist, limit) {
+                                hit_barrier = None;
+                                absorbed_by = Some((defender, m_dist));
+                                return Ok(Some(crate::static_ray::SurfaceHit {
+                                    distance: m_dist,
+                                    normal: [-direction[0], -direction[1], -direction[2]],
+                                }));
+                            }
                         }
                         Ok(world_hit)
                     },
@@ -873,6 +901,32 @@ impl RoomSimulation {
                                     impact.entity,
                                     is_ally_heal,
                                     context.tick,
+                                );
+                            }
+                            continue;
+                        }
+                        // Splash onto a deployed actor: the actor's own pool
+                        // settles the hit through the shared hostile-admission
+                        // rule (`damage_mine_ecs`), exactly like the direct
+                        // barrier-contact channel above. Friendly splash passes
+                        // the actor (the mine never takes ally fire), and the
+                        // authored end state records the destruction once.
+                        if crate::game_combat::mine_room::mine_is_live(&self.world, impact.entity) {
+                            if !is_ally_heal {
+                                let (out_dmg, _, _, _, _) =
+                                    self.actor_combat_modifiers(owner.entity);
+                                // Route through the generic barrier arm: the
+                                // deployed actor takes blast settlement under
+                                // the same absorption rules every other
+                                // prop obeys (the mine arm inside re-binds
+                                // the pool and the authored terminal).
+                                self.damage_barrier_or_deployable(
+                                    impact.entity,
+                                    false,
+                                    impact.damage * out_dmg,
+                                    owner.entity,
+                                    context.tick,
+                                    context.now,
                                 );
                             }
                             continue;

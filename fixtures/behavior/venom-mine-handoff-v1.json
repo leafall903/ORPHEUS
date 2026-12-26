@@ -84,6 +84,47 @@
           }
         ]
       }
+    },
+    {
+      "pos": 9, "class": "STUStatescriptActionSetVar", "uid": 72, "rid": 9,
+      "remote": -1, "state": null, "state_behavior": null, "action_behavior": null,
+      "host_event_entry": null, "client_only": false, "server_only": false,
+      "fields": {
+        "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 2016, "m_60DB8F99": 0},
+        "m_value": {"$": "STUConfigVarBool", "m_value": true}
+      }
+    },
+    {
+      "pos": 10, "class": "STU_9D7BF987", "uid": 80, "rid": 10,
+      "remote": -1, "state": null, "state_behavior": null, "action_behavior": null,
+      "host_event_entry": null, "client_only": true, "server_only": false,
+      "fields": {
+        "m_6F0C0343": [
+          {"$": "STUConfigVarDynamic", "m_identifier": 478, "m_60DB8F99": 1},
+          {"$": "STUConfigVarDynamic", "m_identifier": 2016, "m_60DB8F99": 0}
+        ],
+        "m_8BF03679": [
+          {"$": "STUConfigVarGuid", "m_resourceKey": null, "m_identifier": "0x0D800000000001DE"},
+          {"$": "STUConfigVarGuid", "m_resourceKey": null, "m_identifier": "0x0D800000000007E0"}
+        ],
+        "m_56341592": {"$": "STUConfigVarBool", "m_value": 0}
+      }
+    },
+    {
+      "pos": 11, "class": "STUStatescriptStateUXPresenter", "uid": 88, "rid": 11,
+      "remote": -1, "state": 16, "state_behavior": null, "action_behavior": null,
+      "host_event_entry": null, "client_only": true, "server_only": false,
+      "fields": {
+        "m_3659F9A9": null,
+        "m_expression": {
+          "m_D99EF254": null,
+          "m_opcodes": [8, 0, 4, 6, 14, 0, 0],
+          "m_dynamicVars": [
+            {"$": "STUConfigVarDynamic", "m_identifier": 478, "m_60DB8F99": 1},
+            {"$": "STUConfigVarDynamic", "m_identifier": 2016, "m_60DB8F99": 0}
+          ]
+        }
+      }
     }
   ],
   "damage_nodes": [

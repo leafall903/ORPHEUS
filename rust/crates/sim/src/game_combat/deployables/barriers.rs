@@ -1,6 +1,7 @@
 use std::time::Duration;
 
-use super::{BarrierProbeEntry, RoomSimulation, Vec3, receivers, take_entity_health};
+use super::{BarrierProbeEntry, RoomSimulation, Vec3, take_entity_health};
+use crate::game_hitscan::receivers;
 use crate::vitals::Death;
 
 impl RoomSimulation {
@@ -26,11 +27,46 @@ impl RoomSimulation {
             .collect()
     }
 
+    /// Whether any barrier-probe target exists: pets, indexed deployables or
+    /// live deployed actors (deployed actors keep their own identity range
+    /// and component, outside the two indices). The hitscan and projectile
+    /// paths skip the barrier probe when this is false, so a live mine must
+    /// be visible here or hostile bullets pass straight through it.
+    pub(in crate::game_combat) fn has_barrier_probe_targets(&self) -> bool {
+        !self.actors_index().pet_entities.is_empty()
+            || !self.actors_index().deployable_entities.is_empty()
+            || !crate::game_combat::mine_room::live_mine_wires(&self.world).is_empty()
+    }
+
     pub(in crate::game_combat) fn barrier_probe_entries(&self) -> Vec<BarrierProbeEntry> {
         let mut out = Vec::with_capacity(
             self.actors_index().pet_entities.len() + self.actors_index().deployable_entities.len(),
         );
+        for (wire, mine) in crate::game_combat::mine_room::live_mine_probes(&self.world) {
+            out.push(BarrierProbeEntry {
+                wire,
+                definition: 0,
+                is_pet: false,
+                team: mine.team,
+                // Intercept class, not the authored solid flag: the mine is
+                // hurt (and intercepts the ray) only under the hostility
+                // rule, so an allied or own ray passes it untouched.
+                solid_wall: false,
+                attached_barrier: false,
+                has_proximity: false,
+                max_health: 0.0,
+                position: mine.position,
+                yaw: mine.yaw,
+                pitch: mine.pitch,
+                local_offset: None,
+                receiver: Some(mine.receiver),
+            });
+        }
+        let seen_mine: Vec<u32> = out.iter().map(|entry| entry.wire).collect();
         for (wire, pet) in self.iter_pets() {
+            if seen_mine.contains(&wire) {
+                continue;
+            }
             let Some(vitals) = pet.vitals.as_ref() else {
                 continue;
             };
@@ -54,6 +90,9 @@ impl RoomSimulation {
             });
         }
         for (wire, dep) in self.iter_deployables() {
+            if seen_mine.contains(&wire) {
+                continue;
+            }
             let Some(vitals) = dep.vitals.as_ref() else {
                 continue;
             };
@@ -119,7 +158,7 @@ impl RoomSimulation {
         out
     }
 
-    pub(in crate::game_combat) fn probe_barrier_ray(
+    pub(crate) fn probe_barrier_ray(
         &self,
         attacker_team: Option<u8>,
         ffa: bool,
@@ -294,7 +333,7 @@ impl RoomSimulation {
         best
     }
 
-    pub(in crate::game_combat) fn damage_barrier_or_deployable(
+    pub(crate) fn damage_barrier_or_deployable(
         &mut self,
         wire: u32,
         is_pet: bool,
@@ -311,6 +350,26 @@ impl RoomSimulation {
             frame: tick,
             killer: source,
         };
+        let source_team = self.actor_team(source);
+        let ffa = self.config().free_for_all;
+        if crate::game_combat::mine_room::mine_is_live(&self.world, wire) {
+            // Deployed actors own their ECS health pool and the authored
+            // end-state binding; their terminal lifecycle is recorded by
+            // `damage_mine_ecs`, not the generic prop bookkeeping. All
+            // three channels reach here with the source's outgoing damage
+            // modifiers already applied (hitscan/blast call sites), so the
+            // mine pool sees the same barrier-admitted amount every other
+            // prop does.
+            return crate::game_combat::mine_room::damage_mine_ecs(
+                &mut self.world,
+                wire,
+                damage,
+                source,
+                source_team,
+                ffa,
+                death,
+            );
+        }
         let applied = if is_pet {
             self.pet_mut(wire).and_then(|mut pet| {
                 let owner = pet.owner;
@@ -464,7 +523,12 @@ impl RoomSimulation {
         if amount <= 0.0 || !amount.is_finite() {
             return 0.0;
         }
-        let healed = if let Some(mut pet) = self.pet_mut(wire) {
+        let healed = if crate::game_combat::mine_room::mine_is_live(&self.world, wire) {
+            // Deployed actors keep their pool in the script vitals component;
+            // the same shared producer carries the cumulative update.
+            let dealt = crate::game_combat::mine_room::heal_mine_ecs(&mut self.world, wire, amount);
+            Some((dealt, None))
+        } else if let Some(mut pet) = self.pet_mut(wire) {
             let wire_vitals = pet.create_components.1;
             pet.vitals
                 .as_mut()

@@ -66,6 +66,15 @@ pub struct MineContract {
     pub tags: DamageTags,
     /// Damage loadout naming the effect source.
     pub loadout: Option<u64>,
+    /// The authored presenter end states, in lifecycle order: the variable
+    /// the graph sets when the actor triggers, and the variable the
+    /// presenter reads when the actor was destroyed without triggering.
+    /// Derived from the actor graph's own presenter bindings, never from
+    /// names: every variable a presenter expression reads dynamically that
+    /// the synced-bindings relay exports.
+    pub end_states: [crate::game_combat::mine_room::MineEndState; 2],
+    /// The actor's authored solid-prop admission (receiver default response).
+    pub solid_wall: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -266,6 +275,10 @@ impl MineContract {
             duration,
             tags,
             loadout,
+            end_states: presenter_end_states(graph)?,
+            solid_wall: graphs
+                .raycast_receiver(deploy_definition)
+                .is_some_and(|receiver| receiver.default_flags & 7 != 0),
         })
     }
 }
@@ -663,6 +676,148 @@ pub struct ActorSpawn {
     pub contract: MineContract,
 }
 
+impl ActorSpawn {
+    /// The authored solid-prop admission carried by the actor definition.
+    pub fn solid_wall(&self) -> bool {
+        self.contract.solid_wall
+    }
+}
+
+/// The two presenter end states declared by the actor graph's authored
+/// synced-bindings relay: every relay-exported variable that a presenter
+/// expression reads dynamically. A variable the graph itself assigns the
+/// literal `true` marks the trigger end; the other presenter variable — the
+/// one only the reference client can flip — marks the destroyed end. The
+/// pair is ordered as the relay exports it.
+fn presenter_end_states(
+    graph: &Graph,
+) -> Result<[crate::game_combat::mine_room::MineEndState; 2], MineContractError> {
+    use crate::game_combat::mine_room::{MineEndKind, MineEndState};
+    let triggered_by = bool_true_variables(graph);
+    let consumed = presenter_expression_variables(graph);
+    let mut relayed = Vec::new();
+    for node in &graph.nodes {
+        if node.class != "STU_9D7BF987" {
+            continue;
+        }
+        let (Some(variables), Some(slots)) = (node.field("m_6F0C0343"), node.field("m_8BF03679"))
+        else {
+            continue;
+        };
+        let (Some(variables), Some(slots)) = (variables.as_array(), slots.as_array()) else {
+            continue;
+        };
+        if variables.len() != slots.len() {
+            return Err(MineContractError::Malformed("presenter binding pairs"));
+        }
+        for variable in variables {
+            if variable["$"] != "STUConfigVarDynamic" {
+                continue;
+            }
+            let Some(id) = variable.get("m_identifier").and_then(Json::as_u64) else {
+                continue;
+            };
+            let id = id as u32;
+            if !consumed.contains(&id) {
+                continue;
+            }
+            relayed.push(MineEndState {
+                variable: id,
+                kind: if triggered_by.contains(&id) {
+                    MineEndKind::Triggered
+                } else {
+                    MineEndKind::Destroyed
+                },
+            });
+        }
+    }
+    order_ends(relayed)
+}
+
+/// The presenter variables this graph assigns the literal `true`, by the
+/// authored `SetVar` nodes (the shared literal collector keeps numbers only).
+/// The pack serializes the authored bool literal either as JSON `true` or as
+/// the integer `1` — the same spelling the shared evaluator treats as true —
+/// and both spellings of the constant mark the trigger end.
+fn bool_true_variables(graph: &Graph) -> Vec<u32> {
+    graph
+        .nodes
+        .iter()
+        .filter(|node| node.class == "STUStatescriptActionSetVar")
+        .filter_map(|node| {
+            let target = node.field("m_out_Var")?;
+            let value = node.field("m_value")?;
+            let constant = value.get("m_value").is_some_and(|literal| {
+                literal.as_bool() == Some(true) || literal.as_u64() == Some(1)
+            });
+            (target["$"] == "STUConfigVarDynamic" && value["$"] == "STUConfigVarBool" && constant)
+                .then(|| {
+                    target
+                        .get("m_identifier")
+                        .and_then(Json::as_u64)
+                        .map(|id| id as u32)
+                })
+                .flatten()
+        })
+        .collect()
+}
+
+/// Every variable the presenter states in this graph read directly. The
+/// authored presenter node embeds its expression operands at various depths
+/// (not under a top-level `m_expression`), so every `m_dynamicVars` operand
+/// list under a presenter state counts; variables referenced only by other
+/// nodes (the damage track's health pool item) are not presenter consumers.
+fn presenter_expression_variables(graph: &Graph) -> Vec<u32> {
+    fn visit(value: &Json, ids: &mut Vec<u32>) {
+        match value {
+            Json::Object(map) => {
+                if let Some(variables) = map.get("m_dynamicVars").and_then(Json::as_array) {
+                    for variable in variables {
+                        if variable["$"] != "STUConfigVarDynamic" {
+                            continue;
+                        }
+                        if let Some(id) = variable.get("m_identifier").and_then(Json::as_u64) {
+                            ids.push(id as u32);
+                        }
+                    }
+                }
+                map.values().for_each(|nested| visit(nested, ids));
+            }
+            Json::Array(values) => values.iter().for_each(|nested| visit(nested, ids)),
+            _ => {}
+        }
+    }
+    let mut ids = Vec::new();
+    for node in &graph.nodes {
+        if node.class == "STUStatescriptStateUXPresenter" {
+            visit(&node.fields, &mut ids);
+        }
+    }
+    ids
+}
+
+/// Exactly one triggered and one destroyed end, in that lifecycle order.
+fn order_ends(
+    relayed: Vec<crate::game_combat::mine_room::MineEndState>,
+) -> Result<[crate::game_combat::mine_room::MineEndState; 2], MineContractError> {
+    use crate::game_combat::mine_room::MineEndKind;
+    let malformed = MineContractError::Malformed("presenter end states");
+    let triggered: Vec<_> = relayed
+        .iter()
+        .filter(|end| end.kind == MineEndKind::Triggered)
+        .copied()
+        .collect();
+    let destroyed: Vec<_> = relayed
+        .iter()
+        .filter(|end| end.kind == MineEndKind::Destroyed)
+        .copied()
+        .collect();
+    if triggered.len() != 1 || destroyed.len() != 1 {
+        return Err(malformed);
+    }
+    Ok([triggered[0], destroyed[0]])
+}
+
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) const FIXTURE_RELOCATED_MINE: MineContract = MineContract {
     deploy_definition: 0x0400_0000_0000_0900,
@@ -676,6 +831,17 @@ pub(crate) const FIXTURE_RELOCATED_MINE: MineContract = MineContract {
     duration: 5.0,
     tags: DamageTags::EMPTY,
     loadout: Some(0x0B90_0000_0000_0023),
+    end_states: [
+        crate::game_combat::mine_room::MineEndState {
+            variable: 2016,
+            kind: crate::game_combat::mine_room::MineEndKind::Triggered,
+        },
+        crate::game_combat::mine_room::MineEndState {
+            variable: 478,
+            kind: crate::game_combat::mine_room::MineEndKind::Destroyed,
+        },
+    ],
+    solid_wall: true,
 };
 
 #[cfg(test)]

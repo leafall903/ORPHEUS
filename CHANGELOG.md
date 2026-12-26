@@ -4,6 +4,35 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+### Venom Mine deployed-actor lifecycle on the authored ECS route
+
+- **Terminal notice at the event, model retired on the acknowledgement:** A
+  retired deployed actor submits its terminal projection (end flag, cleared
+  deployment latch, ended presenter visual states and the authored end-chain
+  callouts) as a standard acknowledged observer delta on the retirement pass
+  itself, so the explosion effect and audio replay at the event instead of at
+  removal. The owner's `Destroy` follows the terminal acknowledgement after
+  the 1500 ms display window (first room-frame tick at 1504 ms); an
+  unacknowledged terminal still expires at the independent 3000 ms bound and
+  re-frames its delta exactly once.
+- **Automatic model-free notice host:** When the loaded catalog declares
+  exactly one pet, effect and statescript definition with the attachment
+  policy pair, no model, no gameplay components and no script roots, the
+  server resolves it once as the notice host — on the owner's acknowledged
+  terminal the model is released immediately and the frozen passive state is
+  re-presented on a distinct owner-only helper that is cleaned up within the
+  bounded window. Missing or ambiguous catalog evidence keeps the previous
+  held presentation; there is no environment switch, no hardcoded identity,
+  and observers are unaffected. Replacement deploys present no helper.
+- **Shared receiver geometry:** The ray-receiver shape implementation lives
+  once in `game_combat::deployables::receivers`; `game_hitscan::receivers`
+  re-exports it. The end-state variables are the ones the actor graph's
+  presenter bindings declare (no fallback constant). The behavior contract
+  `deployable-terminal-v1` (v5) and the prepared Venom Mine lanes pin the
+  carrier, the display window, the helper lifecycle and both outcomes
+  (destroyed, triggered); the lifecycle was accepted on the original
+  104319 client.
+
 ## v0.2.4 (2026-12-26)
 
 ### Bug Fixes / 问题修复

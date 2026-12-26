@@ -525,7 +525,7 @@ impl RoomSimulation {
     }
 
     #[cfg(test)]
-    pub(in crate::game_combat) fn spawn_impact_deployable(
+    pub(crate) fn spawn_impact_deployable(
         &mut self,
         owner: u32,
         team: u8,

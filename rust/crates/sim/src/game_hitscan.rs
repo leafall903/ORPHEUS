@@ -16,8 +16,9 @@ use crate::{
     static_ray::{Vec3, along},
 };
 
-mod amplification;
-mod hurt_volumes;
+pub(crate) mod amplification;
+pub(crate) mod hurt_volumes;
+pub(crate) mod receivers;
 
 #[allow(unused_imports)]
 pub(crate) use amplification::{BoostSources, RayAmplification, RayModifier, SurfaceCrossing};

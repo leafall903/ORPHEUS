@@ -437,6 +437,24 @@ impl RoomSimulation {
         Some((graphs.as_ref(), self.config().script_codecs.as_deref()?))
     }
 
+    /// The same catalog as [`Self::script_graphs_and_codecs`] as owned
+    /// handles: callers that must keep borrowing the catalog while mutating
+    /// other room state (the deployed-actor baseline projection) take this
+    /// form instead of borrowing `&self` across the mutation.
+    #[cfg(test)]
+    pub(crate) fn script_graphs_and_codecs_owned(
+        &self,
+    ) -> Option<(
+        std::sync::Arc<crate::script_graph::GraphStore>,
+        std::sync::Arc<crate::script_codecs::CodecTable>,
+    )> {
+        let (graphs, _) = self.config().script_graphs.as_ref()?;
+        Some((
+            std::sync::Arc::clone(graphs),
+            std::sync::Arc::clone(self.config().script_codecs.as_ref()?),
+        ))
+    }
+
     pub fn enable_stock_bot_scripts(
         &mut self,
         graphs: Arc<crate::script_graph::GraphStore>,

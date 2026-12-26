@@ -1,0 +1,125 @@
+{
+  "version": 6,
+  "notes": [
+ "Terminal-event delivery contract for room deployable actors.",
+    "Numbers: the presenter end-state variables and the pack entity are from",
+    "the prepared 104319 pack (the Venom Mine definition graph 0x0057 bound",
+    "to entity 0x0400...00AE; 0x09BB is Junkrat's trap copy):",
+    "destroyed -> entity-scope var 478, triggered -> instance-scope var 2016.",
+    "Nothing rides the spawn projection; the end state travels only on the",
+    "terminal projection, which precedes the actor Destroy on the stream that",
+    "owns the scene view. The owner's Destroy is held on the simulation clock:",
+    "at least terminal_display_ms after the projection was actually submitted",
+    "(whatever the ack does), and at latest terminal_noack_ms after the room",
+    "first saw the retirement when the projection never gets acknowledged.",
+    "All measured spans land on the 16 ms room-frame grid (frame_ms).",
+    "Visual states (version 3): the terminal copy also ends every projected",
+    "state whose class loops the model (STUStatescriptStateAnim) or carries a",
+    "verified exit codec (the author's state-exit activation record), so the",
+    "client leaves the idle presentation at the event; gameplay, switch and",
+    "UX states are untouched. The synthetic matrix graph declares none, so",
+    "the retirement is a verified no-op there and the pack lanes carry the",
+    "byte-level proof (STATE_MASK_DIFFERENTIAL).",
+    "Deployment latch (version 4): the definition graph sets var 1859 true at",
+    "deploy and never clears it; the owner's terminal presentation copy",
+    "flips that latch true -> false (instance scope), proven as a delta",
+    "differential (LATCH_DIFFERENTIAL) and by presence in the delivered idle",
+    "baseline on both terminal kinds. Observers, gameplay and effects keep",
+    "the latch held.",
+    "Carrier (version 5): the owner's terminal projection rides the standard",
+    "acknowledged observer delta (resend-eligible, framed on the room grid)",
+    "on the retirement pass itself, so the authored actions replay at the",
+    "event; the display hold and the 1504/3008 ms release bounds are",
+    "unchanged. A viewer whose stream cannot carry the delta yet keeps the",
+    "snapshot parked for the late pass, which frames the same delta form.",
+    "Lifetime (version 6): each owner-only notice host is resolved from",
+    "unique catalog role evidence (never an environment switch), owns its",
+    "identity until its own acknowledged or capped cleanup, and concurrent",
+    "hosts are bounded with a fall back to the held display window."
+  ],
+  "end_variables": {
+    "triggered": 2016,
+    "destroyed": 478
+  },
+  "visual_states": {
+    "ended_classes": [
+      "STUStatescriptStateAnim",
+      "exit-codec (stec) states"
+    ],
+    "kept_classes": [
+      "gameplay",
+      "switches",
+      "UX presenter"
+    ],
+    "differential": "unretired twin delta must differ from the terminal delta",
+    "deployment_latch": {
+      "variable": 1859,
+      "idle": "true",
+      "terminal_owner_copy": "false",
+      "differential": "latch-held twin delta must differ from the terminal delta"
+    }
+  },
+  "frame_ms": 16,
+  "terminal_display_ms": 1500,
+  "terminal_noack_ms": 3000,
+  "cases": [
+    {
+      "name": "owner_terminal_before_destroy_on_ack",
+      "owner_view": true,
+      "ack": "arrived",
+      "expect": {
+        "terminal_chunk_before_destroy": true,
+        "destroy_after_terminal": true,
+        "withheld_below_display": true,
+        "terminal_to_destroy_ms": 1504,
+        "parked_owner_projection": {
+          "callouts": 0,
+          "end_flag": false,
+          "latch_cleared": false
+        }
+      }
+    },
+    {
+      "name": "owner_terminal_expires_when_never_acked",
+      "owner_view": true,
+      "ack": "lost",
+      "expect": {
+        "withheld_below_noack": true,
+        "destroy_after_terminal": true,
+        "terminal_to_destroy_ms": 3008,
+        "parked_owner_projection": {
+          "callouts": 0,
+          "end_flag": false,
+          "latch_cleared": false
+        }
+      }
+    },
+    {
+      "name": "observer_terminal_and_destroy_same_pass",
+      "owner_view": false,
+      "ack": "arrived",
+      "expect": {
+        "terminal_chunk_and_destroy_same_pass": true
+      }
+    },
+    {
+      "name": "replacement_stays_silent",
+      "owner_view": false,
+      "ack": "arrived",
+      "event": "replacement",
+      "expect": {
+        "no_terminal_chunk": true,
+        "bare_destroy": true
+      }
+    },
+    {
+      "name": "spawn_is_unnotified",
+      "owner_view": true,
+      "ack": "arrived",
+      "event": "spawn",
+      "expect": {
+        "baseline_unpatched": true
+      }
+    }
+  ]
+}

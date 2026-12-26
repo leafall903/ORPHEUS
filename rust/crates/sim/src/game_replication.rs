@@ -160,7 +160,7 @@ pub trait OwnerBodyRuntime: Send + Sync {
         None
     }
     /// Begins a state in the owner stream through the production lifecycle
-    /// begin — the same entry a subgraph launch edge takes. Test lanes use
+    /// begin ? the same entry a subgraph launch edge takes. Test lanes use
     /// it for the authored re-arm that support graphs will call in the
     /// room feed.
     #[cfg(test)]
@@ -664,7 +664,26 @@ pub struct WorldDelivery {
     /// Deployed Venom Mine actors this connection has been shown.
     mine_seen: HashMap<u32, MineView>,
     mine_retiring: HashMap<u32, MineView>,
+    /// Owner-only notice-host helpers presented for retired actors, each
+    /// owning its wire until its own acknowledged or capped cleanup
+    /// (bounded set; see `delivery::mine_notice`).
+    mine_notices: Vec<MineNotice>,
+    /// Passive terminal snapshot parked for the helper at retirement,
+    /// consumed (or dropped) by the release pass; never sent with actions.
+    mine_notice_projection: HashMap<u32, crate::script_snapshot_wire::ProjectedSnapshot>,
+    /// Linear probe cursor for the notice-host identity block.
+    next_notice: u32,
+    /// Delivery passes counted for the bounded terminal-projection wait.
     mine_owner_handoffs: HashMap<u32, (ProjectileToken, u32)>,
+    /// The re-keyed terminal projection carrying the presenter's authored
+    /// end callouts, pre-encoded per viewer wire at retirement; consumed by
+    /// the `Destroy` so the callouts reach transport with the entity's last
+    /// record (and dropped with the view if the `Destroy` never lands).
+    /// The re-keyed terminal projection carrying the presenter's authored
+    /// end callouts, pre-encoded per viewer wire at retirement; consumed by
+    /// the `Destroy` so the callouts reach transport with the entity's last
+    /// record (and dropped with the view if the `Destroy` never lands).
+    mine_end_projection: HashMap<u32, crate::script_snapshot_wire::ProjectedSnapshot>,
     mine_observer_handoffs: HashMap<u32, (u64, u32)>,
     /// The acknowledged actor-identity table each observer stream last
     /// produced a clean snapshot under. Actor references resolve through
@@ -681,6 +700,49 @@ struct MineView {
     wire: u32,
     create_sent: bool,
     records_in_flight: u32,
+    /// Set at create from the same condition that admitted the owner-only
+    /// pet-owner reference; durable, never derived from the transient
+    /// handoff maps.
+    owner_view: bool,
+    /// The owner's final projection (a re-baselined scene chunk) is in
+    /// flight: the `Destroy` record waits for its acknowledgement.
+    terminal_pending: bool,
+    /// The terminal projection was acknowledged (or expired); the pending
+    /// `Destroy` goes out on the next delivery pass.
+    terminal_acked: bool,
+    /// Simulation millisecond at which the terminal projection first rode
+    /// the stream (`None` while the baseline acknowledgement is pending);
+    /// the display hold is counted from it.
+    terminal_submitted_at: Option<u64>,
+    /// Absolute simulation millisecond at which an unacknowledged terminal
+    /// expires and the `Destroy` follows regardless (bounded fallback).
+    terminal_noack_at: u64,
+    /// Surface position bits (f32), team tag and definition captured at
+    ///create: the notice-host diagnostic needs them after the
+    /// actor has already left the live list.
+    notice_position_bits: [u32; 3],
+    notice_team: u64,
+    notice_definition: u64,
+}
+
+///: one owner-only, presentation-only notice host (opt-in
+/// diagnostic): its wire is reserved from the deployed-actor block until
+/// bounded cleanup, the create rides the controller link (comp 72), and
+/// the frozen passive terminal state is one acknowledged full projection.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MineNotice {
+    wire: u32,
+    create_sent: bool,
+    records_in_flight: u32,
+    /// Simulation millisecond at which the helper's `Destroy` is due.
+    release_at: u64,
+    /// The bare `Destroy` has been queued; the view clears once it is
+    /// acknowledged (or the hard cleanup cap expires).
+    destroy_pushed: bool,
+    /// The queued `Destroy` reached transport at least once; the clear only
+    /// considers acknowledged (`records_in_flight == 0`) *sent* destroys,
+    /// never one that has merely been queued this very pass.
+    destroy_sent: bool,
 }
 
 struct ObjectiveView {

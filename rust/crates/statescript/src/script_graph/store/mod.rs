@@ -809,6 +809,9 @@ pub struct GraphStoreInner {
     pub(super) entities: BTreeMap<u64, Body>,
     pub(super) entity_mirror_components: BTreeMap<u64, (bool, bool)>,
     pub(super) entity_component_flags: BTreeMap<u64, EntityCreateComponents>,
+    /// Role-evidence resolution for the presentation-only notice host,
+    /// computed once per loaded catalog (see `notice_host_definition`).
+    notice_hosts: OnceLock<Vec<u64>>,
     pub(super) mode_variables: BTreeMap<u64, BTreeMap<u32, ModeValue>>,
     pub(super) preset_mode_variables: BTreeMap<u64, BTreeMap<u64, BTreeMap<u32, ModeValue>>>,
     pub(super) mode_scripts: BTreeMap<u64, ModeScripts>,
@@ -824,5 +827,6 @@ pub struct GraphStoreInner {
 }
 
 mod catalog;
+mod notice_host;
 mod ray_receivers;
 pub use catalog::*;

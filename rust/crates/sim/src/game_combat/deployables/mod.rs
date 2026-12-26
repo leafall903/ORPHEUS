@@ -16,6 +16,7 @@ mod amplification;
 mod barriers;
 mod burn_zones;
 mod companion;
+pub(crate) mod receivers;
 
 #[cfg(test)]
 pub use burn_zones::PersistentBurnZone;
@@ -23,7 +24,6 @@ mod fuse;
 mod motion;
 mod pet_model_attachment;
 mod proximity;
-mod receivers;
 mod remote_control;
 mod sight_queries;
 
@@ -37,7 +37,7 @@ use crate::{
     match_scene::{HERO_BIT, team_filter_component},
     script_expr::{self, EmptyContext, valid_entity},
     script_graph::{GraphStore, asset_guid, graph_asset_index},
-    script_init::{Component, MAX_INIT_WORK, PlayScript, ReportedShot, Root, Site},
+    script_init::{Component, MAX_INIT_WORK, PlayScript, Root, Site},
     script_wire::{Value, Variables},
     vitals::{Death, Vitals},
     world::{Create, EntityUpdate, Movement, Operation},
@@ -141,7 +141,7 @@ pub struct BarrierProbeEntry {
 }
 
 #[derive(bevy_ecs::component::Component)]
-pub(super) struct RoomPet {
+pub(crate) struct RoomPet {
     pub(super) owner: u32,
     pub(super) authored_owner: Option<u32>,
     pub(super) owner_component: bool,
@@ -155,7 +155,7 @@ pub(super) struct RoomPet {
     pub(super) velocity: Vec3,
     pub(super) yaw: i32,
     pub(super) pitch: i32,
-    pub(super) vitals: Option<Vitals>,
+    pub(crate) vitals: Option<Vitals>,
     pub(super) create_components: (bool, bool),
     pub(super) with_create_movement: bool,
     pub(super) published_movement: bool,
@@ -164,7 +164,7 @@ pub(super) struct RoomPet {
     pub(super) solid_wall: bool,
     /// Optional parent pet wire ID for multi-pillar structures (e.g. Mei Ice Wall flanks).
     pub(super) parent_pet: Option<u32>,
-    /// Autonomous combat turret / companion (Torbj枚rn Turret / Ashe B.O.B.) fire cooldown in ticks.
+    /// Autonomous combat turret / companion (Torbj?rn Turret / Ashe B.O.B.) fire cooldown in ticks.
     pub(super) ai_fire_cooldown: u16,
     /// Opening charge ticks remaining for high-HP autonomous companions (B.O.B.).
     pub(super) charge_ticks: u16,
@@ -174,7 +174,7 @@ pub(super) struct RoomPet {
     pub(super) companion: Option<companion::Companion>,
     pub(super) relative_model_pose: Option<Movement>,
     pub(super) spawn_model_pose: Option<Movement>,
-    pub(super) component: Option<Component>,
+    pub(crate) component: Option<Component>,
     pub(super) retirement_requested: bool,
 }
 
@@ -683,6 +683,11 @@ impl RoomSimulation {
                 return;
             }
         };
+        let graphs = self
+            .world
+            .resource::<crate::room_script_world::components::ScriptEnvResource>()
+            .graphs
+            .clone();
         mine_room::set_mine_baseline(
             &mut self.world,
             wire,
@@ -691,6 +696,7 @@ impl RoomSimulation {
                 snapshot: projected,
                 payload,
             },
+            &graphs,
         );
     }
 }
@@ -765,7 +771,7 @@ fn entity_create_update_ext(
             .unwrap_or([0.0; 3]);
         // Attached pets (e.g. Reinhardt/Brigitte barriers) use local transforms
         // relative to `movement_parent`: setting world `yaw` here double-rotates
-        // the shield (180° backwards when facing South).
+        // the shield (180? backwards when facing South).
         create.position = offset.map(|v| v as f32);
         create.rotation = [0.0, 0.0, 0.0, 1.0];
         create.movement = Some(Movement {
@@ -845,8 +851,11 @@ fn pet_owner_component_update(wire: u32, pet_owner: u32) -> EntityUpdate {
         ..EntityUpdate::default()
     }
 }
-
-fn take_entity_health(wire: u32, vitals: &mut Vitals, wire_vitals: bool) -> Option<EntityUpdate> {
+pub(in crate::game_combat) fn take_entity_health(
+    wire: u32,
+    vitals: &mut Vitals,
+    wire_vitals: bool,
+) -> Option<EntityUpdate> {
     if !wire_vitals {
         vitals.clear_changed();
         return None;
@@ -859,15 +868,23 @@ fn take_entity_health(wire: u32, vitals: &mut Vitals, wire_vitals: bool) -> Opti
     })
 }
 
+/// Health-pool wire admission from the pack's `.003` Mirror table.
+pub(in crate::game_combat) fn entity_mirror_health_admission(
+    graphs: Option<&crate::script_graph::GraphStore>,
+    definition: u64,
+) -> bool {
+    resolve_entity_mirror_components(graphs, definition, false).1
+}
+
 #[derive(bevy_ecs::component::Component)]
-pub(super) struct RoomDeployable {
+pub(crate) struct RoomDeployable {
     pub(super) owner: u32,
     pub(super) ecs_entity: Entity,
     pub(super) team: u8,
     pub(super) definition: u64,
     pub(super) position: Vec3,
     pub(super) yaw: i32,
-    pub(super) vitals: Option<Vitals>,
+    pub(crate) vitals: Option<Vitals>,
     create_components: (bool, bool),
     pub(super) pet_owner: Option<u32>,
     with_create_movement: bool,
@@ -884,7 +901,7 @@ pub(super) struct RoomDeployable {
     pub(super) pull: Option<super::projectile_controllers::FlightPull>,
     fuse: Option<fuse::Fuse>,
     pub(super) script_motion: motion::ScriptMotion,
-    pub(super) component: Option<Component>,
+    pub(crate) component: Option<Component>,
     pub(super) retirement_requested: bool,
 }
 
@@ -1074,7 +1091,7 @@ impl RoomSimulation {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::game_combat) fn spawn_room_pet(
+    pub(crate) fn spawn_room_pet(
         &mut self,
         owner: u32,
         team: u8,
@@ -1103,7 +1120,7 @@ impl RoomSimulation {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub(in crate::game_combat) fn spawn_room_pet_with_owner(
+    pub(crate) fn spawn_room_pet_with_owner(
         &mut self,
         owner: u32,
         team: u8,
@@ -1328,156 +1345,6 @@ mod spawning;
 mod stepping;
 #[cfg(test)]
 mod tests;
+mod volley_hits;
 
-fn queue_deployable_volley_hits(
-    component: &Component,
-    host: &mut crate::room_script_world::RoomScriptWorld<'_>,
-    shots: &[ReportedShot],
-    tick: u32,
-) {
-    let Some(frame) = host
-        .world
-        .get_resource::<crate::room_script_world::components::ScriptEnvResource>()
-        .and_then(|env| env.spatial_frame.clone())
-    else {
-        return;
-    };
-    let Some((wire_entity, owner, team)) = host
-        .world
-        .get::<crate::room_script_world::components::ScriptSubjectComponent>(host.subject)
-        .map(|s| (s.entity, s.owner, s.team))
-    else {
-        return;
-    };
-    let Some(position) = host
-        .world
-        .get::<crate::room_script_world::components::ScriptPoseComponent>(host.subject)
-        .map(|p| p.position)
-    else {
-        return;
-    };
-    let default_origin = [position[0], position[1] + 0.85, position[2]];
-    for report in shots {
-        let shot = report.event;
-        let Some(node) = component.shot_node(&shot) else {
-            continue;
-        };
-        let hp_guid = node.field("m_hardPoint").and_then(|v| {
-            crate::script_graph::asset_guid(v).or_else(|| {
-                component
-                    .evaluate_shot_config(&shot, v, host)
-                    .ok()
-                    .and_then(|val| match val {
-                        Value::Asset(id) => Some(id),
-                        _ => None,
-                    })
-            })
-        });
-        let origin = hp_guid
-            .and_then(|hp| {
-                <crate::room_script_world::RoomScriptWorld<'_> as crate::script_init::World>::body_bone_point(
-                    host,
-                    wire_entity,
-                    hp,
-                    [0.0; 3],
-                )
-            })
-            .unwrap_or(default_origin);
-        let amount = node
-            .field("m_6396149F")
-            .and_then(|v| v.get("m_modifyHealth"))
-            .and_then(|v| v.get("m_amount"))
-            .or_else(|| node.field("m_modifyHealth").and_then(|v| v.get("m_amount")))
-            .and_then(|expr| component.evaluate_shot_config(&shot, expr, host).ok())
-            .and_then(|v| match v {
-                Value::Float(n) if n.is_finite() => Some(n),
-                Value::Integer(n) => Some(n as f64),
-                _ => None,
-            })
-            .unwrap_or(0.0);
-        if amount == 0.0 {
-            continue;
-        }
-        let max_range = node
-            .field("m_range")
-            .or_else(|| node.field("m_244723D6"))
-            .and_then(|expr| component.evaluate_shot_config(&shot, expr, host).ok())
-            .and_then(|v| match v {
-                Value::Float(n) if n.is_finite() && n > 0.0 => Some(n),
-                Value::Integer(n) if n > 0 => Some(n as f64),
-                _ => None,
-            })
-            .unwrap_or(40.0);
-        let filter = node.field("m_filter");
-        let team_mode = filter
-            .and_then(|f| f.get("m_66747E7D"))
-            .and_then(Json::as_u64)
-            .unwrap_or(0);
-        let hostile_flag = filter
-            .and_then(|f| f.get("m_89831602"))
-            .and_then(Json::as_u64)
-            .unwrap_or(0);
-        let site = Site {
-            entity: wire_entity,
-            instance: shot.instance,
-            graph: shot.graph,
-            node: Some(shot.raw_state),
-        };
-        let mut best: Option<(f64, u32)> = None;
-        for candidate in frame.candidates() {
-            if candidate.entity == wire_entity || candidate.entity == owner {
-                continue;
-            }
-            let team_ok = match (team_mode, hostile_flag) {
-                (1, 0) => candidate.team == team,
-                (2, _) | (_, 1) => candidate.team != team,
-                _ if amount > 0.0 => candidate.team == team,
-                _ => candidate.team != team,
-            };
-            if !team_ok {
-                continue;
-            }
-            let target_pos = [
-                candidate.position[0],
-                candidate.position[1] + 1.0,
-                candidate.position[2],
-            ];
-            let dx = target_pos[0] - origin[0];
-            let dy = target_pos[1] - origin[1];
-            let dz = target_pos[2] - origin[2];
-            let dist = dx.hypot(dy).hypot(dz);
-            if dist <= 1e-4 || dist > max_range {
-                continue;
-            }
-            if best.is_some_and(|(prev, _)| dist >= prev) {
-                continue;
-            }
-            let dir = [dx / dist, dy / dist, dz / dist];
-            if let Some(Some(hit)) = frame.ray_cast(site, tick, origin, dir, dist) {
-                if hit.distance + 0.35 < dist {
-                    continue;
-                }
-            }
-            best = Some((dist, candidate.entity));
-        }
-        if let Some((_, target)) = best {
-            if let Some(mut outbox) =
-                host.world
-                    .get_mut::<crate::room_script_world::components::ScriptRequestsOutboxComponent>(
-                        host.subject,
-                    )
-            {
-                if amount < 0.0 {
-                    let _ = outbox.script_requests.queue_contact_damage(
-                        &frame,
-                        tick,
-                        -amount,
-                        &[(target, None)],
-                    );
-                } else {
-                    let _ = outbox.script_requests.queue_health(&frame, target, amount);
-                }
-            }
-        }
-    }
-}
+pub(in crate::game_combat::deployables) use volley_hits::queue_deployable_volley_hits;

@@ -180,6 +180,10 @@ pub(crate) struct RoomEventsOutboxResource {
     pub(crate) external_enemy_damage: Vec<EnemyDamage>,
     pub(crate) scripted_health: Vec<EntityUpdate>,
     pub(crate) retired_enemies: Vec<u32>,
+    /// Terminal lifecycle records of deployed actors retired during this
+    /// step, read (not drained) by every viewer's delivery pass of the same
+    /// tick and cleared at the start of the next one.
+    pub(crate) mine_outcomes: Vec<super::mine_room::MineOutcome>,
     pub(crate) defender_messages: Vec<DefenderMessage>,
     pub(crate) mode_voice_requests: Vec<VoiceRequest>,
     pub(crate) player_cues: Vec<PlayerRoomCue>,

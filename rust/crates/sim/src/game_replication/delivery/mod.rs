@@ -105,6 +105,11 @@ pub(super) enum Delivery {
         view: MineView,
         last: u32,
     },
+    MineNotice {
+        wire: u32,
+        last: u32,
+        destroy: bool,
+    },
     BioticFrame {
         last: u32,
     },
@@ -133,7 +138,10 @@ fn acknowledged_contact(
 
 mod body_lifecycle;
 mod bot_controllers;
+pub(in crate::game_replication) use mine_notice::MINE_NOTICE_MAX_CONCURRENT;
 mod input_and_weapons;
+mod mine_notice;
+mod mine_terminal;
 pub(crate) mod notices;
 mod presentation;
 
@@ -223,7 +231,11 @@ impl WorldDelivery {
             next_biotic_view: FIRST_BIOTIC_VIEW,
             mine_seen: HashMap::new(),
             mine_retiring: HashMap::new(),
+            mine_notices: Vec::new(),
+            mine_notice_projection: HashMap::new(),
+            next_notice: 0,
             mine_owner_handoffs: HashMap::new(),
+            mine_end_projection: HashMap::new(),
             mine_observer_handoffs: HashMap::new(),
             observer_clean_identities: HashMap::new(),
         }
@@ -304,6 +316,7 @@ impl WorldDelivery {
         self.mine_seen.clear();
         self.mine_retiring.clear();
         self.mine_owner_handoffs.clear();
+        self.mine_end_projection.clear();
         self.mine_observer_handoffs.clear();
         self.observer_clean_identities.clear();
         self.bot_chunk_waited = false;
@@ -806,13 +819,22 @@ impl WorldDelivery {
                     })
                 }
             }
+            Delivery::MineNotice { .. } => self.notice_is_current(record),
             Delivery::MineScene { view, last } => {
-                self.mine_seen.get(&view.actor).is_some_and(|live| {
+                let live = self.mine_seen.get(&view.actor).is_some_and(|live| {
                     live.generation == view.generation && live.wire == view.wire
-                }) && self
-                    .scene_views
-                    .get(&view.wire)
-                    .is_some_and(|stream| stream.pending().any(|(pending, _, _)| pending == last))
+                });
+                // A terminal projection stays resendable while its viewer's
+                // retiring record still exists (owner and observer alike); the
+                // record's own pending list bounds the resend and the destroy's
+                // acknowledgement ends the view, so no resend outlives the wire.
+                let retiring = self.mine_retiring.get(&view.wire).is_some_and(|retiring| {
+                    retiring.actor == view.actor && retiring.generation == view.generation
+                });
+                (live || retiring)
+                    && self.scene_views.get(&view.wire).is_some_and(|stream| {
+                        stream.pending().any(|(pending, _, _)| pending == last)
+                    })
             }
             Delivery::BioticFrame { last } => self.biotic_views.get(&entity).is_some_and(|view| {
                 !view.retiring
@@ -853,6 +875,11 @@ impl WorldDelivery {
         let mut retry = Vec::new();
         for packet in report.packets {
             for record in packet.records {
+                if let Delivery::MineNotice { wire, .. } = record.delivery {
+                    if let Some(notice) = self.mine_notices.iter_mut().find(|n| n.wire == wire) {
+                        notice.records_in_flight = notice.records_in_flight.saturating_sub(1);
+                    }
+                }
                 if let Delivery::MineActor {
                     view,
                     destroy: false,
@@ -886,6 +913,9 @@ impl WorldDelivery {
                     );
                 }
                 match (packet.arrived, record.delivery) {
+                    (arrived, Delivery::MineNotice { .. }) => {
+                        self.notice_record_ack(record, arrived, &mut retry);
+                    }
                     (
                         arrived,
                         Delivery::SceneScript { last } | Delivery::MineScene { last, .. },
@@ -903,6 +933,29 @@ impl WorldDelivery {
                         } else {
                             stream.lost(last)
                         };
+                        if arrived {
+                            if let Delivery::MineScene { view, .. } = record.delivery {
+                                // The actor's scene stream is only open for
+                                // the viewer whose create carried the owner
+                                // link, so an acknowledged chunk with nothing
+                                // else pending acks exactly that record (the
+                                // idle baseline was already acknowledged to
+                                // open the stream). The stream state is read
+                                // after `arrived` so the acknowledged chunk
+                                // itself no longer counts as pending.
+                                if stream.pending().next().is_none() {
+                                    if let Some(retiring) =
+                                        self.mine_retiring.get_mut(&record.update.entity)
+                                    {
+                                        if retiring.actor == view.actor
+                                            && retiring.generation == view.generation
+                                        {
+                                            retiring.terminal_acked = true;
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         if delivery.advanced {
                             let _presented = self
                                 .pending_respawn_presentation
@@ -1270,13 +1323,30 @@ impl WorldDelivery {
                     {
                         return None;
                     }
+                    Delivery::MineNotice {
+                        destroy: true,
+                        wire,
+                        ..
+                    } if self
+                        .mine_notices
+                        .iter()
+                        .any(|notice| notice.wire == wire && notice.records_in_flight != 0) =>
+                    {
+                        return None;
+                    }
                     Delivery::ParticipantDestroy
                         if !self.created.contains(&record.update.entity) =>
                     {
                         return None;
                     }
-                    Delivery::SceneScript { last } | Delivery::MineScene { last, .. }
-                        if !self
+                    Delivery::SceneScript { last }
+                    | Delivery::MineScene { last, .. }
+                    | Delivery::MineNotice {
+                        last,
+                        destroy: false,
+                        ..
+                    } if last != 0
+                        && !self
                             .scene_views
                             .get(&record.update.entity)
                             .is_some_and(|stream| stream.ready_to_send(last)) =>

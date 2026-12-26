@@ -1372,6 +1372,42 @@ impl WorldDelivery {
         Ok(())
     }
 
+    /// The actor's final immutable projection for its owner: the frozen
+    /// baseline carrying the authored end-state variable (merged,
+    /// re-keyed, latch-cleared, and with its authored end callouts appended
+    /// by the retirement pass) is pushed as a replacement full chunk on the
+    /// actor's live scene stream. The existing reliable data lifecycle
+    /// resends it until acknowledged; the caller withholds the `Destroy`
+    /// until then (bounded fallback applies).
+    pub(in crate::game_replication) fn present_mine_terminal(
+        &mut self,
+        view: MineView,
+        snapshot: &crate::script_snapshot_wire::ProjectedSnapshot,
+        encoder: &SnapshotEncoder<'_>,
+    ) -> io::Result<()> {
+        let wire = view.wire;
+        let Some(stream) = self.scene_views.get_mut(&wire) else {
+            return Ok(());
+        };
+        if stream.base().is_none() {
+            return Ok(());
+        }
+        let payload = encoder.full(snapshot).map_err(invalid)?;
+        let chunk = stream.full(&payload, snapshot.clone()).map_err(invalid)?;
+        ensure_script_chunk_fits(
+            &chunk.update,
+            "mine terminal projection exceeds the datagram budget",
+        )?;
+        self.push(Record {
+            update: chunk.update,
+            delivery: Delivery::MineScene {
+                view,
+                last: chunk.last,
+            },
+        });
+        Ok(())
+    }
+
     pub(in crate::game_replication) fn present_static_scene_baseline(
         &mut self,
         baseline: &crate::script_snapshot_wire::StaticSceneBaseline,

@@ -91,6 +91,24 @@ resulting snapshot-without-active-states as a completed script; a record
 with a resolvable binding still mounts its VM and is retired by the same
 sweep when that script completes.
 
+The Rust-only [deployable terminal fixture](../fixtures/behavior/deployable-terminal-v1.json)
+pins the retirement lifecycle of a deployed actor on the owner and observer
+streams: exactly one terminal projection, its authored end callouts riding an
+acknowledged observer delta so the end effect replays at the event, the bare
+`Destroy` released on the acknowledgement after the display window (or at the
+no-acknowledgement bound), resend-once semantics for a lost projection, and
+the silent replacement path. When the loaded catalog declares exactly one
+model-free, root-free scriptable pet with the attachment policy pair and no
+gameplay or model components, that definition is resolved automatically as
+the notice host: the acknowledged owner terminal releases the actor
+immediately and re-presents the frozen passive state (end flag, cleared
+deployment latch, ended visual states — no actions) on a distinct owner-only
+helper entity cleaned up within the window. Missing or ambiguous catalog
+evidence keeps the held presentation; the no-acknowledgement bound is never
+shortened and observers never see a helper. The end variables are the ones the
+actor graph's presenter bindings declare; no identity or GUID appears in
+production code.
+
 The Rust [custom-room creation contract](../fixtures/behavior/custom-room-create-v1.json) compares 104319 default room settings, roster, and leave message bodies against the Python reference using a synthetic player and room.
 
 The Rust-only [custom preset availability contract](../fixtures/behavior/custom-preset-availability-v1.json) checks the login celebration used by the 104319 client to admit seasonal custom presets. It covers an empty event list, Halloween, Anniversary, the raw Anniversary GUID, and an Anniversary Remix. The fallback record uses the lobby date range with empty rewards and map swaps. A matching configured record keeps its existing fields and dates.

@@ -1196,7 +1196,7 @@ impl Room {
         {
             peer.world
                 .retain_scripted_projectiles(world.scene.simulation(), tick);
-            peer.world.sync_mines(world.scene.simulation())?;
+            peer.world.sync_mines(world.scene.simulation_mut())?;
         }
         for cue in player_cues {
             let peer = self.members.values_mut().find_map(|member| {
