@@ -74,7 +74,7 @@ const SERVE_USAGE: &str =
        [--debug-control] [--gm-events] [--log-level <level>] [--junkenstein-validation <json>]
        [--workshop-script <ow-file>] [--mod-script <lua-file>] [--ai-script <lua-file>]
 
-Starts the native 1.74 server. --host must name a concrete private or loopback IPv4
+Starts the native 1.74 server. --host must name a concrete private, loopback, or shared IPv4
 address (defaults to 127.0.0.1). The loopback 3D inspector (--debug-port) and room
 Host Console (--debug-control, disabled by default) require a build with
 --features inspector. --gm-events enables the local /gm publisher and requires

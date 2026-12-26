@@ -50,6 +50,10 @@ orpheus doctor                      # 检查客户端路径、缓存与本地端
 cargo test --locked --workspace     # 运行测试套件（无需游戏文件）
 ```
 
+在受信任的 Tailscale 网络中，房主运行 `orpheus host --host 100.64.0.1`，
+访客运行 `orpheus join 100.64.0.1:1119`。请将示例地址替换为房主的
+Tailscale IPv4 地址。访客须已获得 Tailscale 访问权限，房主防火墙也须允许连接。
+
 Linux / Steam Proton 手动注入见 [docs/PROTON_HELPER.md](docs/PROTON_HELPER.md)。
 
 ## 文档与协议

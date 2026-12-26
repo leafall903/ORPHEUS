@@ -187,6 +187,38 @@ fn join_dry_run_resolves_target_host_port_and_locale() {
 }
 
 #[test]
+fn host_and_join_dry_runs_accept_shared_ipv4_addresses() {
+    let host = orpheus_bin()
+        .args(["host", "--host", "100.64.0.1", "--dry-run"])
+        .output()
+        .unwrap();
+    assert!(
+        host.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&host.stderr)
+    );
+    assert!(String::from_utf8_lossy(&host.stdout).contains("bind=100.64.0.1"));
+
+    let temp = tempfile::tempdir().unwrap();
+    let install_dir = temp.path().join("Overwatch");
+    MiniInstall::default().write(&install_dir);
+    let join = orpheus_bin()
+        .args(["join", "100.64.0.1:1119", "--game"])
+        .arg(&install_dir)
+        .arg("--dry-run")
+        .output()
+        .unwrap();
+    assert!(
+        join.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&join.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&join.stdout);
+    assert!(stdout.contains("--BNetServer=100.64.0.1:1119"));
+    assert!(stdout.contains("ORPHEUS_RELAY_HOST=100.64.0.1"));
+}
+
+#[test]
 fn test_affected_maps_changed_paths_through_workspace_dag() {
     let out = orpheus_bin()
         .args([

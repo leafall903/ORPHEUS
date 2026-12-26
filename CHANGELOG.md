@@ -4,6 +4,10 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+### Bug Fixes / 问题修复
+- Accept shared IPv4 addresses in `100.64.0.0/10` for explicit server binds and join targets, so Tailscale peers can connect using the host's overlay address.
+- 显式指定服务器监听地址或联机目标时支持 `100.64.0.0/10`，可直接使用房主的 Tailscale IPv4。
+
 ## v0.2.4 (2026-12-26)
 
 ### Bug Fixes / 问题修复
