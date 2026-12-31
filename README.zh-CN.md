@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/leafall903/ORPHEUS/actions/workflows/public-checks.yml/badge.svg?branch=rust)](https://github.com/leafall903/ORPHEUS/actions/workflows/public-checks.yml?query=branch%3Arust)
 [![Release](https://img.shields.io/github/v/release/leafall903/ORPHEUS)](https://github.com/leafall903/ORPHEUS/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/tqukqjAk7)
 
 [English](README.md) · [Releases](https://github.com/leafall903/ORPHEUS/releases) · [架构文档](docs/NATIVE_SERVER_ARCHITECTURE.md) · [Lua Mod 文档](docs/LUA_MOD_API.md) · [进度状态](docs/STATE.md) · [路线图](docs/ROADMAP.md)
@@ -69,4 +69,4 @@ Linux / Steam Proton 手动注入见 [docs/PROTON_HELPER.md](docs/PROTON_HELPER.
 ## 文档与协议
 
 - [架构文档](docs/NATIVE_SERVER_ARCHITECTURE.md) · [运行包指南](data/README.md) · [Lua Mod 文档](docs/LUA_MOD_API.md) · [行为契约](docs/BEHAVIOR_CONTRACTS.md) · [进度状态](docs/STATE.md) · [路线图](docs/ROADMAP.md) · [分支说明](docs/BRANCH_TRANSITION.md) · [贡献指南](CONTRIBUTING.md)
-- 采用 [MIT 协议](LICENSE) 开源（上游研究致谢见 [CREDITS.md](CREDITS.md)）。本项目为独立社区开源项目，与暴雪娱乐无隶属关系，仓库不包含任何游戏资源或密钥。
+- 采用 [GNU AGPLv3 协议](LICENSE)（`AGPL-3.0-only`）开源（保留的上游 MIT 版权声明见 [NOTICE](NOTICE)，上游研究致谢见 [CREDITS.md](CREDITS.md)）。本项目为独立社区开源项目，与暴雪娱乐无隶属关系，仓库不包含任何游戏资源或密钥。

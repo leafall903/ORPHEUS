@@ -50,7 +50,7 @@ resolver = "3"
 version = "0.2.4"
 edition = "2024"
 rust-version = "1.85"
-license = "MIT"
+license = "AGPL-3.0-only"
 publish = false
 
 [workspace.lints.rust]

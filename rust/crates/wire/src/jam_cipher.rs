@@ -1,7 +1,7 @@
 //! PANAMA stream cipher in the JAM lobby protocol's word order.
 //!
 //! Ported from `ow174/jam/cipher.py`. The original MIT notice and upstream
-//! attribution are retained in `LICENSE` and `CREDITS.md`.
+//! attribution are retained in `NOTICE` and `CREDITS.md`.
 
 const BLOCK_SIZE: usize = 32;
 

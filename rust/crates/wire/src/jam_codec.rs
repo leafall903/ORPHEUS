@@ -1,7 +1,7 @@
 //! JAM lobby and game message fields, encoded in the order of the target build's schema.
 //!
 //! Ported from `ow174/jam/codec.py` and `ow174/jam/values.py`. The inherited
-//! MIT notice and protocol research credits remain in `LICENSE` and `CREDITS.md`.
+//! MIT notice and protocol research credits remain in `NOTICE` and `CREDITS.md`.
 
 use serde::Deserialize;
 use std::collections::BTreeMap;

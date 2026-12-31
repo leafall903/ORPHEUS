@@ -2,7 +2,7 @@
 
 [![Build](https://github.com/leafall903/ORPHEUS/actions/workflows/public-checks.yml/badge.svg?branch=main)](https://github.com/leafall903/ORPHEUS/actions/workflows/public-checks.yml?query=branch%3Amain)
 [![Release](https://img.shields.io/github/v/release/leafall903/ORPHEUS)](https://github.com/leafall903/ORPHEUS/releases)
-[![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
+[![License: AGPL v3](https://img.shields.io/badge/License-AGPL_v3-blue.svg)](LICENSE)
 [![Discord](https://img.shields.io/badge/Discord-Join-5865F2?logo=discord&logoColor=white)](https://discord.gg/6TjFpGxMsW)
 
 [简体中文](README.zh-CN.md) · [Releases](https://github.com/leafall903/ORPHEUS/releases) · [Architecture](docs/NATIVE_SERVER_ARCHITECTURE.md) · [Lua Mod API](docs/LUA_MOD_API.md) · [Status](docs/STATE.md) · [Roadmap](docs/ROADMAP.md)
@@ -69,4 +69,4 @@ For Linux / Steam Proton manual injection, see [docs/PROTON_HELPER.md](docs/PROT
 ## Documentation & License
 
 - [Architecture](docs/NATIVE_SERVER_ARCHITECTURE.md) · [Runtime Data](data/README.md) · [Lua Mod API](docs/LUA_MOD_API.md) · [Behavior Contracts](docs/BEHAVIOR_CONTRACTS.md) · [Status](docs/STATE.md) · [Roadmap](docs/ROADMAP.md) · [Branch Guide](docs/BRANCH_TRANSITION.md) · [Contributing](CONTRIBUTING.md)
-- Licensed under [MIT](LICENSE) (see [CREDITS.md](CREDITS.md) for upstream research credits). ORPHEUS is an independent community project and is not affiliated with Blizzard Entertainment; no game assets or keys are distributed here.
+- Licensed under [GNU AGPLv3](LICENSE) (`AGPL-3.0-only`; see [NOTICE](NOTICE) for preserved upstream MIT notices and [CREDITS.md](CREDITS.md) for upstream research credits). ORPHEUS is an independent community project and is not affiliated with Blizzard Entertainment; no game assets or keys are distributed here.

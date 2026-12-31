@@ -1,6 +1,6 @@
 # Credits & Contributors
 
-ORPHEUS builds on community Overwatch 1.74 research, preservation tooling, and open-source Rust/Python libraries. Upstream copyright notices remain intact in [LICENSE](LICENSE).
+ORPHEUS is distributed under [GNU AGPLv3](LICENSE) (`AGPL-3.0-only`) and builds on community Overwatch 1.74 research, preservation tooling, and open-source Rust/Python libraries. Upstream MIT copyright and permission notices remain intact in [NOTICE](NOTICE).
 
 ## Contributors
 
