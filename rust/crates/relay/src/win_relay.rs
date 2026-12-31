@@ -27,10 +27,6 @@ use crate::{
         needs_display_filter, retain_display_components, select_resource,
     },
     parse_ipv4_host_order,
-    rce_mitigation::{
-        MemoryReader, MitigationMode, MitigationSpec, MitigationState, PRIMARY_MITIGATION,
-        SECONDARY_MITIGATION, apply_mitigation_with_ops, parse_mitigation_mode,
-    },
 };
 
 const DLL_PROCESS_ATTACH: u32 = 1;
@@ -896,33 +892,6 @@ fn log_patch_outcome(stage: &str, address: usize, outcome: PatchOutcome) {
     }
 }
 
-struct Win32MemoryReader;
-
-impl MemoryReader for Win32MemoryReader {
-    fn read_bytes(&mut self, address: usize, dst: &mut [u8]) -> bool {
-        unsafe { read_local(address, dst.as_mut_ptr(), dst.len()) }
-    }
-}
-
-unsafe fn install_rce_mitigation(base: usize, end: usize, spec: &MitigationSpec) -> InstallResult {
-    let mut reader = Win32MemoryReader;
-    let mut ops = Win32PatchOps;
-    let res = apply_mitigation_with_ops(&mut reader, &mut ops, base, end, spec);
-    if let Some(outcome) = res.outcome {
-        log_patch_outcome(spec.name, base + spec.sig_rva + spec.patch_offset, outcome);
-    }
-    let state = match res.state {
-        MitigationState::Waiting => InstallState::Waiting,
-        MitigationState::Installed | MitigationState::AlreadyPatched => InstallState::Installed,
-        MitigationState::Failed => InstallState::Failed,
-    };
-    InstallResult {
-        state,
-        stage: res.stage,
-        error: res.error,
-    }
-}
-
 unsafe fn atomic_patch8(
     stage: &str,
     address: usize,
@@ -1372,48 +1341,9 @@ unsafe extern "system" fn worker(_param: *mut c_void) -> u32 {
             gallery = InstallState::Failed;
         }
     }
-    let rce_mode = parse_mitigation_mode(read_env_ascii(b"ORPHEUS_RCE_PATCH\0").as_deref());
-    let mut rce_primary = if rce_mode == MitigationMode::Disabled {
-        InstallState::Installed
-    } else {
-        InstallState::Waiting
-    };
-    let mut rce_secondary = if rce_mode == MitigationMode::Extra {
-        InstallState::Waiting
-    } else {
-        InstallState::Installed
-    };
     let _keep_gallery_mutex_alive = gallery_mutex;
     let mut loop_idx: u64 = 0;
     loop {
-        if loop_idx % 20 == 0 {
-            if rce_primary == InstallState::Waiting {
-                let res = unsafe { install_rce_mitigation(base, img_hi, &PRIMARY_MITIGATION) };
-                rce_primary = res.state;
-                if rce_primary != InstallState::Waiting {
-                    log_line(&format!(
-                        "[rce] {} {}: stage={} error={}",
-                        PRIMARY_MITIGATION.name,
-                        rce_primary.label(),
-                        res.stage,
-                        res.error
-                    ));
-                }
-            }
-            if rce_secondary == InstallState::Waiting {
-                let res = unsafe { install_rce_mitigation(base, img_hi, &SECONDARY_MITIGATION) };
-                rce_secondary = res.state;
-                if rce_secondary != InstallState::Waiting {
-                    log_line(&format!(
-                        "[rce] {} {}: stage={} error={}",
-                        SECONDARY_MITIGATION.name,
-                        rce_secondary.label(),
-                        res.stage,
-                        res.error
-                    ));
-                }
-            }
-        }
         if preview == InstallState::Waiting && loop_idx % 20 == 0 {
             let res = unsafe { install_gallery_preview(base, img_hi) };
             preview = res.state;

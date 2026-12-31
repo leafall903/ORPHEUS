@@ -7,7 +7,6 @@
 
 pub mod gallery_patch;
 pub mod gallery_policy;
-pub mod rce_mitigation;
 
 #[cfg(windows)]
 #[allow(unsafe_code)]

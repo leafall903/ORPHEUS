@@ -4,13 +4,11 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
-### Relay: 1.74 client runtime RCE mitigation
+### License: GNU AGPLv3
 
-- `owwfd_relay.dll` now applies an in-memory runtime RCE mitigation for
-  Overwatch `1.74.0.0.104319` once the client finishes unpacking, reusing the
-  existing atomic 8-byte patcher. Enabled by default (`ORPHEUS_RCE_PATCH=1`);
-  set `ORPHEUS_RCE_PATCH=0` to disable or `ORPHEUS_RCE_PATCH=extra` to also
-  apply the optional secondary mitigation.
+- ORPHEUS is now distributed under the [GNU Affero General Public License v3.0](LICENSE)
+  (`AGPL-3.0-only`). Preserved upstream and prior MIT copyright notices are kept in
+  [NOTICE](NOTICE).
 
 ### Native Workshop: scripts in any language
 
