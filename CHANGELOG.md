@@ -4,6 +4,14 @@ This log records tested changes and their acceptance status. Entries are grouped
 
 ## Unreleased
 
+### Relay: 1.74 client runtime RCE mitigation
+
+- `owwfd_relay.dll` now applies an in-memory runtime RCE mitigation for
+  Overwatch `1.74.0.0.104319` once the client finishes unpacking, reusing the
+  existing atomic 8-byte patcher. Enabled by default (`ORPHEUS_RCE_PATCH=1`);
+  set `ORPHEUS_RCE_PATCH=0` to disable or `ORPHEUS_RCE_PATCH=extra` to also
+  apply the optional secondary mitigation.
+
 ### Native Workshop: scripts in any language
 
 - A script copied from a client in any of its 13 languages now loads from `Import Code`
