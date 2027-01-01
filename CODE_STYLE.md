@@ -2,12 +2,12 @@
 
 This document covers readability and design conventions that automated tools (`rustfmt`, `clippy`, and `code_quality_gates`) cannot check on their own.
 
-## 1. Architecture-First & Clean-Room MIT Independence
+## 1. Evaluate Existing Architecture First
 
 Before adding or changing behavior:
 
-- **Evaluate ORPHEUS's existing architecture first:** Reuse ORPHEUS's generic, data-driven Rust systems (`Bevy ECS`, `orpheus-statescript`, `orpheus-assets`) rather than adding one-off hero/map branches or duplicated helpers.
-- **Keep ORPHEUS strictly MIT:** Never copy or mechanically translate non-MIT code (such as `OpenWatch Snapshot License 1.0` or `AGPLv3` implementations) into ORPHEUS. Derive behavior independently from `104319` protocol facts, authored STU/StateScript data, and live-client observations.
+- **Reuse ORPHEUS's existing systems:** Prefer ORPHEUS's generic, data-driven Rust systems (`Bevy ECS`, `orpheus-statescript`, `orpheus-assets`) rather than adding one-off hero/map branches or duplicated helpers.
+- **Keep contributions MIT-compatible:** Derive behavior from `104319` protocol facts, authored STU/StateScript data, and live-client observations under the repository's MIT license.
 
 ## 2. Named Schema & Protocol Constants
 
