@@ -584,7 +584,8 @@ impl RoomScriptWorld<'_> {
             let target_pose = frame
                 .measured_actor_pose(candidate.entity)
                 .unwrap_or_else(|| frame.actor_target_pose(candidate.entity, candidate.position));
-            let dist = target_pose.surface_distance(center, None);
+            let end = end_offset.map(|v| [base[0] + v[0], base[1] + v[1], base[2] + v[2]]);
+            let dist = target_pose.surface_distance(center, end);
             if dist <= radius
                 && (!visible
                     || frame.aim_point_visible(sight_origin.unwrap_or(center), target_pose))
@@ -769,9 +770,9 @@ impl RoomScriptWorld<'_> {
         None
     }
 
-    pub(super) fn ecs_select_landing(&self, site: Site) -> LandingSelection {
+    pub(super) fn ecs_select_landing(&self, site: Site, reach: Option<f64>) -> LandingSelection {
         if self.owner_input().is_some() {
-            return self.owner_select_landing(site);
+            return self.owner_select_landing(site, reach);
         }
         LandingSelection::Unhandled
     }

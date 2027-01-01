@@ -38,6 +38,24 @@ pub fn fixture() -> Schemas {
     .unwrap()
 }
 
+/// Wait for one loopback datagram without advancing the simulated clock.
+pub(super) fn receive_request(state: &mut State, server: &UdpSocket, now: Duration) {
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let mut buffer = [0; MAX_DATAGRAM];
+    loop {
+        match server.recv_from(&mut buffer) {
+            Ok((len, source)) => {
+                state.receive(server, &buffer[..len], source, now).unwrap();
+                return;
+            }
+            Err(err) if err.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
+                thread::yield_now();
+            }
+            Err(err) => panic!("loopback request was not received: {err}"),
+        }
+    }
+}
+
 pub struct Client {
     pub socket: ClientSocket,
     pub cipher: LinkCipher,
@@ -214,6 +232,7 @@ pub struct WorldRecord {
     pub operation: Option<u8>,
     pub definition: Option<u32>,
     pub create_position: Option<[f32; 3]>,
+    pub create_movement: Option<ReceivedMovement>,
     pub create_filter: Option<u64>,
     pub movement: bool,
     pub movement_frame: Option<u32>,
@@ -245,6 +264,31 @@ pub struct ReceivedMovement {
     /// Native movement-state +360/+364: parent entity and authored BoneGUID index.
     #[allow(dead_code)]
     pub parent: Option<(u32, u32)>,
+}
+
+fn read_movement(movement: &mut BitReader<'_>) -> (u32, ReceivedMovement) {
+    let mut flags = 0;
+    if movement.bit().unwrap() {
+        for byte in 0..4 {
+            if movement.bit().unwrap() {
+                flags |= (movement.bits(8).unwrap() as u32) << (byte * 8);
+            }
+        }
+    }
+    assert!(!movement.bit().unwrap()); // fixed-precision grid
+    let frame_back = if movement.bit().unwrap() {
+        let width = if movement.bit().unwrap() {
+            4
+        } else if movement.bit().unwrap() {
+            10
+        } else {
+            32
+        };
+        movement.bits(width).unwrap() as u32
+    } else {
+        0
+    };
+    (frame_back, read_movement_pose(movement, flags))
 }
 
 fn read_movement_pose(r: &mut BitReader<'_>, flags: u32) -> ReceivedMovement {
@@ -320,6 +364,17 @@ fn read_movement_pose(r: &mut BitReader<'_>, flags: u32) -> ReceivedMovement {
         .bit()
         .unwrap()
         .then(|| (r.bits(32).unwrap() as u32, r.bits(32).unwrap() as u32));
+    // In a create, the component list immediately follows the movement.
+    delta(r, &[8, 12, 17]);
+    delta(r, &[8, 10, 24]);
+    delta(r, &[8, 12, 17]);
+    assert!(!r.bit().unwrap());
+    if r.bit().unwrap() {
+        assert!(!r.bit().unwrap());
+        assert!(r.bit().unwrap());
+        assert!(r.f32().unwrap().is_finite());
+        assert!(!r.bit().unwrap());
+    }
     ReceivedMovement {
         flags,
         yaw,
@@ -480,6 +535,7 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                 operation: None,
                 definition: None,
                 create_position: None,
+                create_movement: None,
                 create_filter: None,
                 movement: false,
                 movement_frame: None,
@@ -522,21 +578,26 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                 read_projectile_launch(&mut reader, &mut record.launched_projectiles);
             if reader.bit().unwrap() {
                 assert_eq!(reader.var_b().unwrap(), u32::MAX);
-                record.projectile_release = Some(reader.var_b().unwrap());
+                let frame = reader.var_b().unwrap();
                 assert_eq!(reader.bits(2).unwrap(), 0);
-                // A release may carry the authoritative impact position or a
-                // hidden sentinel for predicted projectiles.
+                // Flight corrections and releases share the same state header.
+                // Only a release carries the impact count.
                 assert!((0..3).all(|_| reader.f32().unwrap().is_finite()));
-                assert_eq!(reader.bits(5).unwrap(), 0);
-                assert!(reader.bit().unwrap()); // impact count is present
-                let count_width = if reader.bit().unwrap() {
-                    4
-                } else if reader.bit().unwrap() {
-                    8
-                } else {
-                    32
-                };
-                assert!(reader.bits(count_width).unwrap() > 0);
+                if reader.bit().unwrap() {
+                    assert!((0..3).all(|_| reader.f32().unwrap().is_finite()));
+                }
+                assert_eq!(reader.bits(4).unwrap(), 0);
+                if reader.bit().unwrap() {
+                    record.projectile_release = Some(frame);
+                    let count_width = if reader.bit().unwrap() {
+                        4
+                    } else if reader.bit().unwrap() {
+                        8
+                    } else {
+                        32
+                    };
+                    assert!(reader.bits(count_width).unwrap() > 0);
+                }
                 assert_eq!(reader.bits(6).unwrap(), 0);
             }
             assert!(reader.bit().unwrap());
@@ -545,29 +606,9 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                 let length = reader.bits(12).unwrap() as usize;
                 let mut movement = reader;
                 assert!(!movement.bit().unwrap()); // movement header
-                let mut flags = 0;
-                if movement.bit().unwrap() {
-                    for byte in 0..4 {
-                        if movement.bit().unwrap() {
-                            flags |= (movement.bits(8).unwrap() as u32) << (byte * 8);
-                        }
-                    }
-                }
-                assert!(!movement.bit().unwrap()); // fixed-precision grid
-                let frame_back = if movement.bit().unwrap() {
-                    let width = if movement.bit().unwrap() {
-                        4
-                    } else if movement.bit().unwrap() {
-                        10
-                    } else {
-                        32
-                    };
-                    movement.bits(width).unwrap() as u32
-                } else {
-                    0
-                };
+                let (frame_back, pose) = read_movement(&mut movement);
                 record.movement_frame = Some(tick.checked_sub(frame_back).unwrap());
-                record.movement_pose = Some(read_movement_pose(&mut movement, flags));
+                record.movement_pose = Some(pose);
                 reader.advance(length - 12).unwrap();
             }
             if reader.bit().unwrap() {
@@ -592,21 +633,22 @@ pub fn world_records(schemas: &Schemas, packet: &Packet) -> Vec<WorldRecord> {
                         if flags & (crate::world::WITH_TRANSFORM | crate::world::WITH_SCALE) != 0 {
                             reader.advance(3 * 32).unwrap();
                         }
-                        if flags & crate::world::WITH_MOVEMENT == 0 {
-                            let mut data = reader;
-                            if data.bits(8).unwrap() != 0 && data.bits(8).unwrap() == 26 {
-                                data.align();
-                                assert_eq!(data.bits(8).unwrap(), 1);
-                                assert_eq!(data.bits(8).unwrap(), 1);
-                                let present = data.bits(8).unwrap();
-                                let mut filter = 0;
-                                for byte in 0..8 {
-                                    if present & (1 << byte) != 0 {
-                                        filter |= data.bits(8).unwrap() << (byte * 8);
-                                    }
+                        let mut data = reader;
+                        if flags & crate::world::WITH_MOVEMENT != 0 {
+                            record.create_movement = Some(read_movement(&mut data).1);
+                        }
+                        if data.bits(8).unwrap() != 0 && data.bits(8).unwrap() == 26 {
+                            data.align();
+                            assert_eq!(data.bits(8).unwrap(), 1);
+                            assert_eq!(data.bits(8).unwrap(), 1);
+                            let present = data.bits(8).unwrap();
+                            let mut filter = 0;
+                            for byte in 0..8 {
+                                if present & (1 << byte) != 0 {
+                                    filter |= data.bits(8).unwrap() << (byte * 8);
                                 }
-                                record.create_filter = Some(filter);
                             }
+                            record.create_filter = Some(filter);
                         }
                     } else if operation == 2 {
                         let mut components = reader;

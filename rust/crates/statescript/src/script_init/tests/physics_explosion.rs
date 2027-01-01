@@ -19,6 +19,7 @@ struct Contract {
 struct Input {
     placements: Vec<Placement>,
     fields: Json,
+    nested_plug: Json,
     contexts: Vec<ContextCase>,
 }
 
@@ -376,4 +377,30 @@ fn static_map_explosion_preserves_the_networked_base_transition() {
         snapshot.variables.get(&TRANSITION_MARKER),
         Some(&Value::Bool(true))
     );
+}
+
+#[test]
+fn static_map_explosion_requires_matching_nested_state_and_link() {
+    let input = contract();
+    let placement = &input.placements[0];
+    let check = |plug: Json, class: &str| {
+        let mut parent = node(1, CLASS, Some(0), input.fields.clone());
+        parent["fields"]["m_subgraphPlug"] = plug;
+        let child = node(2, class, Some(1), input.fields.clone());
+        let mut definition = graph(
+            placement.graph,
+            vec![parent, child],
+            json!([1, 2]),
+            json!([]),
+        );
+        definition["items"] = json!(3);
+        let rules = store(vec![definition]);
+        let graph = rules.graph(placement.graph).unwrap();
+        super::super::shapes::explosion_subgraph(graph, graph.state(0).unwrap())
+    };
+    assert!(check(input.nested_plug.clone(), CLASS));
+    assert!(!check(input.nested_plug.clone(), "STUStatescriptStateWait"));
+    let mut mismatched = input.nested_plug;
+    mismatched["m_FF3DAF1E"] = json!([0]);
+    assert!(!check(mismatched, CLASS));
 }

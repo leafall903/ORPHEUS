@@ -1,4 +1,5 @@
 //! Drive the normal room ingress and fixed-step scheduler on an in-process test link.
+pub(super) use super::super::harness::receive_request;
 use super::*;
 use crate::game_egress::DeliveryReport;
 use crate::game_replication::test_helpers::{
@@ -13,23 +14,6 @@ pub(super) struct Startup {
     pub acks: BTreeMap<&'static str, u32>,
     pub effects: Vec<Vec<Json>>,
     pub scripts: [u32; 2],
-}
-
-pub(super) fn receive_request(state: &mut State, server: &UdpSocket, now: Duration) {
-    let deadline = Instant::now() + Duration::from_secs(2);
-    let mut buffer = [0; MAX_DATAGRAM];
-    loop {
-        match server.recv_from(&mut buffer) {
-            Ok((len, source)) => {
-                state.receive(server, &buffer[..len], source, now).unwrap();
-                return;
-            }
-            Err(err) if err.kind() == io::ErrorKind::WouldBlock && Instant::now() < deadline => {
-                thread::yield_now();
-            }
-            Err(err) => panic!("loopback request was not received: {err}"),
-        }
-    }
 }
 
 pub(super) fn acknowledge(

@@ -1071,14 +1071,9 @@ pub fn run_live_mobility_edge_ults_and_stress_suite() -> Result<PathBuf, String>
             forbid_fall_below_y: Some(-1.0),
         },
     ];
-    let (start_pos, target_pos) = crate::anchors::find_clear_duel_pair_at(
-        &crate::adapters::default_runtime_dir(),
-        0x0800_0000_0000_00d4,
-        0x0230_0000_0000_0016,
-        "Hybrid",
-        &[4.5, 5.0, 6.0],
-    )
-    .unwrap_or(([0.0, 1.0, 0.0], [4.5, 1.0, 0.0]));
+    let (start_pos, target_pos) =
+        crate::anchors::hybrid_duel_lane(&crate::adapters::default_runtime_dir(), &[4.5, 5.0, 6.0])
+            .unwrap_or(([0.0, 1.0, 0.0], [4.5, 1.0, 0.0]));
     let mut results: Vec<(&str, L3Result)> = Vec::new();
     for probe in &probes {
         if !crate::l3_client::case_enabled(probe.case_id) {

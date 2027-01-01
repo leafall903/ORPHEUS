@@ -192,7 +192,11 @@ impl WorldMovement for RoomScriptWorld<'_> {
     }
 
     fn select_landing(&mut self, site: Site) -> LandingSelection {
-        self.ecs_select_landing(site)
+        self.ecs_select_landing(site, None)
+    }
+
+    fn select_landing_with_range(&mut self, site: Site, reach: Option<f64>) -> LandingSelection {
+        self.ecs_select_landing(site, reach)
     }
 
     fn set_wall_contact_state(&mut self, site: Site, contact: bool) -> Option<WallContactState> {

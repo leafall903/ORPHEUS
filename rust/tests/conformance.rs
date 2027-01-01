@@ -34,6 +34,8 @@ mod suite_cc_cleanse_and_sustain;
 mod suite_cross_hero_interactions;
 #[path = "conformance/suites/dual_view_and_voice.rs"]
 mod suite_dual_view_and_voice;
+#[path = "conformance/suites/hero_rounds.rs"]
+mod suite_hero_rounds;
 #[path = "conformance/suites/late_join_and_ghost_state.rs"]
 mod suite_late_join_and_ghost_state;
 #[path = "conformance/suites/micro_los_and_real_maps.rs"]
@@ -1518,6 +1520,12 @@ fn protocol_decoded_projectile_release_detects_hidden_vs_world_position() {
 #[test]
 fn protocol_s2_s3_open_select_var_constant_matches_controller() {
     assert_eq!(s2_s3::OPEN_SELECT_VAR, 2438);
+}
+
+#[test]
+#[ignore = "tier:t4-live-l3: requires a prepared 104319 runtime, playtest server and one Windows Overwatch.exe"]
+fn live_suite_hero_rounds() {
+    suite_hero_rounds::run().expect("client and wire hero rounds");
 }
 
 #[test]

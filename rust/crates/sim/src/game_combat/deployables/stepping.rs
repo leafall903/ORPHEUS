@@ -2,42 +2,33 @@ use super::*;
 
 impl RoomSimulation {
     pub(in crate::game_combat) fn despawn_room_pet(&mut self, pet_id: u32) {
+        let graphs = self.deployable_graphs().map(|(graphs, _)| graphs);
         let mut stack = vec![pet_id];
         let mut seen = std::collections::HashSet::new();
         while let Some(current) = stack.pop() {
             if !seen.insert(current) {
                 continue;
             }
-            let info = self
-                .actors_index()
-                .pet_entities
-                .get(&current)
-                .and_then(|&e| self.world.get::<RoomPet>(e))
-                .map(|p| {
-                    (
-                        p.owner,
-                        p.definition,
-                        p.attach,
-                        p.solid_wall,
-                        p.receiver.is_some(),
-                    )
-                });
+            let pair = self
+                .pet(current)
+                .filter(|pet| pet.can_pair(graphs.as_deref()))
+                .map(|pet| (pet.owner, pet.definition, pet.team));
             let children: Vec<u32> = self
                 .iter_pets()
                 .filter(|(id, p)| {
                     p.parent_pet == Some(current)
                         || p.owner == current
-                        || info.is_some_and(|(o, d, a, s, r)| {
-                            *id != current
-                                && a.is_none()
-                                && !s
-                                && !r
-                                && p.attach.is_none()
-                                && !p.solid_wall
-                                && p.receiver.is_none()
-                                && p.owner == o
-                                && p.definition == d
-                        })
+                        || (*id != current
+                            && pair.is_some_and(|(owner, definition, team)| {
+                                owner == p.owner
+                                    && team == p.team
+                                    && RoomPet::paired_definitions(
+                                        graphs.as_deref(),
+                                        definition,
+                                        p.definition,
+                                    )
+                            })
+                            && p.can_pair(graphs.as_deref()))
                 })
                 .map(|(id, _)| id)
                 .collect();
@@ -364,10 +355,19 @@ impl RoomSimulation {
                         continue;
                     }
                     let dir = [dx / dist, dy / dist, dz / dist];
+                    let reach = dist - 0.3;
                     if frame
-                        .ray_cast(site, tick, origin, dir, dist - 0.3)
+                        .ray_cast(site, tick, origin, dir, reach)
                         .flatten()
                         .is_some()
+                        || frame.receiver_blocks_sight(
+                            pet_wire,
+                            (!free_for_all).then_some(pet.team),
+                            c.entity,
+                            origin,
+                            dir,
+                            reach,
+                        )
                     {
                         continue;
                     }

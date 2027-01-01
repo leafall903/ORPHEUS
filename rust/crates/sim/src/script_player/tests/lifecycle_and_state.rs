@@ -854,8 +854,7 @@ fn prepared_weapon_clip_size_of_zero_is_unlimited_ammo() {
     for name in ["Soldier: 76", "Cassidy", "Tracer", "Widowmaker"] {
         let hero = assets
             .heroes()
-            .heroes()
-            .find(|hero| hero.name == name)
+            .find_hero(name)
             .unwrap_or_else(|| panic!("{name} is a prepared hero"));
         let mover = scene.player_spawn_mover(hero.body, 0).unwrap();
         let mut player = assets

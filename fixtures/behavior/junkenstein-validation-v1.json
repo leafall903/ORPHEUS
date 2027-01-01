@@ -119,7 +119,7 @@
       },
       {
         "settings": {
-          "invulnerable_cassidy": true
+          "protected_hero": "0x02E0000000000042"
         },
         "health": [
           225,

@@ -439,6 +439,16 @@ pub trait Context {
         None
     }
 
+    /// Hosts with dynamic barriers can also check the path to this recipient.
+    fn radial_health_line_clear(
+        &mut self,
+        _target: u32,
+        origin: [f64; 3],
+        position: [f64; 3],
+    ) -> Option<bool> {
+        self.spatial_line_clear(origin, position)
+    }
+
     /// None is unavailable, Some(None) is an available miss.
     fn spatial_ray_cast(
         &mut self,

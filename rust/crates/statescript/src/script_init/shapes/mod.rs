@@ -251,7 +251,10 @@ pub(super) fn registered_state_for_subject(
             if !node.server_only
                 && has_remote_state_slot()
                 && (flag(crate::schema::fields::SHAPE_FIELD_381879C1, true)
-                    || flag(crate::schema::fields::SHAPE_FIELD_381879C1, false))
+                    || flag(crate::schema::fields::SHAPE_FIELD_381879C1, false)
+                    || (field(fields, crate::schema::fields::SHAPE_FIELD_381879C1).is_null()
+                        && flag(crate::schema::fields::PLAYER_ABILITY_SCALAR_B, true)
+                        && flag(crate::schema::fields::SHAPE_FIELD_DFD8E2EA, false)))
                 && flag(crate::schema::fields::PET_ATTACH_PARAM_C, true)
                 && (field(fields, crate::schema::fields::SHAPE_FIELD_069FD7A5).is_null()
                     || script_expr::native_shape(
@@ -550,6 +553,29 @@ pub(super) fn immediate_self_damage(node: &Node, state: u16) -> Option<Immediate
                     | "m_amount"
                     | crate::schema::fields::SHAPE_FIELD_724CBA57
                     | "m_instigator" => true,
+                    crate::schema::fields::MODIFY_HEALTH_DAMAGE_TAGS => {
+                        !skip_dead_owner
+                            && value.as_array().is_some_and(|tags| {
+                                tags.len() <= super::world::MAX_HIT_TAGS
+                                    && tags.iter().all(|tag| {
+                                        script_expr::native_shape(
+                                            tag,
+                                            "STUStatescriptModifyHealthTag",
+                                            Some(crate::schema::fields::DAMAGE_TAG_ASSET),
+                                        ) && script_expr::named_shield_identifier(field(
+                                            tag,
+                                            crate::schema::fields::DAMAGE_TAG_ASSET,
+                                        ))
+                                        .is_some()
+                                    })
+                            })
+                    }
+                    crate::schema::fields::SHAPE_FIELD_F8EA2036 => {
+                        !skip_dead_owner
+                            && script_expr::native_shape(value, "STUConfigVarBool", Some("m_value"))
+                            && (field(value, "m_value").as_bool() == Some(true)
+                                || field(value, "m_value").as_u64() == Some(1))
+                    }
                     crate::schema::fields::CONFIG_VAR_MODIFIER
                     | crate::schema::fields::SHAPE_FIELD_430E83BE => value.as_u64() == Some(0),
                     _ => false,
@@ -1035,7 +1061,7 @@ pub(super) fn is_static_map_explosion(graph: &Graph, node: &Node, state: u16) ->
                 .as_object()
                 .is_some_and(|item| item.len() == 1 && field(owner, "item").as_u64().is_some()))
         && is_empty_optional_plug(field(fields, crate::schema::fields::PROJECTILE_CONTROLLER_LINK), crate::schema::classes::SHAPE_CLASS_1CCEA5F7)
-        && is_empty_optional_plug(field(fields, "m_subgraphPlug"), crate::schema::classes::SHAPE_CLASS_904BFCEC)
+        && explosion_subgraph(graph, node)
         && explosion_position(position)
         && (direction.is_null() || explosion_direction(direction))
         && number(field(fields, "m_radius"))
@@ -1052,6 +1078,39 @@ pub(super) fn is_static_map_explosion(graph: &Graph, node: &Node, state: u16) ->
         && (extra_scalar.is_null() || literal_number(extra_scalar))
         && (optional_float.is_null() || explosion_float(optional_float))
         && explosion_sync_matches(graph, fields)
+}
+
+// A burst may own a nested burst. Only accept the authored single-child
+// chain when the plug and the state table agree. The VM enters the child
+// through the normal subgraph path and checks its own fields independently.
+pub(super) fn explosion_subgraph(graph: &Graph, node: &Node) -> bool {
+    let plug = field(&node.fields, "m_subgraphPlug");
+    let class = crate::schema::classes::SHAPE_CLASS_904BFCEC;
+    if is_empty_optional_plug(plug, class) {
+        return true;
+    }
+    let Some([index]) = field(plug, crate::schema::fields::SUBGRAPH_PLUG_GRAPH)
+        .as_array()
+        .map(Vec::as_slice)
+    else {
+        return false;
+    };
+    let Some(child) = index
+        .as_u64()
+        .and_then(|v| usize::try_from(v).ok())
+        .and_then(|i| graph.state(i))
+    else {
+        return false;
+    };
+    field(plug, "$").as_str() == Some(class)
+        && child.pos != node.pos
+        && child.class == node.class
+        && field(plug, "links")
+            .as_array()
+            .is_some_and(|links| links.len() == 1)
+        && node
+            .links("m_subgraphPlug")
+            .eq([(Some(child.pos), "m_beginPlug")])
 }
 
 pub(super) fn is_empty_optional_plug(config: &Json, class: &str) -> bool {

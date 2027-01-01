@@ -278,6 +278,15 @@ impl RoomSimulation {
         else {
             return;
         };
+        // Leave the flight on the normal launch/retirement path. Its
+        // landing script must start at contact, not on the moving actor.
+        if let (Some(spawn), Some((graphs, _))) =
+            (launch.impact_spawn, &self.config().script_graphs)
+        {
+            if spawn.arms_on_impact(graphs, definition) {
+                return;
+            }
+        }
         let Some(state) = self.player_body(owner) else {
             return;
         };
@@ -326,6 +335,16 @@ impl RoomSimulation {
             self.retire_projectile_controller(wire);
             return;
         }
+        launch.flight.landing_fuse =
+            self.config()
+                .script_graphs
+                .as_ref()
+                .is_some_and(|(graphs, _)| {
+                    graphs
+                        .persistent_projectile(definition)
+                        .and_then(|body| super::deployables::fuse::script(graphs, body))
+                        .is_some()
+                });
         launch.flight.script_entity = Some(wire);
         if let Some(presentation) = launch.presentation.as_mut() {
             Arc::make_mut(presentation).script_actor = Some(wire);
@@ -340,12 +359,14 @@ impl RoomSimulation {
     }
 
     pub(super) fn position_projectile_controller(&mut self, flight: Entity, _tick: u32) {
-        let Some((wire, point, velocity)) =
+        let Some((wire, point, velocity, parked, rebounded)) =
             self.world.get::<AdmittedFlight>(flight).and_then(|active| {
                 Some((
                     active.flight.script_entity?,
                     active.flight.position(),
                     active.flight.velocity(),
+                    active.flight.is_parked(),
+                    active.flight.has_rebounded(),
                 ))
             })
         else {
@@ -354,6 +375,8 @@ impl RoomSimulation {
         let ecs_entity = self.deployable_mut(wire).map(|mut dep| {
             dep.position = point;
             dep.projectile_velocity = velocity;
+            dep.projectile_controller_stopped |= parked;
+            dep.script_motion.rebounded |= rebounded;
             dep.ecs_entity
         });
         if let Some(ecs) = ecs_entity {
@@ -362,6 +385,32 @@ impl RoomSimulation {
                     .get_mut::<crate::room_script_world::components::ScriptPoseComponent>(ecs)
             {
                 pose.position = point;
+            }
+        }
+    }
+
+    /// The authored landing entry arms a device. The termination entry
+    /// alone may instead dismantle it. Never restart the fuse on later bounces.
+    pub(super) fn notify_projectile_landing(&mut self, flight: Entity, tick: u32) {
+        let Some(wire) = self
+            .world
+            .get::<AdmittedFlight>(flight)
+            .and_then(|a| a.flight.script_entity)
+        else {
+            return;
+        };
+        let Some(mut dep) = self.deployable_mut(wire) else {
+            return;
+        };
+        let owner = dep.owner;
+        if let Some(component) = dep.component.as_mut() {
+            if let Err(err) = component.queue_frame_message_from(
+                tick.saturating_add(1),
+                owner,
+                super::deployables::fuse::LANDED,
+                Default::default(),
+            ) {
+                self.record_diagnostic(format!("projectile landing for {wire:#x}: {err}"));
             }
         }
     }
@@ -388,6 +437,15 @@ impl RoomSimulation {
         if !impact && !expired {
             self.retire_projectile_controller(wire);
             return false;
+        }
+        if impact
+            && !expired
+            && self
+                .world
+                .get::<AdmittedFlight>(flight)
+                .is_some_and(|a| !a.flight.touched_terrain)
+        {
+            self.notify_projectile_landing(flight, tick);
         }
         let mut queued = false;
         let mut termination_queued = false;
@@ -495,13 +553,15 @@ impl RoomSimulation {
         })
     }
 
-    /// A stopped controller can receive a zero-velocity native position state.
-    /// Moving native flights still own their launch motion.
+    /// Supply corrections after a rebound as well as the final resting pose.
+    /// Until first contact, the native client predicts the original trajectory.
     pub fn settled_scripted_projectile_positions(
         &self,
     ) -> impl Iterator<Item = (u32, u32, ProjectileToken, Vec3, Vec3)> + '_ {
         self.iter_deployables().filter_map(|(wire, dep)| {
-            if !dep.projectile_controller_stopped || dep.retain_while_remote_active {
+            if !(dep.projectile_controller_stopped || dep.script_motion.rebounded)
+                || dep.retain_while_remote_active
+            {
                 return None;
             }
             Some((

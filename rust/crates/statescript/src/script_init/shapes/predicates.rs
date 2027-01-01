@@ -823,11 +823,12 @@ pub(in crate::script_init) fn parent_owned_graph_duration(node: &Node) -> Option
         return None;
     }
     let duration = field(&node.fields, crate::schema::fields::SHAPE_FIELD_ED97A97C);
-    (duration.get("$").and_then(Json::as_str) == Some("STUConfigVarFloat")
+    ((duration.get("$").and_then(Json::as_str) == Some("STUConfigVarFloat")
         && duration
             .get("m_value")
             .and_then(Json::as_f64)
             .is_some_and(f64::is_finite)
+        || script_expr::dynamic(duration).is_ok_and(|v| v.is_some()))
         && is_parent_owned_graph(node))
     .then_some(duration)
 }

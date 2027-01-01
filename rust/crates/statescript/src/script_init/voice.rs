@@ -768,6 +768,18 @@ impl Context for InstanceContext<'_> {
             .and_then(|__w| __w.spatial_line_clear(origin, target))
     }
 
+    fn radial_health_line_clear(
+        &mut self,
+        target: u32,
+        origin: [f64; 3],
+        position: [f64; 3],
+    ) -> Option<bool> {
+        self.read_native = true;
+        self.world
+            .spatial()?
+            .radial_health_line_clear(self.site, target, origin, position)
+    }
+
     fn spatial_ray_cast(
         &mut self,
         origin: [f64; 3],

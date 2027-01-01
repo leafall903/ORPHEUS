@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "case_id": "owner-teleport-press.synthetic.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": {
+    "commit": "f924c46de59a1eeff31d5e241d201d532fc04dd5",
+    "paths": [
+      "rust/crates/statescript/src/script_init/tests/abilities_and_weapons.rs",
+      "rust/crates/statescript/src/script_init/vm/effects/kinematics_status.rs",
+      "rust/crates/collision/src/contact_body.rs"
+    ]
+  },
+  "client_acceptance": "pending",
+  "description": "A resolved destination and a short test duration isolate the owner teleport path after target confirmation. The inputs do not model retail targeting or cooldowns.",
+  "expected": {
+    "destination": [13.0, 2.0, -5.0],
+    "queued_steps": [2, 8]
+  },
+  "input": {
+    "buttons": [0, 16, 16, 16, 16, 16, 0, 16, 0],
+    "bundle": {
+      "version": 1, "missing": [],
+      "bodies": {
+        "0x040000000000AE10": {
+          "hero": "0x02E000000000AE10", "name": "Teleport fixture",
+          "graphs": [{"graph": 814, "m_75408640": 0}], "manager": null, "weapons": []
+        }
+      },
+      "graphs": [{
+        "index": 814, "items": 3, "states": [1, 2], "entries": [0], "remote": [],
+        "sync_vars": [], "containers": {}, "unknown_nodes": [], "fields": {"m_680A2CB2": [0]},
+        "header": {"m_nodesBitCount": 4, "m_statesBitCount": 4, "m_remoteSyncNodesBitCount": 4, "m_syncVarsBitCount": 4},
+        "nodes": [
+          {
+            "pos": 0, "uid": 0, "rid": 0, "state": null, "remote": -1,
+            "class": "STUStatescriptEntry", "client_only": false, "server_only": false,
+            "fields": {"m_outPlug": {"$": "Plug", "links": [[1, "m_beginPlug"]]}}
+          },
+          {
+            "pos": 1, "uid": 1, "rid": 1, "state": 0, "remote": -1,
+            "class": "STUStatescriptStateLogicalButton", "client_only": false, "server_only": true,
+            "fields": {
+              "m_2BBEEAB8": true, "m_logicalButton": 36,
+              "m_onGoingDownPlug": {"$": "Plug", "links": [[2, "m_beginPlug"]]}
+            }
+          },
+          {
+            "pos": 2, "uid": 2, "rid": 2, "state": 1, "remote": -1,
+            "class": "STU_746F8777", "client_only": false, "server_only": true,
+            "fields": {
+              "m_2BBEEAB8": true, "m_0B1AA8CA": null,
+              "m_AF774F7D": {"$": "STUConfigVarVec3", "m_value": {"X": 13, "Y": 2, "Z": -5}},
+              "m_2B98273A": {"$": "STUConfigVarFloat", "m_value": 0.032},
+              "m_onFinishedPlug": {"$": "Plug", "links": []}
+            }
+          }
+        ]
+      }]
+    }
+  }
+}

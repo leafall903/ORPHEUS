@@ -953,6 +953,10 @@ fn retail_104319_entities_and_statescript_mechanics_verify_without_static_rules(
     //    and adopts 400 HP when retail `0x0636` is played via `StatusScriptOp::Play`.
     let room = prepared.simulation_mut();
     let owner = 0xa000_0101;
+    // The pillar script retires when its caster disappears or its lifetime
+    // expires. Supply the same owner and timer inputs as a real placement.
+    spawn_fixture_player_with_hp(room, owner, 250.0);
+    room.prepare_spatial_frame(10).unwrap();
     let pillar_id = next_pet_wire_id();
     room.spawn_room_pet(
         owner,
@@ -972,7 +976,10 @@ fn retail_104319_entities_and_statescript_mechanics_verify_without_static_rules(
         overrides: Vec::new(),
         graph: 0x0636,
         source: owner,
-        parameters: Vec::new(),
+        parameters: vec![
+            (0x0a40_0000_0000_002b, Value::Float(5.0)),
+            (0x0a40_0000_0000_0392, Value::Entity(owner)),
+        ],
         auto_retire: false,
     };
     let caller = Site {

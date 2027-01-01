@@ -19,9 +19,17 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             self.report(site, Issue::UnsupportedField("tracked target origin"));
             return Ok(());
         };
-        let Some(Value::Vector(offset)) =
-            self.creation_scalar(key.instance, node, offset_field, Value::Vector([0.0; 3]))?
-        else {
+        let offset = match self.creation_scalar(
+            key.instance,
+            node,
+            offset_field,
+            Value::Vector([0.0; 3]),
+        )? {
+            Some(Value::Vector(value)) => Some(value),
+            Some(Value::Entity(entity)) if origin == 0 => self.world.position(entity),
+            _ => None,
+        };
+        let Some(offset) = offset else {
             self.report(site, Issue::UnsupportedField("tracked target offset"));
             return Ok(());
         };
@@ -78,7 +86,18 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                 _ => return self.publish_tracked_targets(key, node, Vec::new()),
             }
         };
-        let candidates: Option<Vec<crate::script_init::TrackedTarget>> = if visible {
+        let end = field(&node.fields, crate::schema::fields::GRAPH_FIELD_B3A77CD0);
+        let end = if end.is_null() {
+            None
+        } else {
+            match self.creation_scalar(key.instance, node, end, Value::Null)? {
+                Some(Value::Vector(v)) => Some(v),
+                Some(Value::Entity(entity)) if origin == 0 => self.world.position(entity),
+                _ => None,
+            }
+        };
+        let candidates: Option<Vec<crate::script_init::TrackedTarget>> = if visible || end.is_some()
+        {
             self.world
                 .spatial_mut()
                 .and_then(|__w| {
@@ -86,11 +105,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
                         site,
                         origin,
                         offset,
-                        None,
+                        end,
                         false,
                         radius,
                         sight_origin,
-                        true,
+                        visible,
                         filter,
                     )
                 })

@@ -648,6 +648,64 @@ impl RoomSpatialFrame {
         crate::scene_assets::weapon_terrain_category(&self.ground)
     }
 
+    pub(crate) fn radial_health_line_clear(
+        &self,
+        source: u32,
+        target: u32,
+        origin: Vec3,
+        position: Vec3,
+    ) -> Option<bool> {
+        if !self.ground.segment_clear_with_breakables(
+            origin,
+            position,
+            self.terrain_category(),
+            self.sight_breakables.as_deref(),
+        )? {
+            return Some(false);
+        }
+        let delta = std::array::from_fn(|axis| position[axis] - origin[axis]);
+        let distance = norm(delta);
+        if distance <= 1e-9 || self.sight_receivers.is_empty() {
+            return Some(true);
+        }
+        let team = self.actor_sample(source).and_then(|(actor, _)| actor.team);
+        Some(!self.receiver_blocks_sight(
+            source,
+            team,
+            target,
+            origin,
+            delta.map(|v| v / distance),
+            distance,
+        ))
+    }
+
+    /// Query the same captured receivers for scripted area effects and
+    /// autonomous targeting. A health pool alone does not block sight.
+    pub(super) fn receiver_blocks_sight(
+        &self,
+        source: u32,
+        team: Option<u8>,
+        target: u32,
+        origin: Vec3,
+        direction: Vec3,
+        reach: f64,
+    ) -> bool {
+        RoomSimulation::probe_barrier_ray_entries_matching(
+            &self.sight_receivers,
+            origin,
+            direction,
+            reach,
+            |entry| {
+                entry.wire != source
+                    && entry.wire != target
+                    && (entry.solid_wall
+                        || (team != Some(entry.team)
+                            && (entry.attached_barrier || entry.receiver.is_some())))
+            },
+        )
+        .is_some()
+    }
+
     pub(crate) fn line_clear(&self, origin: Vec3, target: Vec3) -> Option<bool> {
         self.ground.segment_clear_with_breakables(
             origin,

@@ -91,7 +91,7 @@ return {
 ## Button Names (`on_button`)
 
 Mapped directly to wire input masks (`pressed` is `true` on press, `false` on release):
-`"primary"`, `"secondary"`, `"weapon_swap"`, `"ability1"`, `"ability2"`, `"ultimate"`, `"jump"`, `"crouch"`, `"reload"`, `"melee"`, `"interact"`.
+`"primary"`, `"secondary"`, `"ability1"`, `"ability2"`, `"ultimate"`, `"jump"`, `"crouch"`, `"reload"`, `"melee"`, `"interact"`.
 
 ## Supported Actions
 

@@ -1,5 +1,9 @@
 # Verification & Parity State (`rust`)
 
+### Headless hero regressions on macOS (2026-12-30)
+
+The [ten hero scenarios](HERO_HEADLESS_TESTS.md) passed 86 synthetic simulation tests and 9 offline checks on `aarch64-apple-darwin`. A subsequent working tree passed all tagged T3a checks in rebuilt zhCN and enUS runtime packs and 14 T3b checks with zhCN. Client hit registration, effects, and `live_suite_hero_rounds` still need L3 verification.
+
 ### Latest T4 Live Acceptance & Pre-Merge State (`feat/conformance-summons-forms-amps`, 2026-12-29)
 
 Verified locally on target client` (`runtime-104319-fresh`, client executable `TimeDateStamp=0x63090299`, `SizeOfImage=0x03799000`):

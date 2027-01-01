@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "evidence": "synthetic-rust",
+  "target_build": 104319,
+  "case_id": "contact-deployables-v1",
+  "barrier": "0x0400000000007A01",
+  "entrance": "0x0400000000007A02",
+  "exit": "0x0400000000007A03",
+  "components": ["STUContactSetComponent", "STUHealthComponent", "STUPetComponent", "STURayCastReceiverComponent"],
+  "pad_components": ["STUCharacterMoverComponent"],
+  "receiver": {
+    "model": "fixture",
+    "resource": "fixture",
+    "default_flags": 1,
+    "triangles": [[[0,0,0],[0,1,0],[1,0,0]]]
+  },
+  "interact_button": 30
+}

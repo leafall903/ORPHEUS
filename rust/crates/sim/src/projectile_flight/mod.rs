@@ -333,6 +333,8 @@ pub struct ProjectileFlight {
     gravity: f32,
     velocity: Vec3,
     terrain_rebounds: u32,
+    pub(crate) landing_fuse: bool,
+    pub(crate) touched_terrain: bool,
     post_bounce_fuse: Option<f64>,
     sticky_delay: Option<f64>,
     stuck: Option<StuckState>,
@@ -616,6 +618,8 @@ impl ProjectileFlight {
             expiry_blast,
             gravity: 0.0,
             terrain_rebounds: 0,
+            landing_fuse: false,
+            touched_terrain: false,
             post_bounce_fuse: None,
             sticky_delay: None,
             stuck: None,
@@ -812,6 +816,7 @@ impl ProjectileFlight {
                         self.velocity = velocity;
                         break;
                     }
+                    Segment::Rebounded(_) if self.parked => return Ok(None),
                     Segment::Rebounded(spent) => duration -= spent,
                     Segment::Ended(end) => return Ok(Some(end)),
                 }
@@ -1046,6 +1051,7 @@ impl ProjectileFlight {
             };
             self.position = along(point, normal, separation);
             self.terrain_rebounds += 1;
+            self.touched_terrain |= surface_normal.is_some();
             self.distance_travelled += distance;
             self.travelled += spent;
             self.remaining -= spent;
@@ -1053,6 +1059,19 @@ impl ProjectileFlight {
                 if let Some(fuse) = self.post_bounce_fuse {
                     self.remaining = self.remaining.min(fuse);
                     self.expiry_blast = true;
+                }
+            }
+            // Once the next gravity step would erase all separation from the
+            // floor, let the landed script own the remaining fuse. Repeated
+            // sub-step bounces can otherwise start inside the terrain.
+            if self.landing_fuse
+                && surface_normal.is_some()
+                && normal[1] >= 0.7
+                && self.gravity > 0.0
+            {
+                let next = gravity_step(self.velocity, self.gravity, TICK_PERIOD.as_secs_f64());
+                if next[0] * normal[0] + next[1] * normal[1] + next[2] * normal[2] <= 0.0 {
+                    self.park_at(self.position);
                 }
             }
             return Ok(Segment::Rebounded(spent.min(duration)));

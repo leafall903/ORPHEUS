@@ -6,5 +6,12 @@
   "cone_degrees": 6.0,
   "rings": [[0.0, 1], [0.5, 2], [1.0, 3]],
   "pellets": 6,
-  "damage_per_pellet": 7.0
+  "damage_per_pellet": 7.0,
+  "reaper_primary": {
+    "basis": "Reference ring layout from weapon_spread::tests::reaper_rings_match_the_reference_table_and_directions with synthetic per-pellet damage",
+    "cone_degrees": 6.0,
+    "rings": [[0.0, 1], [0.25, 5], [0.5, 6], [1.0, 8]],
+    "pellets": 20,
+    "damage_per_pellet": 3.0
+  }
 }

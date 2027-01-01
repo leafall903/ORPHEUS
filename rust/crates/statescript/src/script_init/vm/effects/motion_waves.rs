@@ -741,11 +741,19 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         node: &Node,
         site: Site,
     ) -> Result<Option<bool>, InitFault> {
+        let range = field(&node.fields, crate::schema::fields::OWNER_SCALAR_A);
+        let reach = if range.is_null() {
+            None
+        } else {
+            self.evaluate(key.instance, node, range, None)
+                .and_then(pool_number)
+        };
         let point = match self
             .world
             .movement_mut()
-            .map_or(LandingSelection::Unhandled, |__w| __w.select_landing(site))
-        {
+            .map_or(LandingSelection::Unhandled, |__w| {
+                __w.select_landing_with_range(site, reach)
+            }) {
             crate::script_init::LandingSelection::Unhandled => {
                 self.report(site, Issue::UnsupportedField("landing selection"));
                 return Ok(None);

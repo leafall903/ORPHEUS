@@ -418,6 +418,11 @@ impl BodyScript {
         #[cfg(feature = "inspector")]
         let radius = projectile.ballistics.radius;
         let definition = projectile.ballistics.definition;
+        // Keep one identity through contact, including a delayed owner report.
+        let rebound = projectile
+            .ballistics
+            .terrain_rebound
+            .is_some_and(|r| r.off_actors());
         let Some(flight) = ProjectileFlight::new(
             projectile.ballistics,
             projectile.origin,
@@ -457,7 +462,7 @@ impl BodyScript {
                 projectile.shot,
                 def,
                 bound,
-                projectile.mine.is_some(),
+                projectile.mine.is_some() || rebound,
             )
         } else {
             self.server_projectile_seq = self.server_projectile_seq.wrapping_add(1);

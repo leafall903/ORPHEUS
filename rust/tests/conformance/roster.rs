@@ -80,8 +80,3 @@ pub fn hero_guid(id: &str) -> u64 {
         .get(&key)
         .unwrap_or_else(|| panic!("unknown conformance hero roster id: {id:?}"))
 }
-
-#[cfg(test)]
-pub fn hero_guid_hex(id: &str) -> String {
-    format!("0x{:016X}", hero_guid(id))
-}
