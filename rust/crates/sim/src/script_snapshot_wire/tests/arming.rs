@@ -82,6 +82,14 @@ fn armed_projectile_follows_its_own_roots_wait_gate_and_remote_subgraph() {
             .persistent_projectile(guid)
             .and_then(|definition| ArmingEffects::from_definition(&store, definition))
     };
+    let spawn = crate::game_projectiles::ImpactSpawn {
+        definition: guid,
+        on_spawn_graph: None,
+    };
+    let other = crate::script_graph::asset_guid(&source["other_flight"]).unwrap();
+    let rules = GraphStore::from_json(bundle.to_string().as_bytes()).unwrap();
+    assert!(spawn.arms_on_impact(&rules, guid));
+    assert!(!spawn.arms_on_impact(&rules, other));
     let effects = read(&bundle).unwrap();
     assert_eq!(
         u64::from(effects.ticks),
@@ -97,6 +105,8 @@ fn armed_projectile_follows_its_own_roots_wait_gate_and_remote_subgraph() {
         source["expected_effect_slots"]
     );
     bundle["graphs"][1]["nodes"][3]["fields"]["m_condition"]["m_value"] = json!(true);
+    let disabled = GraphStore::from_json(bundle.to_string().as_bytes()).unwrap();
+    assert!(!spawn.arms_on_impact(&disabled, guid));
     assert!(
         read(&bundle).is_none(),
         "closed gate must not activate the effects"

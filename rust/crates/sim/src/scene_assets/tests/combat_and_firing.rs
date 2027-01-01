@@ -215,10 +215,21 @@ fn stock_soldier_quick_melee_runs_and_projects_on_owner_and_observer_streams() {
         }
     }
     assert_eq!(melee_owner_sent, 101);
+    // The untimed continuation completes on press. Its on-finished edge
+    // starts the contact state in the same VM turn.
+    let graph = assets
+        .graphs
+        .graph(owner.snapshot().unwrap().instances[&melee_id].graph)
+        .unwrap();
+    let continuation = graph.state(19).unwrap();
+    assert!(continuation.links("m_subgraphPlug").next().is_none());
+    assert!(continuation.links("m_onFinishedPlug").any(|(pos, input)| {
+        input == "m_beginPlug" && pos == Some(graph.state(0).unwrap().pos)
+    }));
     assert_eq!(
         active_on_press,
         BTreeSet::from([
-            2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 19, 20, 21, 22, 23, 24, 26
+            0, 2, 3, 4, 5, 6, 7, 8, 10, 11, 12, 13, 14, 15, 16, 20, 21, 22, 23, 24, 26
         ])
     );
     assert!(

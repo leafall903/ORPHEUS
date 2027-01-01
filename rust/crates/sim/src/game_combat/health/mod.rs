@@ -16,7 +16,7 @@ use std::time::Duration;
 /// 104319, both to their caster for the invulnerable window.
 pub(super) const INVULNERABLE_TAG: u64 = 0x0d60_0000_0000_034c;
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub(super) enum HealthEffect {
     Damage(f64),
     Heal(f64),
@@ -722,6 +722,7 @@ impl RoomSimulation {
     pub fn cleanse_actor_statuses(&mut self, wire: u32, tick: u32) {
         if let Some(mut status) = self.actor_status_mut(wire) {
             status.anti_heal_until = None;
+            status.periodic_hits.retain(PeriodicHit::is_heal);
             status.dot_ticks = 0;
             status.dot_per_tick = 0.0;
             status.dot_source = 0;
@@ -913,10 +914,10 @@ impl RoomSimulation {
                     return;
                 };
                 let triggered_freeze = if let Some(mut entry) = self.actor_status_mut(target_wire) {
-                    if tick.saturating_sub(entry.chill_last_tick) > decay_ticks {
+                    if tick > entry.chill_through {
                         entry.chill_stacks = 0;
                     }
-                    entry.chill_last_tick = tick;
+                    entry.chill_through = tick.saturating_add(decay_ticks);
                     entry.chill_stacks = entry.chill_stacks.saturating_add(1);
                     if entry.chill_stacks >= threshold {
                         entry.chill_stacks = 0;
@@ -1220,7 +1221,7 @@ impl RoomSimulation {
                 if status.cc_immune_until.is_some_and(|until| tick >= until) {
                     status.cc_immune_until = None;
                 }
-                if status.chill_stacks > 0 && tick.saturating_sub(status.chill_last_tick) > 94 {
+                if status.chill_stacks > 0 && tick > status.chill_through {
                     status.chill_stacks = 0;
                 }
                 if status.rooted_until.is_some_and(|until| tick >= until) {
@@ -1239,10 +1240,14 @@ impl RoomSimulation {
                 {
                     status.beam_charge = (status.beam_charge - 0.015).max(0.0);
                 }
-                if status.hot_ticks > 0 {
-                    status.hot_ticks -= 1;
-                    heals.push((status.hot_source, wire, status.hot_per_tick));
-                }
+                status.periodic_hits.retain_mut(|hit| {
+                    match hit.per_tick {
+                        HealthEffect::Heal(amount) => heals.push((hit.source, wire, amount)),
+                        HealthEffect::Damage(amount) => dots.push((hit.source, wire, amount)),
+                    }
+                    hit.ticks -= 1;
+                    hit.ticks > 0
+                });
                 if status.dot_ticks > 0 {
                     status.dot_ticks -= 1;
                     dots.push((status.dot_source, wire, status.dot_per_tick));
@@ -1258,7 +1263,7 @@ impl RoomSimulation {
                     || status.hook_pull.is_some()
                     || status.beam_charge > 0.0
                     || status.chill_stacks > 0
-                    || status.hot_ticks > 0
+                    || !status.periodic_hits.is_empty()
                     || status.dot_ticks > 0
             } else {
                 false
@@ -1403,6 +1408,9 @@ impl RoomSimulation {
         }
     }
 }
+
+mod periodic;
+pub(super) use periodic::PeriodicHit;
 
 mod extractors;
 pub(crate) use extractors::{extract_chill_stack_params, extract_wrapper_stun_seconds};

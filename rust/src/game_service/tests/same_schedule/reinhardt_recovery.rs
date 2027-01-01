@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 // snapshot instance graph indices for Reinhardt's authored abilities
 // (test-only regression diagnostics; not production constants)
+const CHARGE_GRAPH: u32 = 125;
 const FIRE_STRIKE_GRAPH: u32 = 226;
 const EARTHSHATTER_GRAPH: u32 = 190;
 // wire definition index of the Reinhardt barrier entity
@@ -62,13 +63,15 @@ fn prepared_reinhardt_shield_and_ability_recovery() {
     // running graphs sampled just before the next phase starts
     let mut running_at: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
     let mut charge_before_q = None;
+    let mut charge_idle = BTreeSet::new();
     let mut charge_start = None;
     let mut charge_end = None;
 
-    for elapsed in 1..=530u32 {
+    // Let the full open-ground Charge and its recovery finish before Fire Strike.
+    for elapsed in 1..=730u32 {
         let now = setup.now + Duration::from_micros(u64::from(elapsed) * u64::from(RETAIL_QUANTA));
         let frame = setup.tick + elapsed;
-        if elapsed == 425 {
+        if elapsed == 625 {
             let rt = state
                 .rooms
                 .get_mut(&MATCH)
@@ -92,9 +95,9 @@ fn prepared_reinhardt_shield_and_ability_recovery() {
             0x01 // primary fire
         } else if (250..258).contains(&elapsed) {
             0x08 // Charge
-        } else if (350..358).contains(&elapsed) {
+        } else if (550..558).contains(&elapsed) {
             0x10 // Fire Strike
-        } else if (435..443).contains(&elapsed) {
+        } else if (635..643).contains(&elapsed) {
             0x20 // Earthshatter
         } else {
             0
@@ -137,6 +140,31 @@ fn prepared_reinhardt_shield_and_ability_recovery() {
             "owner diagnostics at elapsed={elapsed}: {:?}",
             snapshot.diagnostics
         );
+        // Charge has no persistent ability-running flag. Compare the active
+        // states to its own pre-press baseline, including the recovery phase.
+        if matches!(elapsed, 249 | 349 | 549) {
+            let charge = snapshot
+                .instances
+                .values()
+                .find(|i| i.graph == CHARGE_GRAPH)
+                .expect("Charge graph");
+            let active: BTreeSet<_> = charge
+                .states
+                .iter()
+                .filter_map(|(&id, state)| state.active.then_some(id))
+                .collect();
+            match elapsed {
+                249 => charge_idle = active,
+                349 => assert_ne!(
+                    active, charge_idle,
+                    "Charge did not enter its movement phase"
+                ),
+                _ => assert_eq!(
+                    active, charge_idle,
+                    "Charge still active before Fire Strike"
+                ),
+            }
+        }
         let running: Vec<u32> = snapshot
             .instances
             .values()
@@ -150,10 +178,10 @@ fn prepared_reinhardt_shield_and_ability_recovery() {
         for &graph in &running {
             first_running.entry(graph).or_insert(elapsed);
         }
-        if [84, 174, 249, 349, 434, 530].contains(&elapsed) {
+        if [84, 174, 249, 349, 634, 730].contains(&elapsed) {
             running_at.insert(elapsed, running.clone());
         }
-        if elapsed == 434 {
+        if elapsed == 634 {
             charge_before_q = Some(rt.ult_charge_percent());
         }
 
@@ -216,8 +244,8 @@ fn prepared_reinhardt_shield_and_ability_recovery() {
     );
 
     for (graph, lo, hi, before, label) in [
-        (FIRE_STRIKE_GRAPH, 350, 370, 434, "Fire Strike"),
-        (EARTHSHATTER_GRAPH, 435, 460, 530, "Earthshatter"),
+        (FIRE_STRIKE_GRAPH, 550, 570, 634, "Fire Strike"),
+        (EARTHSHATTER_GRAPH, 635, 660, 730, "Earthshatter"),
     ] {
         assert!(
             in_window(lo, hi, Some(graph)).is_some(),

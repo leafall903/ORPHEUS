@@ -187,8 +187,10 @@ impl PlayerBodyRuntime {
                 )
                 .is_some_and(|v| !v.is_null());
                 let target_policy = match (
-                    direct_policy.filter(|_| {
-                        ballistics.direct.is_some_and(|h| h.amount > 0.0) || has_direct_status
+                    direct_policy.filter(|policy| {
+                        ballistics.direct.is_some_and(|h| h.amount > 0.0)
+                            || has_direct_status
+                            || policy.status_effect.is_some()
                     }),
                     blast_policy.filter(|_| {
                         ballistics
@@ -269,34 +271,29 @@ impl PlayerBodyRuntime {
                 .filter(|v| !v.is_null())
                 .and_then(|v| evaluate(v).ok())
                 .is_some_and(|v| crate::script_expr::truthy(&v));
-                let direct_effect = crate::schema::node_field_chain(
-                    node,
-                    &[
-                        crate::schema::fields::VOLLEY_DIRECT_HIT,
-                        "m_modifyHealth",
-                        crate::schema::fields::DAMAGE_MODIFIER_BLOCK,
-                    ],
-                )
-                .filter(|v| !v.is_null())
-                .and_then(|v| evaluate(v).ok())
-                .and_then(|v| match v {
-                    Value::Asset(guid) if guid != 0 => Some(guid),
-                    _ => None,
-                });
-                let blast_effect = crate::schema::node_field_chain(
-                    node,
-                    &[
-                        crate::schema::fields::VOLLEY_BLAST_HIT,
-                        "m_modifyHealth",
-                        crate::schema::fields::DAMAGE_MODIFIER_BLOCK,
-                    ],
-                )
-                .filter(|v| !v.is_null())
-                .and_then(|v| evaluate(v).ok())
-                .and_then(|v| match v {
-                    Value::Asset(guid) if guid != 0 => Some(guid),
-                    _ => None,
-                });
+                // Some shot configs store a literal status asset in the
+                // modifier block. Keep the policy's decoded asset when the
+                // block itself has no evaluable expression.
+                let mut effect =
+                    |field: &str, policy: Option<crate::game_hitscan::HitTargetPolicy>| {
+                        crate::schema::node_field_chain(
+                            node,
+                            &[
+                                field,
+                                "m_modifyHealth",
+                                crate::schema::fields::DAMAGE_MODIFIER_BLOCK,
+                            ],
+                        )
+                        .filter(|v| !v.is_null())
+                        .and_then(|v| evaluate(v).ok())
+                        .and_then(|v| match v {
+                            Value::Asset(guid) if guid != 0 => Some(guid),
+                            _ => None,
+                        })
+                        .or_else(|| policy?.status_effect)
+                    };
+                let direct_effect = effect(crate::schema::fields::VOLLEY_DIRECT_HIT, direct_policy);
+                let blast_effect = effect(crate::schema::fields::VOLLEY_BLAST_HIT, blast_policy);
                 let direct_knockback = crate::schema::node_field_chain(
                     node,
                     &[crate::schema::fields::VOLLEY_DIRECT_HIT, "m_modifyHealth"],
@@ -344,11 +341,11 @@ impl PlayerBodyRuntime {
                 {
                     return None;
                 }
+                // Rebounding flights still use their advertised prediction lease.
+                // Sending an observed launch too gives the caster a second body.
                 let predicted = node.is_networked()
                     && local_prediction(node)
                     && predicted_sync(node, &mut evaluate).ok()?
-                    // The client ends its own copy on a body the server bounces off.
-                    && !ballistics.terrain_rebound.is_some_and(|r| r.off_actors())
                     && count == 1.0
                     && ballistics
                         .definition

@@ -1,0 +1,60 @@
+{
+  "schema_version": 1,
+  "case_id": "passive-damage-routing.synthetic.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": {
+    "commit": "f924c46de59a1eeff31d5e241d201d532fc04dd5",
+    "paths": [
+      "rust/crates/sim/src/script_player/charge.rs",
+      "rust/crates/statescript/src/script_init/component_ops.rs"
+    ]
+  },
+  "client_acceptance": "pending",
+  "description": "Two independent listeners sum settled hit amounts. Only the ultimate meter follows the room's charge multiplier. No hero-specific healing rate is assumed.",
+  "expected": [
+    {"scale": 1.0, "inhibited": false, "passive": 11.5, "meter": 11.5},
+    {"scale": 2.0, "inhibited": false, "passive": 11.5, "meter": 23.0},
+    {"scale": 0.5, "inhibited": false, "passive": 11.5, "meter": 5.75},
+    {"scale": 0.0, "inhibited": false, "passive": 11.5, "meter": 0.0},
+    {"scale": 1.0, "inhibited": true,  "passive": 11.5, "meter": 0.0},
+    {"scale": 2.0, "inhibited": true,  "passive": 11.5, "meter": 0.0}
+  ],
+  "input": {
+    "hits": [8.0, 3.5],
+    "listener": {
+      "index": 731, "items": 2, "states": [], "entries": [0], "remote": [],
+      "sync_vars": [], "containers": {}, "unknown_nodes": [], "fields": {},
+      "header": {"m_nodesBitCount": 4, "m_statesBitCount": 4, "m_remoteSyncNodesBitCount": 4, "m_syncVarsBitCount": 4},
+      "nodes": [
+        {
+          "pos": 0, "uid": 0, "rid": 0, "remote": -1, "state": null,
+          "class": "STUStatescriptEntryGameMessage", "client_only": false, "server_only": true,
+          "fields": {
+            "m_gameMessage": {"$": "STUConfigVarGameMessage", "m_gameMessage": "0x0240000000000012"},
+            "m_params": [
+              {"$": "STU_EF930FD7", "m_B5051BCE": "0x0A40000000000013", "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 81, "m_60DB8F99": 0}},
+              {"$": "STU_EF930FD7", "m_B5051BCE": "0x0A40000000000015", "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 82, "m_60DB8F99": 0}}
+            ],
+            "m_outPlug": {"$": "STUStatescriptOutputPlug", "links": [[1, "m_inPlug"]]}
+          }
+        },
+        {
+          "pos": 1, "uid": 1, "rid": 1, "remote": -1, "state": null,
+          "class": "STUStatescriptActionSetVar", "client_only": false, "server_only": true,
+          "fields": {
+            "m_ADEB6E05": 1,
+            "m_out_Var": {"$": "STUConfigVarDynamic", "m_identifier": 83, "m_60DB8F99": 0},
+            "m_value": {"$": "STU_919FD47C", "m_expression": {
+              "m_opcodes": [8, 0, 8, 1, 23, 0],
+              "m_dynamicVars": [
+                {"$": "STUConfigVarDynamic", "m_identifier": 83, "m_60DB8F99": 0},
+                {"$": "STUConfigVarDynamic", "m_identifier": 81, "m_60DB8F99": 0}
+              ]
+            }}
+          }
+        }
+      ]
+    }
+  }
+}

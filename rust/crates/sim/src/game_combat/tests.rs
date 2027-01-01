@@ -832,3 +832,5 @@ mod practice_range_combat;
 mod projectile_combat;
 mod repro_and_environment;
 mod status_and_cc;
+
+mod hero_rooms;

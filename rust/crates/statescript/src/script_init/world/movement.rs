@@ -170,6 +170,11 @@ pub trait WorldMovement {
         None
     }
 
+    /// A dynamic range is evaluated by the caller's VM, where its variable is bound.
+    fn select_landing_with_range(&mut self, site: Site, _reach: Option<f64>) -> LandingSelection {
+        self.select_landing(site)
+    }
+
     fn select_landing(&mut self, _site: Site) -> LandingSelection {
         LandingSelection::Unhandled
     }

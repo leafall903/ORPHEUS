@@ -1017,7 +1017,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         let Some(Value::Asset(definition)) = self.evaluate(
             id,
             node,
-            field(&node.fields, "m_entityDefinition"),
+            field(
+                &node.fields,
+                if node.class == "STUStatescriptStateCreateEntity" {
+                    "m_entityDef"
+                } else {
+                    "m_entityDefinition"
+                },
+            ),
             Some(key),
         ) else {
             return Ok(());
@@ -1079,7 +1086,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         if let Ok(Some(target)) = script_expr::lvalue(field(
             &node.fields,
-            crate::schema::fields::EFFECT_FIELD_B3019338,
+            if node.class == "STUStatescriptStateCreateEntity" {
+                crate::schema::fields::NODE_FIELD_E95B313B
+            } else {
+                crate::schema::fields::EFFECT_FIELD_B3019338
+            },
         )) {
             self.write(source_key(id, target), Value::Entity(pet_id))?;
         }
@@ -1102,7 +1113,11 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         }
         if let Ok(Some(target)) = script_expr::lvalue(field(
             &node.fields,
-            crate::schema::fields::EFFECT_FIELD_B3019338,
+            if node.class == "STUStatescriptStateCreateEntity" {
+                crate::schema::fields::NODE_FIELD_E95B313B
+            } else {
+                crate::schema::fields::EFFECT_FIELD_B3019338
+            },
         )) {
             let var_key = source_key(id, target);
             if same(&self.machine.value(var_key, None), &Value::Entity(entity)) {

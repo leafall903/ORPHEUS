@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "case_id": "hero-ability-rounds.synthetic.v1",
+  "source": {
+    "commit": "fe9a953cdab3a33e81a30c9588915a9c9e410692",
+    "paths": [
+      "fixtures/conformance/v2/cases/heroes_32_slots_v2.json",
+      "rust/tests/conformance/live_harness.rs",
+      "rust/tests/conformance/suites/cc_cleanse_and_sustain.rs",
+      "rust/tests/conformance/suites/barriers_and_absorbs.rs",
+      "rust/tests/conformance/suites/summons_forms_and_amps.rs"
+    ]
+  },
+  "target_build": 104319,
+  "client_acceptance": "pending",
+  "description": "Each row starts with a primary shot from the original client. Additional casts use a wire player in the same room. Each triple is the input, required effect and observation budget in simulation ticks. Field and Matrix compare two body shots from a separate player along the same lane, one before casting and one after deployment. Budgets include setup-independent travel time and do not define retail cooldowns.",
+  "rounds": [
+    {"hero":"reaper", "primary":"leech", "casts":[
+      ["ability1","phase",230], ["ability2","relocate",180], ["ultimate","area_damage",95]
+    ]},
+    {"hero":"winston", "primary":"damage", "casts":[
+      ["ability1","rise",65], ["ability2","dome",100], ["ultimate","primal",700]
+    ]},
+    {"hero":"ashe", "primary":"damage", "casts":[
+      ["secondary","scoped",75], ["ability1","recoil",65], ["ability2","fused_blast",280], ["ultimate","companion",205]
+    ]},
+    {"hero":"bastion", "primary":"damage", "casts":[
+      ["secondary","repair",75], ["ability1","transform",260], ["ultimate","tank",590]
+    ]},
+    {"hero":"mei", "primary":"damage", "casts":[
+      ["secondary","projectile_hit",90], ["ability1","stasis",305], ["ability2","wall",85], ["ultimate","freeze",265]
+    ]},
+    {"hero":"pharah", "primary":"projectile_hit", "casts":[
+      ["ability1","rise",75], ["ability2","displace",75], ["ultimate","salvo",95]
+    ]},
+    {"hero":"symmetra", "primary":"damage", "casts":[
+      ["secondary","charged_orb",120], ["ability1","turret",105], ["ability2","pads",130], ["ultimate","panel",85]
+    ]},
+    {"hero":"ana", "primary":"damage", "casts":[
+      ["primary","heal",80], ["secondary","scoped_heal",100], ["ability1","sleep",85], ["ability2","anti_heal",85], ["ultimate","boost",90]
+    ]},
+    {"hero":"zenyatta", "primary":"projectile_hit", "casts":[
+      ["secondary","charged_orb",165], ["ability1","heal",105], ["ability2","amplify",90], ["ultimate","aura",105]
+    ]},
+    {"hero":"baptiste", "primary":"damage", "casts":[
+      ["secondary","heal",80], ["ability1","regenerate",130], ["ability2","field",145], ["ultimate","matrix",145]
+    ]}
+  ]
+}

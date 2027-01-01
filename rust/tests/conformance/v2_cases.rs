@@ -55,11 +55,11 @@ pub fn slot_to_wire_button(slot: &str) -> Option<u32> {
         "ability1" | "shift" => Some(0x0008),
         "ability2" | "e" => Some(0x0010),
         "ultimate" | "q" => Some(0x0020),
-        "jump" => Some(0x0004),
-        "crouch" => Some(0x0040),
-        "reload" => Some(0x0080),
+        "jump" => Some(0x0040),
+        "crouch" => Some(0x0080),
+        "reload" => Some(0x0400),
         "melee" => Some(0x0800),
-        "interact" => Some(0x0400),
+        "interact" => Some(0x0004),
         _ => None,
     }
 }

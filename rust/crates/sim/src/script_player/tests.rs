@@ -206,3 +206,5 @@ mod movement_and_sprint;
 mod ultimates_and_forms;
 mod weapon_firing;
 mod wire_and_projection;
+
+mod passive_damage;

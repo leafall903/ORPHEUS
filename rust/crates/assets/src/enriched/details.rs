@@ -464,6 +464,29 @@ pub(super) fn engine_capsules_json(caps: &[EngineCapsule]) -> JsonValue {
     )
 }
 
+/// The hit tester places both profiles relative to the mover's feet. Some
+/// crouch clips tuck both legs above that origin. For a body that normally
+/// touches the ground, remove only the clearance below the entire pose.
+/// Do not ground hovering rigs or change the shape of any individual limb.
+fn ground_crouch(standing: &[EngineCapsule], crouched: &mut [EngineCapsule]) {
+    let floor = |caps: &[EngineCapsule]| {
+        caps.iter()
+            .filter(|cap| !cap.critical)
+            .map(|cap| cap.a[1].min(cap.b[1]) - cap.radius)
+            .reduce(f64::min)
+    };
+    let (Some(idle), Some(gap)) = (floor(standing), floor(crouched)) else {
+        return;
+    };
+    if idle > 0.0 || gap <= 0.0 {
+        return;
+    }
+    for cap in crouched {
+        cap.a[1] = r3(cap.a[1] - gap);
+        cap.b[1] = r3(cap.b[1] - gap);
+    }
+}
+
 pub(super) fn derive_combat_hurt_volumes(install: &Install, out: &Path) -> Result<Output> {
     let mut all_bodies: BTreeSet<u64> = BTreeSet::new();
     let mut playable_bodies = BTreeSet::new();
@@ -495,7 +518,7 @@ pub(super) fn derive_combat_hurt_volumes(install: &Install, out: &Path) -> Resul
     for body_guid in all_bodies {
         let key = guid_hex(body_guid);
         let mover_dims = movers.get(&body_guid).copied();
-        let Some(poses) = extract_engine_hurt_profiles(install, body_guid).or_else(|| {
+        let Some(mut poses) = extract_engine_hurt_profiles(install, body_guid).or_else(|| {
             let d = mover_dims?;
             let r = r3(d.stand_r.max(0.05));
             let stand_upper = r3((d.stand_h - d.stand_r).max(d.stand_r).max(r));
@@ -526,6 +549,11 @@ pub(super) fn derive_combat_hurt_volumes(install: &Install, out: &Path) -> Resul
         };
         if poses.standing.is_empty() {
             continue;
+        }
+        if mover_dims.is_some_and(|dims| dims.crouch_h < dims.stand_h) {
+            if let Some(crouched) = &mut poses.crouched {
+                ground_crouch(&poses.standing, crouched);
+            }
         }
         let pose_to_json = |shapes: &[EngineCapsule]| -> JsonMap<String, JsonValue> {
             let head_caps: Vec<&EngineCapsule> = shapes.iter().filter(|c| c.critical).collect();
@@ -928,6 +956,34 @@ pub(super) fn opt_f64(obj: &JsonValue, primary: &str, secondary: &str) -> Option
 mod tests {
     use super::*;
     use crate::model::BoneFirstFrame;
+
+    #[test]
+    fn grounded_crouch_preserves_the_rig_and_skips_hovering_bodies() {
+        let fixture: JsonValue = serde_json::from_str(include_str!(
+            "../../../../../fixtures/behavior/crouch-ground-contact-v1.json"
+        ))
+        .unwrap();
+        let capsule = |y: f64, critical| EngineCapsule {
+            a: [0.1, y, -0.2],
+            b: [0.2, y + 0.25, 0.3],
+            radius: 0.125,
+            critical,
+        };
+        for case in fixture["cases"].as_array().unwrap() {
+            let idle = capsule(case["standing"].as_f64().unwrap(), false);
+            let body = capsule(case["crouched"].as_f64().unwrap(), false);
+            let head = capsule(body.a[1] + 1.0, true);
+            let mut pose = [head, body];
+            ground_crouch(&[idle], &mut pose);
+            let y = case["expected"].as_f64().unwrap();
+            for (actual, expected) in pose.iter().zip([capsule(y + 1.0, true), capsule(y, false)]) {
+                assert_eq!(actual.a, expected.a);
+                assert_eq!(actual.b, expected.b);
+                assert_eq!(actual.radius, expected.radius);
+                assert_eq!(actual.critical, expected.critical);
+            }
+        }
+    }
 
     #[test]
     fn crouch_hurt_capsules_come_from_real_skeletal_bone_pose() {

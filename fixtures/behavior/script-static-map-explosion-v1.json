@@ -23,6 +23,11 @@
       "m_6EFD110C": {"$": "STUConfigVarInt", "m_value": 4},
       "m_D80AEDB1": {"$": "STUConfigVarFloat", "m_value": 5.0}
     },
+    "nested_plug": {
+      "$": "STU_904BFCEC",
+      "links": [[2, "m_beginPlug"]],
+      "m_FF3DAF1E": [1]
+    },
     "contexts": [
       {"has_dynamic_map_rigid_bodies": false, "admitted": true},
       {"has_dynamic_map_rigid_bodies": true, "admitted": false},

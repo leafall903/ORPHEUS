@@ -6,6 +6,7 @@ use crate::script_init::{MoveOutcome, MoveToKey};
 pub(in crate::game_combat) struct ScriptMotion {
     pub(super) radius: f32,
     pub(super) controlled: bool,
+    pub(in crate::game_combat) rebounded: bool,
     pub(super) velocity: Vec3,
     completed: Option<MoveToKey>,
 }

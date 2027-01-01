@@ -437,6 +437,9 @@ fn map_catalog_and_mode_selections_match_the_python_corpus() {
                     | "bac5a30785429a330081b34c07928e832dd1e5d05e4dbcc1a1d5662fe7df2aab"
                     | "38000415af893e5f7a32c2270fc27ebfd1668dad09650827bb5a98c3485247e7"
                     | "4f73d1e9c159547f59c5aa9d74216c450c0bbf1765c6c370174064b97deb43d1"
+                    // Native 104319 enUS. The 95-map input differs from the
+                    // zhCN catalog only in 80 localized name fields.
+                    | "39400b50ea9d38830c9cbe8c53a5da976793679b4061c10d3df1f16f2a435f0b"
             ),
             "unexpected 553-selection map corpus digest: {actual}"
         ),

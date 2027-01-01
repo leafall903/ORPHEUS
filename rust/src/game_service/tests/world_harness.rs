@@ -62,7 +62,8 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
     let target = BOT_ENTITY + if hit_effect { 5 } else { 1 };
     let mut nameplate_target_health = None;
     let mut allied_nameplates = HashSet::new();
-    let mut expected_creates = 36;
+    let mut expected_creates = HashSet::from([CONTROLLER, GAME_MODE_ENTITY]);
+    let mut presentations = HashSet::new();
     let mut pack_entities = HashSet::new();
     let collection = Collection::new(
         &RetailTemplates::load(data.join("retail_templates.json")).unwrap(),
@@ -110,9 +111,37 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
         },
         (&assets, &collection),
         |map| {
-            let original_placement_count = map.placeables.len();
             let mut scene = assets.prepare(map)?;
-            expected_creates += scene.map().placeables.len() - original_placement_count;
+            let placed = |index: u32| crate::room_primitives::MAP_ENTITY_BIT | index;
+            expected_creates.extend(scene.map().placeables.iter().copied().map(placed));
+            // Preview seat IDs, then restore the original slots. Admission must
+            // still assign the seats itself after this callback.
+            let original_slots: Vec<_> = scene
+                .simulation()
+                .bodies()
+                .unwrap()
+                .map(|bot| (bot.entity, bot.slot))
+                .collect();
+            let map_for_seats = scene.map().clone();
+            scene.simulation_mut().seat_bots(&map_for_seats, 1);
+            let seats = scene.simulation().seated_bots();
+            assert_eq!(seats.len(), 15);
+            for bot in seats {
+                expected_creates.extend([bot.body, bot.controller]);
+            }
+            for (wire, slot) in original_slots {
+                scene.simulation_mut().body_mut(wire).unwrap().slot = slot;
+            }
+            presentations.extend(
+                scene
+                    .practice_barriers()
+                    .iter()
+                    .map(|entry| placed(entry.placeable)),
+            );
+            if let Some((visuals, _)) = scene.simulation().spawn_room_visuals() {
+                presentations.extend(visuals.iter().map(|row| placed(row.placeable)));
+            }
+            expected_creates.extend(&presentations);
             pack_entities.extend(
                 scene
                     .practice_health_packs()
@@ -344,6 +373,11 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
         for record in world_records(&schemas, &frame) {
             if record.is_create() {
                 assert!(!retried_all_creates);
+                assert!(
+                    expected_creates.contains(&record.entity),
+                    "unexpected create {:x}",
+                    record.entity
+                );
                 assert!(creates.insert(record.entity));
             }
             if let Some(body) = record.possessed_body {
@@ -387,6 +421,11 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
                             .any(|entry| entry.graph == 0x0046)
                     );
                     pack_baselines.insert(record.entity);
+                } else if presentations.contains(&record.entity) {
+                    assert!(script.width > 0);
+                    if script.first == 0 {
+                        assert!(!observer_descriptors(&script).is_empty());
+                    }
                 } else {
                     assert!(
                         scripted_bots && (BOT_ENTITY..BOT_ENTITY + 15).contains(&record.entity)
@@ -422,7 +461,7 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
             }
         }
         if !retried_all_creates
-            && creates.len() == expected_creates
+            && creates == expected_creates
             && lost.iter().all(|id| creates.contains(id))
         {
             retried_all_creates = true;
@@ -446,7 +485,8 @@ pub fn exercise_prepared_world(fixture: PreparedFixture) {
         }
         assert!(
             Instant::now() < deadline,
-            "waiting for world and script baselines; allied nameplates pending: {allied_nameplates:?}"
+            "waiting for world and script baselines; missing creates={:x?}, allied nameplates pending: {allied_nameplates:?}",
+            expected_creates.difference(&creates).collect::<Vec<_>>()
         );
     }
     match fixture {

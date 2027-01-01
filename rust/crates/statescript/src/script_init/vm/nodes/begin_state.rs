@@ -242,6 +242,14 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     ) -> Option<Option<StateKind>> {
         let kind = match node.class.as_str() {
             "STUStatescriptStateCreateEntity" => {
+                if configured(node, "m_entityDef")
+                    && configured(node, "m_position")
+                    && configured(node, crate::schema::fields::NODE_FIELD_E95B313B)
+                    && field(&node.fields, crate::schema::fields::NODE_FIELD_51AB9D21).as_u64()
+                        == Some(5)
+                {
+                    return Some(Some(StateKind::Pet { entity: None }));
+                }
                 // authored creation source is a body selector (resolves controller-to-body relation)
                 let copy_spec = field(&node.fields, crate::schema::fields::EFFECT_FIELD_AA26E7DD);
                 if copy_spec.get("$").and_then(Json::as_str)

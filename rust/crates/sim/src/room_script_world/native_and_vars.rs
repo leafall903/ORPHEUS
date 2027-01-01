@@ -550,7 +550,10 @@ impl RoomScriptWorld<'_> {
                 {
                     Some(sub.controller)
                 }
-                EntityRelation::AiControlEntity if entity == sub.owner => Some(sub.controller),
+                EntityRelation::AiControlEntity if entity == sub.owner => self
+                    .spatial_frame()
+                    .and_then(|f| f.actor_controller(entity))
+                    .or(Some(sub.controller)),
                 EntityRelation::PossessedBody | EntityRelation::ControllerBodyField
                     if entity == 0 =>
                 {

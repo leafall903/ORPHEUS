@@ -207,16 +207,24 @@ fn prepared_owner_q_delivers_armed_minefield_to_the_casting_peer() {
                     .create_position
                     .expect("stock mine creation has a transform");
                 assert!(position.into_iter().all(f32::is_finite));
-                if position == [0.0, -1000.0, 0.0] {
-                    airborne.insert(record.entity);
-                } else {
+                // The caster observes a launch at its actual origin. Only the
+                // landed body gets an initial mover in its create record.
+                if let Some(mover) = &record.create_movement {
                     assert_eq!(
                         record.create_filter,
                         Some(crate::match_scene::team_bit(0).unwrap()),
                         "the deployed mine must carry its owner's team mask"
                     );
-                    created.insert(record.entity);
+                    for (axis, coordinate) in mover.position.into_iter().zip(position) {
+                        assert!(
+                            (axis - f64::from(coordinate)).abs()
+                                <= 1.0 / orpheus_sim::world::POSITION_UNITS
+                        );
+                    }
+                    assert!(created.insert(record.entity));
                     positions.insert(position.map(f32::to_bits));
+                } else {
+                    assert!(airborne.insert(record.entity));
                 }
             }
             if let Some(chunk) = record.script.filter(|_| created.contains(&record.entity)) {

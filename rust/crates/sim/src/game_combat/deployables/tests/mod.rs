@@ -322,4 +322,5 @@ fn synthetic_barrier_receiver() -> Arc<receivers::ReceiverShape> {
 mod barriers_and_walls;
 mod lamps_and_amps;
 mod mines_and_traps;
+mod symmetra;
 mod turrets_and_bob;

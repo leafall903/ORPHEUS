@@ -41,6 +41,18 @@ pub struct ImpactSpawn {
 }
 
 impl ImpactSpawn {
+    /// A shared definition normally keeps its controller during flight. A
+    /// delayed target query with armed effects belongs to a separate body.
+    pub(crate) fn arms_on_impact(self, graphs: &GraphStore, flight_definition: u64) -> bool {
+        self.definition == flight_definition
+            && graphs
+                .persistent_projectile(self.definition)
+                .and_then(|body| {
+                    crate::script_snapshot_wire::ArmingEffects::from_definition(graphs, body)
+                })
+                .is_some()
+    }
+
     pub fn scripted_handoff(
         self,
         graphs: &GraphStore,

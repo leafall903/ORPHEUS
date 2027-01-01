@@ -241,6 +241,17 @@ pub trait WorldSpatial {
         None
     }
 
+    /// Hosts with dynamic barriers can also check the path to this recipient.
+    fn radial_health_line_clear(
+        &self,
+        _site: Site,
+        _target: u32,
+        origin: [f64; 3],
+        position: [f64; 3],
+    ) -> Option<bool> {
+        self.spatial_line_clear(origin, position)
+    }
+
     /// Profile 002C selects static ability collision in build 104319.
     fn ability_ground_ray(
         &self,

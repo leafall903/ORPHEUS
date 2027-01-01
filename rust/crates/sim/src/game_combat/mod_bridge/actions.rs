@@ -355,7 +355,7 @@ impl RoomSimulation {
                             self.apply_actor_stun(entity, tick, ticks);
                             if let Some(mut entry) = self.actor_status_mut(entity) {
                                 entry.chill_stacks = 100;
-                                entry.chill_last_tick = tick;
+                                entry.chill_through = tick.saturating_add(ticks.saturating_sub(1));
                             }
                         }
                         "anti_heal" | "antiheal" => {

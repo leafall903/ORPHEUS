@@ -678,8 +678,8 @@ pub struct TriggerGoal {
     pub triggered_entities: BTreeSet<u32>,
 }
 
-/// Retail 1.74 logical button bit for Interact (`Button(30, "Interact")` in `05800000000023b0`).
-pub const INTERACT_BUTTON_BIT: u32 = 1 << 30;
+/// Retail command mask for logical button 30 (Interact), within the 24-bit input word.
+pub const INTERACT_BUTTON_BIT: u32 = 0x004;
 pub const MELEE_BUTTON_BIT: u32 = 1 << 29;
 
 /// Retail 1.74 reset button cooldown (`Wait_14 after(2.5)` in `05800000000023b0`).

@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "case_id": "crouch-ground-contact.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "cases": [
+    {"standing": 0.125, "crouched": 0.375, "expected": 0.125},
+    {"standing": 0.100, "crouched": 0.375, "expected": 0.125},
+    {"standing": 0.125, "crouched": 0.100, "expected": 0.100},
+    {"standing": 0.250, "crouched": 0.375, "expected": 0.375}
+  ]
+}

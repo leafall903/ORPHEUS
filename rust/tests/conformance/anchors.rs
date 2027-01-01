@@ -841,6 +841,17 @@ pub fn find_clear_duel_pair(
     find_clear_duel_pair_at(runtime_dir, map_guid, mode_guid, mode_name, &[4.5, 5.0])
 }
 
+/// Shared lane for the default HybridLiveRig custom room.
+pub fn hybrid_duel_lane(runtime_dir: &Path, distances: &[f64]) -> Option<([f32; 3], [f32; 3])> {
+    find_clear_duel_pair_at(
+        runtime_dir,
+        0x0800_0000_0000_00d4,
+        0x0230_0000_0000_0016,
+        "Hybrid",
+        distances,
+    )
+}
+
 pub fn find_clear_duel_pair_at(
     runtime_dir: &Path,
     map_guid: u64,

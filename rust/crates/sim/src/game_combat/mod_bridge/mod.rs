@@ -50,7 +50,6 @@ const MAX_FAULTS_PER_HOOK: u32 = 5;
 const MOD_BUTTON_MAP: &[(u32, &str)] = &[
     (FIRE, "primary"),
     (SECONDARY, "secondary"),
-    (0x0004, "weapon_swap"),
     (0x0008, "ability1"),
     (0x0010, "ability2"),
     (0x0020, "ultimate"),
@@ -1245,6 +1244,16 @@ mod actions;
 #[cfg(all(test, feature = "lua-mods"))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn interact_delivers_one_lua_button_edge() {
+        let bit = crate::script_runtime::held_button_mask(30).unwrap();
+        let names: Vec<_> = MOD_BUTTON_MAP
+            .iter()
+            .filter_map(|&(mask, name)| (mask & bit != 0).then_some(name))
+            .collect();
+        assert_eq!(names, ["interact"]);
+    }
 
     #[test]
     fn with_room_script_preserves_healthy_mod_actions_when_sibling_errors() {

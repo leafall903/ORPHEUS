@@ -1657,21 +1657,13 @@ fn paused_room_keeps_keepalive_disconnect_and_packet_budget_sane_without_busy_sp
         .unwrap();
 
     // Handshake with State directly.
-    let pump_inbound = |state: &mut State, socket: &UdpSocket, now: Duration| {
-        let mut buf = [0_u8; MAX_DATAGRAM];
-        while let Ok((count, peer_addr)) = socket.recv_from(&mut buf) {
-            state
-                .receive(socket, &buf[..count], peer_addr, now)
-                .unwrap();
-        }
-    };
     client.send(SYN, Vec::new());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
     let syn_ack = client.receive();
     assert_eq!((syn_ack.kind, syn_ack.flags), (KIND_CONTROL, SYN | ACK));
     assert!(client.window.accept(syn_ack.seq));
     client.send(ACK, Vec::new());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
 
     // Tick once to reach a SEND_EVERY boundary and drain the initial reliable frame.
     while state.clock.frame() % SEND_EVERY != 0 {
@@ -1681,7 +1673,7 @@ fn paused_room_keeps_keepalive_disconnect_and_packet_budget_sane_without_busy_sp
     let first_frame = client.receive();
     assert!(client.window.accept(first_frame.seq));
     client.send(ACK, Vec::new());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
 
     // Pause the room and verify advance_input reports backlog == false even when input is queued.
     let paused_status = state
@@ -1704,7 +1696,7 @@ fn paused_room_keeps_keepalive_disconnect_and_packet_budget_sane_without_busy_sp
     let mut payload = BitWriter::new();
     write_channel(&mut payload, &[], &[ping]).unwrap();
     client.send(ACK, payload.into_bytes());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
 
     // advance_input must not report a backlog for a paused room.
     assert!(!state.advance_input(now).unwrap());
@@ -1775,7 +1767,7 @@ fn paused_room_keeps_keepalive_disconnect_and_packet_budget_sane_without_busy_sp
     // Client FIN disconnect while paused must retire the member and room cleanly,
     // allowing a fresh seat to be opened and connected afterward.
     client.send(FIN | ACK, Vec::new());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
     assert!(!state.rooms.contains_key(&MATCH));
 
     let mut reconnect_tickets = state
@@ -1793,7 +1785,7 @@ fn paused_room_keeps_keepalive_disconnect_and_packet_budget_sane_without_busy_sp
     let reconnect_ticket = reconnect_tickets.pop().unwrap();
     let mut reconnect_client = Client::new(addr, &reconnect_ticket);
     reconnect_client.send(SYN, Vec::new());
-    pump_inbound(&mut state, &socket, now);
+    receive_request(&mut state, &socket, now);
     let reconnect_syn_ack = reconnect_client.receive();
     assert_eq!(
         (reconnect_syn_ack.kind, reconnect_syn_ack.flags),

@@ -1,0 +1,82 @@
+{
+  "schema_version": 1,
+  "case_id": "hero-room-status.synthetic.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "source": {
+    "commit": "30974e39b6ec1a87af6c1c171ad4e71a13e6d29a",
+    "paths": [
+      "rust/crates/sim/src/game_combat/health/mod.rs",
+      "rust/crates/sim/src/game_combat/ecs_components.rs",
+      "rust/crates/sim/src/game_combat/health/extractors.rs",
+      "rust/crates/sim/src/game_combat/deployables/mod.rs",
+      "rust/crates/sim/src/game_combat/deployables/spawning.rs",
+      "rust/crates/sim/src/game_combat/deployables/stepping.rs",
+      "rust/crates/sim/src/game_combat/spatial.rs",
+      "rust/crates/sim/src/game_combat/spatial_queries.rs",
+      "rust/crates/sim/src/game_combat/player_projectiles.rs",
+      "rust/crates/sim/src/script_player/shots.rs"
+    ]
+  },
+  "description": "Synthetic status catalog, graph node fields and room checks. Short timers, effect IDs and amounts exercise transitions independently of retail content.",
+  "version": 1,
+  "on_apply": {
+    "0x04A0000000000001": 201,
+    "0x04A0000000000002": 202,
+    "0x04A0000000000003": 203,
+    "0x04A0000000000004": 204,
+    "0x04A0000000000005": 205
+  },
+  "input": {
+    "split_impact": {"amount": 40, "overlap_offset": 12, "wound": 95},
+    "dynamite": {"immune_until_offset": 2, "detonation_offset": 1, "initial_hp": 100},
+    "airborne_fuse": {
+      "positions": [[1,3,11], [1,3,7]],
+      "messages": ["0x02400000000005D4", "0x02400000000000C8"]
+    },
+    "companion": {"mover_capsule": [0.6, 2.0], "panel_position": [1, 2, 8]},
+    "sentries": [[1,2.75,7], [5,2.75,7], [9,2.75,7]],
+    "pads": [[1,2,3], [10,2,3], [1,2,18], [10,2,18]],
+    "graphs": {
+      "201": [
+        ["STUStatescriptStateStack", {}],
+        ["STUStatescriptStateWait", {"m_timeout": {"$":"STUConfigVarFloat","m_value":0.08}}],
+        ["STUStatescriptStateBooleanSwitch", {"m_condition":{"m_expression":{"m_D99EF254":[3]}}}],
+        ["STUStatescriptActionPlayScript", {"m_script":{"m_graph":"0x05800000000000CA"}}]
+      ],
+      "202": [
+        ["STUStatescriptStateWait", {"m_timeout":{"$":"STUConfigVarFloat","m_value":0.16}}]
+      ],
+      "203": [
+        ["STUStatescriptStateChaseVar", {}],
+        ["STUStatescriptStateAnim", {}],
+        ["STUStatescriptActionPlayScript", {"m_69F4B52C":{"m_6525E98B":{"m_1EB5A024":[
+          {"m_0D09D2D9":"0x0D800000000000D7","m_value":{"$":"STUConfigVarFloat","m_value":0.64}}
+        ]}}}]
+      ],
+      "204": [
+        ["STUStatescriptActionPlayScript", {"m_script":{"m_graph":"0x05800000000000CE"}}]
+      ],
+      "205": [
+        ["STUStatescriptStateModifyHealth", {"m_8B707686":1,"m_modifyHealth":{"m_93CDFD2F":1}}],
+        ["STUStatescriptStateModifyHealth", {"m_8B707686":1,"m_modifyHealth":{"m_93CDFD2F":0}}]
+      ],
+      "206": [
+        ["STUStatescriptStateCombatModFilter", {"m_60703B1E":"0x0D8000000000031A"}]
+      ]
+    }
+  },
+  "expected": {
+    "first_healer_credit": 40,
+    "hp_after_both_healers": 85,
+    "immune_hp_after_expiry": 100,
+    "air_contacts": [3.45, 7.45],
+    "companion_shot_damage": 14,
+    "surviving_sentries": 2,
+    "paired_exits": [[1,2.1,18], [10,2.1,18]],
+    "freeze_on_hit": 3,
+    "freeze_ticks": 10,
+    "sleep_ticks": 40
+  }
+}

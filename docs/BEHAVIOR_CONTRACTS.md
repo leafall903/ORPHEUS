@@ -1,5 +1,13 @@
 # Shared Behavior Contracts (`rust`)
 
+The [hero regressions](HERO_HEADLESS_TESTS.md) use synthetic Rust fixtures. The [pellet rings](../fixtures/behavior/player-pellet-rings-v1.json) include a 20-pellet volley. The [settled damage contract](../fixtures/behavior/passive-damage-routing-v1.json) separates passive listeners from the scaled ultimate meter. The [owner teleport contract](../fixtures/behavior/owner-teleport-press-v1.json) starts with a confirmed destination and checks blocked arrivals and repeated presses.
+
+The [Reaper room contract](../fixtures/behavior/reaper-room-v1.json) specifies healing, protection, radial pulses and cancellation. The [status and deployable contract](../fixtures/behavior/hero-room-status-v1.json) supplies a small status catalog and graph inputs, airborne and landed fuses, a moving companion, panel geometry, three sentries and two allied pad pairs. The room tests check the resulting health, control duration, visibility and ownership. Separate sources retain their own healing credit. A split impact and a burn keep independent timers through both impact orders.
+
+The [contact deployables contract](../fixtures/behavior/contact-deployables-v1.json) uses synthetic receiver geometry and two allied owners. Recasting a shield preserves the other owner's shield. Paired pads use distinct definitions, choose the nearer entrance, reject enemies and retire together. The test checks the Interact bit against the command decoder.
+
+The [ten-hero action schedule](../fixtures/behavior/hero-ability-rounds-v1.json) lists the inputs and required outcomes for `live_suite_hero_rounds`. Its offline tests check slot coverage, evidence from wire messages, and rejection of false positives. Live runs require the prepared runtime and one Windows client.
+
 The [assembly broadcast contract](../fixtures/behavior/custom-assembly-broadcasts-v1.json) checks controller and placement message order. In two payload rooms and six assault rooms it injects opening commands and verifies immediate pose and collision reset. The [door binding contract](../fixtures/behavior/assembly-room-door-bindings-v1.json) checks placement overrides, missing entities and the authored reset receiver.
 
 The [arena supply regression](../fixtures/behavior/room-directed-definition-v1.json) sends one external supply message after the regular quota is met. The original mode graph spends the credit and assigns the weight through the body listener. The phase timer is outside this scope.

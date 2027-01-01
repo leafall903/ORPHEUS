@@ -1162,3 +1162,71 @@ fn echo_duplicate_5_5x_ult_charge_and_revert_protection() {
         Some(120 + expected_invuln)
     );
 }
+
+#[test]
+fn contact_deployables_scope_replacement_and_pairing_to_the_caster() {
+    let fixture: Json = serde_json::from_str(include_str!(
+        "../../../../../../../fixtures/behavior/contact-deployables-v1.json"
+    ))
+    .unwrap();
+    let button = serde_json::from_value(fixture["interact_button"].clone()).unwrap();
+    assert_eq!(
+        crate::script_runtime::held_button_mask(button),
+        Some(crate::room_primitives::INTERACT_BUTTON_BIT)
+    );
+    let mut bundle = json!({"version":1,"missing":[],"bodies":{},"entities":{},"graphs":[]});
+    for role in ["barrier", "entrance", "exit"] {
+        let mut components = fixture["components"].as_array().unwrap().clone();
+        if role != "barrier" {
+            components.extend_from_slice(fixture["pad_components"].as_array().unwrap());
+        }
+        bundle["entities"][fixture[role].as_str().unwrap()] = json!({
+            "name":role, "weapons":[], "graphs":[], "components":components,
+            "raycast_receiver":fixture["receiver"]
+        });
+    }
+    let graphs = GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap();
+    let mut room = RoomSimulation::new(Vec::new()).unwrap();
+    room.set_script_graphs(Arc::new(graphs), 1);
+    let (a, b) = (0xa000_0101, 0xa000_0102);
+    let spawn = |room: &mut RoomSimulation, owner, slot, role: &str, x| {
+        room.spawn_room_pet(
+            owner,
+            0,
+            0xc008_0000 + slot,
+            asset_guid(&fixture[role]).unwrap(),
+            None,
+            [x, 0., 0.],
+            0,
+            Some(100.),
+            None,
+            slot,
+        );
+    };
+    spawn(&mut room, a, 1, "barrier", 0.);
+    spawn(&mut room, b, 2, "barrier", 0.);
+    spawn(&mut room, a, 3, "barrier", 0.);
+    let live = |room: &RoomSimulation| {
+        room.debug_pets()
+            .into_iter()
+            .map(|p| p.entity)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(live(&room), [0xc008_0002, 0xc008_0003]);
+    assert_eq!(room.teleporter_exit_for([0.; 3], 0), None);
+    spawn(&mut room, a, 4, "entrance", 0.);
+    spawn(&mut room, b, 5, "exit", 8.);
+    assert_eq!(room.teleporter_exit_for([0.; 3], 0), None);
+    spawn(&mut room, a, 6, "exit", 4.);
+    assert_eq!(room.teleporter_exit_for([0.; 3], 1), None);
+    assert_eq!(
+        room.teleporter_exit_for([1.8, 0., 0.], 0),
+        Some(([4., 0.1, 0.], a))
+    );
+    assert_eq!(
+        room.teleporter_exit_for([2.2, 0., 0.], 0),
+        Some(([0., 0.1, 0.], a))
+    );
+    room.despawn_room_pet(0xc008_0004);
+    assert_eq!(live(&room), [0xc008_0002, 0xc008_0003, 0xc008_0005]);
+}

@@ -166,7 +166,7 @@ impl RoomScriptWorld<'_> {
         Some(out)
     }
 
-    pub(super) fn owner_select_landing(&self, site: Site) -> LandingSelection {
+    pub(super) fn owner_select_landing(&self, site: Site, reach: Option<f64>) -> LandingSelection {
         if !self.is_owner_site(site) {
             return LandingSelection::Unhandled;
         }
@@ -185,15 +185,17 @@ impl RoomScriptWorld<'_> {
             .graphs()
             .graph(site.graph)
             .and_then(|g| site.node.and_then(|pos| g.node(pos)));
-        let Some(reach) = node_opt
-            .and_then(|n| {
-                n.field("m_range.m_value")
-                    .or_else(|| n.field("m_distance.m_value"))
-                    .or_else(|| n.field("m_radius.m_value"))
-                    .or_else(|| {
-                        crate::schema::node_field_chain(n, &[fields::OWNER_SCALAR_A, "m_value"])
-                    })
-                    .and_then(Json::as_f64)
+        let Some(reach) = reach
+            .or_else(|| {
+                node_opt.and_then(|n| {
+                    n.field("m_range.m_value")
+                        .or_else(|| n.field("m_distance.m_value"))
+                        .or_else(|| n.field("m_radius.m_value"))
+                        .or_else(|| {
+                            crate::schema::node_field_chain(n, &[fields::OWNER_SCALAR_A, "m_value"])
+                        })
+                        .and_then(Json::as_f64)
+                })
             })
             .filter(|&r| r.is_finite() && r > 0.0)
         else {
@@ -336,7 +338,7 @@ impl RoomScriptWorld<'_> {
                 height,
                 radius,
                 vertical_offset: 0.0,
-                allow_adjustment: true,
+                allow_adjustment: false,
             },
         ) {
             Some(Some(pos)) => pos,
@@ -1350,12 +1352,15 @@ mod landing_tests {
             ))
             .id();
         let host = RoomScriptWorld::new(&mut world, subject);
-        host.owner_select_landing(Site {
-            entity: OWNER_ENTITY,
-            instance: 1,
-            graph: 1,
-            node: Some(1),
-        })
+        host.owner_select_landing(
+            Site {
+                entity: OWNER_ENTITY,
+                instance: 1,
+                graph: 1,
+                node: Some(1),
+            },
+            None,
+        )
     }
 
     #[test]

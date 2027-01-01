@@ -78,6 +78,10 @@ fn summarize_slot(slot: &str, sum: &TraceSummary) -> SlotPredictionMetrics {
     }
 }
 
+fn hero_guid_hex(id: &str) -> String {
+    format!("0x{:016X}", crate::roster::hero_guid(id))
+}
+
 fn probe_single_hero_live(
     sess: &mut ActiveSession,
     hero: &HeroRosterEntry,
@@ -86,7 +90,7 @@ fn probe_single_hero_live(
 ) -> Result<HeroLiveP5Summary, String> {
     if !hero
         .hero_guid
-        .eq_ignore_ascii_case(&crate::roster::hero_guid_hex("cassidy"))
+        .eq_ignore_ascii_case(&hero_guid_hex("cassidy"))
         || idx_in_batch > 0
     {
         sess.cur_entity = swap_hero_and_wait(
@@ -259,7 +263,7 @@ fn probe_single_hero_live(
     // Wrecking Ball extra Crouch Piledriver probe
     if hero
         .hero_guid
-        .eq_ignore_ascii_case(&crate::roster::hero_guid_hex("wrecking_ball"))
+        .eq_ignore_ascii_case(&hero_guid_hex("wrecking_ball"))
     {
         let mut c_w = false;
         let mut c_sp = false;

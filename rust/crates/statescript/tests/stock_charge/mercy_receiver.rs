@@ -6,7 +6,7 @@ use orpheus_statescript::script_init::*;
 use orpheus_statescript::{
     script_expr::{FilterPredicate, FilterRelation, SceneFilterPolicy},
     script_graph::GraphStore,
-    script_init::{Component, Issue, RoomMessage, Root, Site, World},
+    script_init::{Component, RoomMessage, Root, Site, World},
     script_wire::{Value, Variables},
 };
 use serde_json::Value as Json;
@@ -179,7 +179,21 @@ fn prepared_mercy_admission_delivers_local_bonus_with_explicit_policy() {
                 .unwrap(),
             1
         );
+        let before = body.snapshot().unwrap().frame_actions.len();
         body.run_now(world).unwrap();
+        // Each admission reaches the sibling presentation action, even when
+        // the local bonus fails a receiver gate.
+        let snapshot = body.snapshot().unwrap();
+        assert!(
+            snapshot.diagnostics.is_empty(),
+            "{:?}",
+            snapshot.diagnostics
+        );
+        assert_eq!(snapshot.frame_actions.len(), before + 1);
+        let cue = &snapshot.frame_actions[before].callout;
+        assert_eq!(cue.instance, WEAPON_ROOT);
+        assert_eq!(cue.position, 175);
+        assert_eq!(cue.serial as usize, before + 1);
         assert!(world.common.outgoing.is_empty(), "00EB stays on the owner");
     };
 
@@ -209,16 +223,4 @@ fn prepared_mercy_admission_delivers_local_bonus_with_explicit_policy() {
     assert_eq!(meter(&body), 2.5, "00EB uses slot 074D");
     deliver(&mut body, &mut world, 10.0, 1.0);
     assert_eq!(meter(&body), CAP, "the original meter receiver caps credit");
-
-    // The same entry also reaches the still-unsupported remote 0042 cue.
-    // That sibling action is independent of the local 00EB branch.
-    let diagnostics = &body.snapshot().unwrap().diagnostics;
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:?}");
-    let diagnostic = &diagnostics[0];
-    assert_eq!(diagnostic.site.graph, WEAPON);
-    assert_eq!(diagnostic.site.node, Some(175));
-    assert_eq!(
-        diagnostic.issue,
-        Issue::UnsupportedAction("STU_100EF8C2".into())
-    );
 }

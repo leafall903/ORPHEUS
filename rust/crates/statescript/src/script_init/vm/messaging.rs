@@ -1,6 +1,17 @@
 use super::*;
 use crate::script_init::component_ops::PublicationQuery;
 
+fn empty_target_selector(target: &Json) -> bool {
+    script_expr::native_shape(
+        target,
+        crate::schema::classes::EXPR_CLASS_BD2D717B,
+        Some(crate::schema::fields::EXPR_FIELD_B257A3A4),
+    ) && target
+        .get(crate::schema::fields::EXPR_FIELD_B257A3A4)
+        .and_then(Json::as_u64)
+        == Some(0)
+}
+
 impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
     pub(in crate::script_init) fn sample_room_publications(
         &mut self,
@@ -309,6 +320,9 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
         };
         match target {
             Value::Null => (),
+            // A zero native target selector evaluates to false outside a
+            // placement session. Do not accept arbitrary boolean expressions.
+            Value::Bool(false) if empty_target_selector(field(&node.fields, "m_targets")) => (),
             Value::Entity(target) if !script_expr::valid_entity(target) => (),
             Value::Entity(target) => {
                 let Some(params) = self.play_parameters(id, node)? else {
@@ -942,20 +956,13 @@ impl<'graph, 'world, 'machine> Vm<'graph, 'world, 'machine> {
             .get("m_targets")
             .or_else(|| node.fields.get("m_target"))
             .unwrap_or(&Json::Null);
-        let session_actors = (script_expr::native_shape(
-            target,
-            crate::schema::classes::EXPR_CLASS_BD2D717B,
-            Some(crate::schema::fields::EXPR_FIELD_B257A3A4),
-        ) && target
-            .get(crate::schema::fields::EXPR_FIELD_B257A3A4)
-            .and_then(Json::as_u64)
-            == Some(0))
-        .then(|| {
-            self.world
-                .entities()
-                .and_then(|__w| __w.placement_session_actors(site))
-        })
-        .flatten();
+        let session_actors = empty_target_selector(target)
+            .then(|| {
+                self.world
+                    .entities()
+                    .and_then(|__w| __w.placement_session_actors(site))
+            })
+            .flatten();
         let value = if let Some(actors) = session_actors {
             Value::Array(actors.into_iter().map(Value::Entity).collect())
         } else if target.is_null() {

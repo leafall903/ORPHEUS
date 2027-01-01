@@ -7,6 +7,7 @@
     {"name": "unrecognized spawn class", "class": "SyntheticOther", "on_spawn_graph": null, "field": false}
   ],
   "arming": {
+    "other_flight": "0x0400000000004211",
     "entity": "0x0400000000004210", "roots": [91, 63], "wait_seconds": 0.25,
     "effect": "0x0300000000004211", "nested_effect": "0x0300000000004212",
     "expected_ticks": 16, "expected_effect_slots": [4, 5]

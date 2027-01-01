@@ -597,21 +597,6 @@ impl RoomSimulation {
             &visible,
             &mut candidates,
         );
-        if self
-            .detonate_owner_deployable_ray(
-                shot.source,
-                context.team,
-                ffa,
-                ray.origin,
-                ray.direction,
-                ray.reach,
-                context.tick,
-                context.now,
-            )
-            .is_some()
-        {
-            return Ok(None);
-        }
         let barrier_probe = if policy.affects_enemies && self.has_barrier_probe_targets() {
             self.probe_barrier_ray(
                 Some(context.team),
@@ -637,46 +622,53 @@ impl RoomSimulation {
             None
         };
         let effective_reach = matrix_probe.map_or(barrier_reach, |(_, d)| d.min(barrier_reach));
-        let ray =
-            HitscanShot::with_direction(shot.origin, shot.direction, effective_reach, shot.hit);
-        #[cfg(any(test, feature = "inspector", feature = "test-support"))]
-        let mut blocking_wall = None;
-        let mut last_wall = None;
-        let mut breakable_hits = Vec::new();
-        let Some(mut impact) = ray.resolve_combat(candidates, |origin, direction, reach| {
-            let weapon_hit = queries.combat_weapon_ray(origin, direction, reach)?;
-            breakable_hits = weapon_hit.breakables;
-            last_wall = weapon_hit.wall;
-            #[cfg(any(test, feature = "inspector", feature = "test-support"))]
-            {
-                blocking_wall = weapon_hit.wall.filter(|hit| hit.distance < reach);
-            }
-            Ok(weapon_hit.wall.map(|hit| hit.distance))
-        })?
-        else {
-            let wall = if last_wall.is_some() || !breakable_hits.is_empty() {
-                for (dist, placement) in breakable_hits {
-                    let limit = last_wall.map_or(ray.reach, |w| w.distance);
-                    if dist <= limit {
-                        queries.mark_breakable(placement);
-                    }
+        // The constructor interprets zero as the default weapon range.
+        // A blocker touching the muzzle must preserve an actual zero reach.
+        let ray = HitscanShot {
+            reach: effective_reach,
+            ..ray
+        };
+        // Clip owner-triggered explosives to the first contact, just like
+        // the weapon ray. A closer body, wall or defender consumes the shot.
+        let mut scene_hit = None;
+        let impact = ray.resolve_combat(candidates, |origin, direction, reach| {
+            let hit = queries.combat_weapon_ray(origin, direction, reach)?;
+            let distance = hit.wall.map(|wall| wall.distance);
+            scene_hit = Some(hit);
+            Ok(distance)
+        })?;
+        // The resolver skips the scene query when there is no candidate.
+        if impact.is_none() && scene_hit.is_none() {
+            scene_hit = Some(queries.combat_weapon_ray(ray.origin, ray.direction, ray.reach)?);
+        }
+        let wall = scene_hit.as_ref().and_then(|hit| hit.wall);
+        let wall_dist = wall.map_or(ray.reach, |surface| surface.distance);
+        let reach = impact.as_ref().map_or(wall_dist, |hit| hit.distance);
+        let detonation = if policy.affects_enemies && !policy.healing {
+            self.detonate_owner_deployable_ray(
+                shot.source,
+                context.team,
+                ffa,
+                ray.origin,
+                ray.direction,
+                reach,
+                context.tick,
+                context.now,
+            )
+        } else {
+            None
+        };
+        if let Some(hit) = scene_hit {
+            for (distance, placement) in hit.breakables {
+                if distance <= detonation.unwrap_or(reach) {
+                    queries.mark_breakable(placement);
                 }
-                last_wall
-            } else {
-                queries
-                    .combat_weapon_ray(ray.origin, ray.direction, ray.reach)
-                    .ok()
-                    .and_then(|hit| {
-                        for (dist, placement) in hit.breakables {
-                            let limit = hit.wall.map_or(ray.reach, |w| w.distance);
-                            if dist <= limit {
-                                queries.mark_breakable(placement);
-                            }
-                        }
-                        hit.wall
-                    })
-            };
-            let wall_dist = wall.map_or(ray.reach, |s| s.distance);
+            }
+        }
+        if detonation.is_some() {
+            return Ok(None);
+        }
+        let Some(mut impact) = impact else {
             if let Some((defender, m_dist)) = matrix_probe {
                 if m_dist <= wall_dist && m_dist < barrier_reach {
                     let blocked_damage = shot.hit.damage_at(path_distance + m_dist, false);
@@ -738,7 +730,6 @@ impl RoomSimulation {
             }
             #[cfg(any(test, feature = "inspector", feature = "test-support"))]
             {
-                let wall = blocking_wall.or(wall);
                 let (hit, end) = match wall {
                     Some(surface) => ("world", surface.point),
                     None => (
@@ -780,11 +771,6 @@ impl RoomSimulation {
             impact.distance,
             12.0,
         );
-        for (dist, placement) in breakable_hits {
-            if dist <= impact.distance {
-                queries.mark_breakable(placement);
-            }
-        }
         #[cfg(any(test, feature = "inspector", feature = "test-support"))]
         self.record_debug_ray(crate::game_debug::DebugRay {
             tick: context.tick,
@@ -908,14 +894,12 @@ impl RoomSimulation {
                 killer: shot.source,
             };
             let instant_heal = if is_over_time_dart {
-                let rem = impact.damage * 0.75;
-                if let Some(mut entry) = self.actor_status_mut(impact.entity) {
-                    let existing = f64::from(entry.hot_ticks) * entry.hot_per_tick;
-                    entry.hot_ticks = 37;
-                    entry.hot_per_tick = (existing + rem) / 37.0;
-                    entry.hot_source = shot.source;
-                }
-                impact.damage * 0.25
+                self.begin_periodic_hit(
+                    shot.source,
+                    impact.entity,
+                    context.tick,
+                    HealthEffect::Heal(impact.damage),
+                )
             } else {
                 impact.damage
             };
@@ -939,14 +923,12 @@ impl RoomSimulation {
         }
         if is_over_time_dart {
             let mut dot_impact = impact;
-            dot_impact.damage = impact.damage * 0.25;
-            let rem = impact.damage * 0.75;
-            if let Some(mut entry) = self.actor_status_mut(impact.entity) {
-                let existing = f64::from(entry.dot_ticks) * entry.dot_per_tick;
-                entry.dot_ticks = 37;
-                entry.dot_per_tick = (existing + rem) / 37.0;
-                entry.dot_source = shot.source;
-            }
+            dot_impact.damage = self.begin_periodic_hit(
+                shot.source,
+                impact.entity,
+                context.tick,
+                HealthEffect::Damage(impact.damage),
+            );
             if self
                 .actors_index()
                 .players_by_wire

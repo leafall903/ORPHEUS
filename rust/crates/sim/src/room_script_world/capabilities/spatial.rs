@@ -233,6 +233,16 @@ impl WorldSpatial for RoomScriptWorld<'_> {
             .and_then(|f| f.line_clear(origin, target))
     }
 
+    fn radial_health_line_clear(
+        &self,
+        site: Site,
+        target: u32,
+        origin: [f64; 3],
+        position: [f64; 3],
+    ) -> Option<bool> {
+        self.spatial_frame()?
+            .radial_health_line_clear(site.entity, target, origin, position)
+    }
     fn ability_ground_ray(
         &self,
         site: Site,

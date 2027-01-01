@@ -10,7 +10,7 @@ use crate::{game_replication::BodyId, static_ray::Vec3};
 /// effect GUIDs (anti-heal / heal-boost, sleep, freeze buildup, lingering HoT).
 ///
 /// Attached directly to the actor's ECS `Entity` in `RoomSimulation.world`.
-#[derive(Component, Clone, Copy, Debug, Default)]
+#[derive(Component, Clone, Debug, Default)]
 pub(crate) struct ActorStatusComponent {
     pub(crate) anti_heal_until: Option<u32>,
     pub(crate) heal_boost_until: Option<u32>,
@@ -20,10 +20,11 @@ pub(crate) struct ActorStatusComponent {
     pub(crate) invulnerable_until: Option<u32>,
     pub(crate) cc_immune_until: Option<u32>,
     pub(crate) chill_stacks: u8,
-    pub(crate) chill_last_tick: u32,
-    pub(crate) hot_ticks: u16,
-    pub(crate) hot_per_tick: f64,
-    pub(crate) hot_source: u32,
+    /// Last frame on which the current stack can still be refreshed.
+    pub(crate) chill_through: u32,
+    /// Split impacts keep their own source and duration independently of burns.
+    pub(super) periodic_hits: Vec<super::health::PeriodicHit>,
+    /// A deployable burn refreshes in place without absorbing other impacts.
     pub(crate) dot_ticks: u16,
     pub(crate) dot_per_tick: f64,
     pub(crate) dot_source: u32,

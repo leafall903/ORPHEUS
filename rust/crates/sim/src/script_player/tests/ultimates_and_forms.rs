@@ -786,14 +786,30 @@ fn unleased_damaging_volley_poses_projectile_without_definition() {
     assert_eq!(rocket.ballistics.direct.unwrap().amount, 40.0);
 }
 
-#[test]
-fn player_volley_projects_each_authored_ring_pellet_once() {
-    use serde_json::json;
-
-    let fixture: Json = serde_json::from_str(include_str!(
+fn pellet_fixture() -> Json {
+    serde_json::from_str(include_str!(
         "../../../../../../fixtures/behavior/player-pellet-rings-v1.json"
     ))
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn player_volley_projects_each_authored_ring_pellet_once() {
+    check_ring_volley(&pellet_fixture(), 29, crate::commands::SECONDARY);
+}
+
+#[test]
+fn reaper_primary_projects_twenty_distinct_pellets_from_one_press() {
+    check_ring_volley(
+        &pellet_fixture()["reaper_primary"],
+        20,
+        crate::commands::FIRE,
+    );
+}
+
+fn check_ring_volley(fixture: &Json, button: u8, buttons: u32) {
+    use serde_json::json;
+
     let rings: Vec<(f64, usize)> = serde_json::from_value(fixture["rings"].clone()).unwrap();
     let cone = fixture["cone_degrees"].as_f64().unwrap();
     let count = fixture["pellets"].as_u64().unwrap() as usize;
@@ -809,7 +825,7 @@ fn player_volley_projects_each_authored_ring_pellet_once() {
     .unwrap();
     let fire = Command {
         frame: spawn.frame + 1,
-        buttons: crate::commands::SECONDARY,
+        buttons,
         ..Command::default()
     };
     let mut fields = json!({
@@ -824,7 +840,7 @@ fn player_volley_projects_each_authored_ring_pellet_once() {
             })).collect::<Vec<_>>()
         }
     });
-    let mut runtime = fixture_volley_factory(29, false, fields.clone())
+    let mut runtime = fixture_volley_factory(button, false, fields.clone())
         .start(spawn)
         .unwrap();
     runtime.advance(fire, &mover, BodyStep::Posed).unwrap();
@@ -849,7 +865,7 @@ fn player_volley_projects_each_authored_ring_pellet_once() {
     assert!(runtime.take_shots(Some(fire), &mover).is_empty());
 
     fields["m_numProjectilesPerShot"] = json!(count + 1);
-    let mut invalid = fixture_volley_factory(29, false, fields)
+    let mut invalid = fixture_volley_factory(button, false, fields)
         .start(spawn)
         .unwrap();
     invalid.advance(fire, &mover, BodyStep::Posed).unwrap();

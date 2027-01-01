@@ -370,6 +370,36 @@ impl RoomSimulation {
             receiver.is_some(),
             component.is_some(),
         );
+        // A free-standing contact barrier occupies a single slot for its
+        // caster. Only retire it once the replacement has been admitted.
+        // Wall columns, attached shields and paired mover pads are distinct.
+        if is_barrier
+            && !solid_wall
+            && attach.is_none()
+            && !create_flags.has_character_mover
+            && entity_body_components.as_ref().is_some_and(|components| {
+                components.contains("STUContactSetComponent")
+                    && components.contains("STUPetComponent")
+                    && components.contains("STUHealthComponent")
+                    && !components.contains("STUProjectileVisualComponent")
+                    && !components.contains("STUWeaponComponent")
+            })
+        {
+            let replaced: Vec<_> = self
+                .iter_pets()
+                .filter(|(_, pet)| {
+                    pet.owner == owner
+                        && pet.team == team
+                        && pet.definition == definition
+                        && pet.attach.is_none()
+                        && pet.is_barrier
+                })
+                .map(|(wire, _)| wire)
+                .collect();
+            for wire in replaced {
+                self.despawn_room_pet(wire);
+            }
+        }
         let charge_ticks = if autonomous_kind == Some(AutonomousPetKind::ChargingCompanion) {
             186
         } else {
@@ -918,16 +948,16 @@ impl RoomSimulation {
         if max_dist <= 0.0 {
             return None;
         }
-        let mut hit: Option<(u32, f64, Vec3, bool)> = None;
+        let mut hit: Option<(u32, f64, Vec3, Option<Entity>)> = None;
         let graphs_opt = self.deployable_graphs().map(|(g, _)| g);
         let mut flight_query = self.world.query::<(
             Entity,
             &crate::game_combat::AdmittedFlight,
-            Option<&crate::game_combat::FlightOwnerComponent>,
+            &crate::game_combat::FlightOwnerComponent,
         )>();
-        let mut owner_fuse_flights: Vec<(Entity, Option<u32>, Vec3, Vec3)> = Vec::new();
+        let mut airborne_controllers = Vec::new();
         for (f_ent, active, f_owner) in flight_query.iter(&self.world) {
-            if f_owner.is_none_or(|o| o.owner.entity != shooter) {
+            if f_owner.owner.entity != shooter {
                 continue;
             }
             let has_fuse = active.flight.definition().is_some_and(|def| {
@@ -937,28 +967,31 @@ impl RoomSimulation {
                         .is_some()
                 })
             });
-            if has_fuse {
-                let (tail, head) = active.flight.recent_lag_comp_segment();
-                owner_fuse_flights.push((f_ent, active.flight.script_entity, tail, head));
+            if !has_fuse {
+                continue;
             }
-        }
-        for (f_ent, script_wire, tail, head) in owner_fuse_flights {
+            let script_wire = active.flight.script_entity;
+            if let Some(wire) = script_wire {
+                airborne_controllers.push(wire);
+            }
+            let (tail, head) = active.flight.recent_lag_comp_segment();
             if let Some(dist) = crate::static_ray::capsule_entry_distance(
                 origin, direction, max_dist, tail, head, 0.55,
             ) {
                 if hit.is_none_or(|(_, prev, _, _)| dist < prev) {
                     // Always detonate at the current authoritative position `head`, never `tail`.
-                    hit = Some((script_wire.unwrap_or(0), dist, head, true));
-                    self.world.despawn(f_ent);
-                    break;
+                    hit = Some((script_wire.unwrap_or(0), dist, head, Some(f_ent)));
                 }
             }
         }
         for (wire, dep) in self.iter_deployables() {
-            // Only owner-shootable unarmored/low-HP throwables (not turrets/lamps with >= 100 HP,
-            // and never Wrecking Ball's own Proximity Mines).
+            // Sentries can have less health than a throwable or no replicated vitals.
             if dep.owner != shooter
+                || airborne_controllers.contains(&wire)
                 || dep.proximity.is_some()
+                || graphs_opt
+                    .as_deref()
+                    .is_some_and(|g| sentry::is_sentry(g, dep.definition))
                 || dep.vitals.as_ref().is_some_and(|v| v.maximum() >= 100.0)
             {
                 continue;
@@ -968,13 +1001,26 @@ impl RoomSimulation {
                 origin, direction, max_dist, center, center, 0.45,
             ) {
                 if hit.is_none_or(|(_, prev, _, _)| dist < prev) {
-                    hit = Some((wire, dist, center, false));
+                    hit = Some((wire, dist, center, None));
                 }
             }
         }
-        let (wire, dist, center, from_air_flight) = hit?;
+        // Compare all airborne and landed entries before retiring the winner.
+        let (wire, dist, center, flight) = hit?;
+        if let Some(entity) = flight {
+            self.complete_observed_projectile(entity, tick, true, Some(center));
+            if let Some(projectile) = self
+                .world
+                .get::<crate::game_combat::ServerProjectileWireComponent>(entity)
+                .map(|w| w.0)
+                .filter(|&id| id != wire)
+            {
+                self.events_mut().retired_enemies.push(projectile);
+            }
+            self.world.despawn(entity);
+        }
         if wire != 0 {
-            if from_air_flight {
+            if flight.is_some() {
                 let has_vm = self.deployable(wire).is_some_and(|d| d.component.is_some());
                 if has_vm {
                     let mut diag = None;
@@ -1037,6 +1083,11 @@ impl RoomSimulation {
         let burn_ticks: u16 = 310; // ~5.0s at 62Hz
         let burn_per_tick = 100.0 / f64::from(burn_ticks);
         for (target, d) in targets {
+            // An immune actor must reject both the initial blast and the
+            // attached burn, including ticks after immunity would wear off.
+            if self.actor_is_invulnerable(target, tick) {
+                continue;
+            }
             let falloff = (1.0 - (d / radius) * 0.6).clamp(0.4, 1.0);
             let burst = if target == shooter {
                 37.5 * falloff
@@ -1083,29 +1134,51 @@ impl RoomSimulation {
         position: Vec3,
         team: u8,
     ) -> Option<(Vec3, u32)> {
+        let graphs = self.deployable_graphs().map(|(graphs, _)| graphs);
         let pads: Vec<(u32, u64, Vec3, u32)> = self
             .iter_pets()
-            .filter(|(_, p)| p.team == team && p.attach.is_none())
+            .filter(|(_, p)| {
+                p.team == team
+                    && !p.retirement_requested
+                    && p.can_pair(graphs.as_deref())
+                    && p.vitals.as_ref().is_none_or(|v| v.death().is_none())
+            })
             .map(|(w, p)| (w, p.definition, p.position, p.owner))
             .chain(
                 self.iter_deployables()
-                    .filter(|(_, d)| d.team == team)
+                    .filter(|(_, d)| {
+                        d.team == team
+                            && d.proximity.is_none()
+                            && d.receiver.is_none()
+                            && d.fuse.is_none()
+                            && d.pull.is_none()
+                            && d.native_projectile_token.is_none()
+                            && !graphs
+                                .as_deref()
+                                .is_some_and(|g| sentry::is_sentry(g, d.definition))
+                            && !d.retirement_requested
+                            && d.vitals.as_ref().is_none_or(|v| v.death().is_none())
+                    })
                     .map(|(w, d)| (w, d.definition, d.position, d.owner)),
             )
             .collect();
+        let mut nearest = None;
         for &(wire, def, pos, owner) in &pads {
             let dist = (pos[0] - position[0])
                 .hypot(pos[2] - position[2])
                 .hypot(pos[1] - position[1]);
-            if dist <= 2.5 {
-                if let Some(&(_, _, dest, _)) = pads
-                    .iter()
-                    .find(|&&(other_w, other_def, _, _)| other_w != wire && other_def == def)
+            if dist <= 2.5 && nearest.is_none_or(|(best, _)| dist < best) {
+                if let Some(&(_, _, dest, _)) =
+                    pads.iter().find(|&&(other_w, other_def, _, other_owner)| {
+                        other_w != wire
+                            && other_owner == owner
+                            && RoomPet::paired_definitions(graphs.as_deref(), def, other_def)
+                    })
                 {
-                    return Some(([dest[0], dest[1] + 0.1, dest[2]], owner));
+                    nearest = Some((dist, ([dest[0], dest[1] + 0.1, dest[2]], owner)));
                 }
             }
         }
-        None
+        nearest.map(|(_, exit)| exit)
     }
 }

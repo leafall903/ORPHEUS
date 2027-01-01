@@ -26,10 +26,9 @@ use std::{
     process::{Child, Command},
 };
 
-use orpheus_assets::{
-    cache::{default_app_dir, save_game_path},
-    locate_client_program,
-};
+use orpheus_assets::cache::default_app_dir;
+#[cfg(windows)]
+use orpheus_assets::{cache::save_game_path, locate_client_program};
 use orpheus_casc::{BuildInfo, install_root};
 
 /// Options for launching a local Overwatch 1.74 client connected to ORPHEUS.

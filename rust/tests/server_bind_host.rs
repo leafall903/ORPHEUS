@@ -85,7 +85,31 @@ fn startup_rejects_non_concrete_hosts_before_touching_state() {
 fn concrete_bind_drives_server_listeners() {
     let runtime = PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
     start_bind_matrix(&runtime, None);
-    start_bind_matrix(&runtime, Some(Ipv4Addr::new(127, 0, 0, 2)));
+    start_bind_matrix(&runtime, Some(alternate_loopback()));
+}
+
+fn alternate_loopback() -> Ipv4Addr {
+    let alternate = Ipv4Addr::new(127, 0, 0, 2);
+    // Darwin only allows binds to configured addresses, even within 127/8.
+    #[cfg(target_os = "macos")]
+    if matches!(std::net::TcpListener::bind((alternate, 0)), Err(e) if e.kind() == std::io::ErrorKind::AddrNotAvailable)
+    {
+        let output = Command::new("/sbin/ifconfig").arg("lo0").output().unwrap();
+        assert!(output.status.success());
+        return String::from_utf8(output.stdout)
+            .unwrap()
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split_whitespace();
+                if fields.next()? != "inet" {
+                    return None;
+                }
+                fields.next()?.parse::<Ipv4Addr>().ok()
+            })
+            .find(|ip| *ip != Ipv4Addr::LOCALHOST && (ip.is_loopback() || ip.is_private()))
+            .expect("this test requires a second local IPv4 address on lo0");
+    }
+    alternate
 }
 
 fn start_bind_matrix(runtime: &Path, override_host: Option<Ipv4Addr>) {

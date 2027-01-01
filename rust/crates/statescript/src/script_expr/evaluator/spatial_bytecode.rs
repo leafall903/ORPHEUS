@@ -425,7 +425,7 @@ impl Evaluator {
         fields: &serde_json::Map<String, Json>,
         context: &mut dyn Context,
         depth: usize,
-        require_consistent_distance: bool,
+        radial_health: bool,
         mut project: impl FnMut(u32, f64, f64) -> T,
     ) -> Result<Vec<T>, EvalError> {
         let filter = fields.get("filter");
@@ -483,7 +483,7 @@ impl Evaluator {
         })?;
         matches.sort_unstable_by_key(|(candidate, _)| candidate.entity);
         if !line_of_sight {
-            if require_consistent_distance {
+            if radial_health {
                 for group in matches.chunk_by(|a, b| a.0.entity == b.0.entity) {
                     let distance = group[0].1;
                     if group.iter().any(|(_, other)| *other != distance) {
@@ -512,7 +512,15 @@ impl Evaluator {
         }
         let mut hits = Vec::new();
         for (entity, position, distance) in segments {
-            if self.spatial_line_clear(context, center, position)? {
+            let clear = if radial_health {
+                self.charge()?;
+                context
+                    .radial_health_line_clear(entity, center, position)
+                    .ok_or(EvalError::UnavailableSpatialVisibility)?
+            } else {
+                self.spatial_line_clear(context, center, position)?
+            };
+            if clear {
                 hits.push(project(entity, distance, radius));
             }
         }

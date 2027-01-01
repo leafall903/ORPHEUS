@@ -305,40 +305,25 @@ impl PlayerBodyRuntime {
             ])
         };
         let facts = Arc::new(damage.target_facts);
-        if (self.ult_charge_scale - 1.0).abs() > 1e-6 && charge_instance.is_some() {
-            // Send raw damage to passive/lifesteal listeners and scaled damage to charge graph.
-            let raw_params = make_params(damage.amount);
-            self.component
-                .queue_settled_damage_broadcast(
-                    charge_instance,
-                    damage_message,
-                    raw_params,
-                    Arc::clone(&facts),
-                )
-                .map_err(unsupported)?;
-            if !charge_inhibited {
-                let scaled = damage.amount * self.ult_charge_scale;
-                if scaled.is_finite() && scaled > 0.0 {
-                    let scaled_params = make_params(scaled);
-                    self.component
-                        .queue_settled_damage_broadcast(None, damage_message, scaled_params, facts)
-                        .map_err(unsupported)?;
-                }
+        // Passives consume settled damage exactly once. Only a mounted meter
+        // can receive a scaled copy, and it must not also receive the raw hit.
+        let separate_meter =
+            charge_instance.filter(|_| charge_inhibited || self.ult_charge_scale != 1.0);
+        self.component
+            .queue_settled_damage_broadcast(
+                separate_meter,
+                damage_message,
+                make_params(damage.amount),
+                Arc::clone(&facts),
+            )
+            .map_err(unsupported)?;
+        if let Some(meter) = separate_meter.filter(|_| !charge_inhibited) {
+            let scaled = damage.amount * self.ult_charge_scale;
+            if scaled.is_finite() && scaled > 0.0 {
+                self.component
+                    .queue_settled_damage_message(meter, damage_message, make_params(scaled), facts)
+                    .map_err(unsupported)?;
             }
-        } else {
-            let scaled_amount = damage.amount * self.ult_charge_scale;
-            if !scaled_amount.is_finite() || scaled_amount <= 0.0 {
-                return Ok(());
-            }
-            let parameters = make_params(scaled_amount);
-            let exclude = if charge_inhibited {
-                charge_instance
-            } else {
-                None
-            };
-            self.component
-                .queue_settled_damage_broadcast(exclude, damage_message, parameters, facts)
-                .map_err(unsupported)?;
         }
         self.component
             .run_now(&mut crate::room_script_world::RoomScriptWorld::new(
