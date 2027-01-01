@@ -1,0 +1,425 @@
+{
+  "case_id": "flashbang.horizontal-cap.v1",
+  "target_build": 104319,
+  "image_sha256": "b06c3fb0ff82ba6521740b64e2b6d1394f3e692793b61df2d888e627f4bca9b2",
+  "provenance": "Synthetic host row/locomotion fixture; original D35310 typed-row check, D2BAC5..D2BB50 dispatch, C32860 enqueue and C31870 consumer replay supply row/velocity evidence with declared config, frame and mover inputs. NPC requested-velocity/collision integration is a host model; full native NPC motor parity and outer action context/timing remain unverified.",
+  "source_frame": 100,
+  "active_frame": 101,
+  "upper": 3,
+  "cases": [
+    {
+      "input": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ],
+      "frame": 100,
+      "actual": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ],
+      "expected": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ],
+      "frame": 101,
+      "actual": [
+        1.8000001907348633,
+        4.0,
+        2.4000003337860107,
+        0.0
+      ],
+      "expected": [
+        1.7999999999999998,
+        4.0,
+        2.4,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ],
+      "frame": 102,
+      "actual": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ],
+      "expected": [
+        6.0,
+        4.0,
+        8.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ],
+      "frame": 100,
+      "actual": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ],
+      "expected": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ],
+      "frame": 101,
+      "actual": [
+        -1.8000001907348633,
+        -4.0,
+        -2.4000003337860107,
+        0.0
+      ],
+      "expected": [
+        -1.7999999999999998,
+        -4.0,
+        -2.4,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ],
+      "frame": 102,
+      "actual": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ],
+      "expected": [
+        -6.0,
+        -4.0,
+        -8.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "frame": 100,
+      "actual": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "frame": 101,
+      "actual": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "frame": 102,
+      "actual": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ],
+      "expected": [
+        1.0,
+        2.0,
+        1.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "frame": 100,
+      "actual": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "frame": 101,
+      "actual": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "input": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "frame": 102,
+      "actual": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ],
+      "expected": [
+        0.0,
+        9.0,
+        0.0,
+        0.0
+      ]
+    }
+  ],
+  "graph": {
+    "index": 8782,
+    "items": 33,
+    "nodes": [
+      {
+        "pos": 0,
+        "class": "STUStatescriptEntry",
+        "uid": 0,
+        "rid": 0,
+        "remote": -1,
+        "state": null,
+        "fields": {
+          "m_outPlug": {
+            "links": [
+              [
+                31,
+                "m_inPlug"
+              ]
+            ],
+            "$": "STUStatescriptOutputPlug"
+          }
+        },
+        "client_only": false,
+        "server_only": false
+      },
+      {
+        "pos": 31,
+        "class": "STU_FF3471E9",
+        "uid": 31,
+        "rid": 31,
+        "remote": -1,
+        "state": null,
+        "fields": {
+          "m_ADEB6E05": 1,
+          "m_BC5E91CF": [
+            {
+              "$": "STU_20E18047",
+              "m_A9561CA0": 1,
+              "m_priority": null,
+              "m_8AD739CE": {
+                "$": "STUConfigVarFloat",
+                "m_value": 0.0
+              },
+              "m_8213EB22": {
+                "$": "STUConfigVarFloat",
+                "m_value": 3.0
+              }
+            }
+          ],
+          "m_outPlug": {
+            "links": [
+              [
+                32,
+                "m_inPlug"
+              ]
+            ],
+            "$": "STUStatescriptOutputPlug"
+          }
+        },
+        "client_only": false,
+        "server_only": false
+      },
+      {
+        "pos": 32,
+        "class": "STUStatescriptActionSetVar",
+        "uid": 32,
+        "rid": 32,
+        "remote": -1,
+        "state": null,
+        "fields": {
+          "m_out_Var": {
+            "$": "STUConfigVarDynamic",
+            "m_identifier": 900,
+            "m_60DB8F99": 1
+          },
+          "m_value": true,
+          "m_ADEB6E05": 1
+        },
+        "client_only": false,
+        "server_only": false
+      }
+    ],
+    "states": [],
+    "entries": [
+      0
+    ],
+    "remote": [],
+    "sync_vars": [],
+    "containers": {},
+    "fields": {},
+    "unknown_nodes": [],
+    "header": {
+      "m_nodesBitCount": 6,
+      "m_statesBitCount": 4,
+      "m_remoteSyncNodesBitCount": 4,
+      "m_syncVarsBitCount": 4
+    }
+  },
+  "portable_action_cases": [
+    {
+      "name": "integer bounds at an independent placement",
+      "graph": 51821, "node": 7, "host_accepts": true,
+      "row_fields": {
+        "m_8AD739CE": {"$": "STUConfigVarInt", "m_value": 0},
+        "m_8213EB22": {"$": "STUConfigVarInt", "m_value": 3}
+      },
+      "attempted_cap": 3, "unsupported_shape": false
+    },
+    {
+      "name": "floating bound at a different placement",
+      "graph": 51822, "node": 9, "host_accepts": true,
+      "row_fields": {"m_8213EB22": {"$": "STUConfigVarFloat", "m_value": 1.5}},
+      "attempted_cap": 1.5, "unsupported_shape": false
+    },
+    {
+      "name": "host refuses a valid cap",
+      "graph": 51823, "node": 11, "host_accepts": false,
+      "attempted_cap": 3, "unsupported_shape": false
+    },
+    {
+      "name": "selector zero belongs to a different operation",
+      "graph": 51824, "node": 13, "host_accepts": true,
+      "row_fields": {"m_A9561CA0": 0},
+      "attempted_cap": null, "unsupported_shape": true
+    },
+    {
+      "name": "selector two belongs to a different operation",
+      "graph": 51825, "node": 15, "host_accepts": true,
+      "row_fields": {"m_A9561CA0": 2},
+      "attempted_cap": null, "unsupported_shape": true
+    },
+    {
+      "name": "a second row would require ordering support",
+      "graph": 51826, "node": 17, "host_accepts": true, "repeat_row": true,
+      "attempted_cap": null, "unsupported_shape": true
+    },
+    {
+      "name": "a priority operand requires separate support",
+      "graph": 51827, "node": 19, "host_accepts": true,
+      "row_fields": {"m_priority": {"$": "STUConfigVarInt", "m_value": 2}},
+      "attempted_cap": null, "unsupported_shape": true
+    },
+    {
+      "name": "nonzero lower bound cannot be represented as a cap",
+      "graph": 51828, "node": 21, "host_accepts": true,
+      "row_fields": {"m_8AD739CE": {"$": "STUConfigVarInt", "m_value": 1}},
+      "attempted_cap": null, "unsupported_shape": false
+    },
+    {
+      "name": "a boolean is not a numeric bound",
+      "graph": 51829, "node": 23, "host_accepts": true,
+      "row_fields": {"m_8AD739CE": {"$": "STUConfigVarBool", "m_value": false}},
+      "attempted_cap": null, "unsupported_shape": false
+    },
+    {
+      "name": "negative upper bound is invalid",
+      "graph": 51830, "node": 25, "host_accepts": true,
+      "row_fields": {"m_8213EB22": {"$": "STUConfigVarInt", "m_value": -1}},
+      "attempted_cap": null, "unsupported_shape": false
+    }
+  ],
+  "client_acceptance": "pending"
+}

@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.message-scope.v1",
+  "target_build": 104319,
+  "source": "Synthetic listeners of one graph with disjoint receiver scopes.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"owner": 41, "sender": 72, "value": 23},
+  "expected": {"excluded": 0, "broadcast": 1, "sender": 72, "value": 23}
+}

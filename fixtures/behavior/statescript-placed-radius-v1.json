@@ -1,0 +1,36 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-placed-radius",
+  "target_build": 104319,
+  "source": {
+    "revision": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/statescript/src/script_init/vm/effects/mod.rs",
+      "rust/crates/sim/src/game_combat/spatial.rs"
+    ]
+  },
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "pivot": [0.0, 0.0, 0.0],
+    "radius": 4,
+    "wall": [[1.35, -1.0, -2.0], [1.35, 4.0, 0.0], [1.35, -1.0, 2.0]],
+    "first_actor_positions": [[1.0, 0.0, 0.0], [-8.0, 0.0, 0.0], [1.0, 0.0, 0.0]]
+  },
+  "expected": {
+    "with_sight": [[0], [], [0]],
+    "without_sight": [[0, 1], [1], [0, 1]]
+  },
+  "authored_notification_tracker": {
+    "graph": "0x0580000000000C20",
+    "radius_variable": 422,
+    "targets_variable": 375,
+    "count_variable": 1660,
+    "actor_teams": [0, 1],
+    "actor_positions": [[1, 0, 0], [-1, 0, 0]],
+    "cases": [
+      { "state": 0, "required_mask": 0, "actors": [0, 1] },
+      { "state": 5, "required_mask": 16777216, "actors": [1] }
+    ]
+  }
+}

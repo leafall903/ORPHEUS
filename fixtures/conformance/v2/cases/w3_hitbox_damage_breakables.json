@@ -1,0 +1,92 @@
+{
+  "schema_version": 2,
+  "wave": "W3",
+  "description": "Hitbox critical/body metamophic ratio, armor mitigation, and breakable railing ray occlusion.",
+  "cases": [
+    {
+      "id": "W3-BOT-HEAD-VS-BODY-01",
+      "family": "hitbox_critical",
+      "hero": "0x02E0000000000042",
+      "hero_name": "Cassidy / 卡西迪",
+      "slot": "primary",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-BOT-HUD-NAME-01"],
+      "setup": ["1P_SOLO"],
+      "tape": {"action": "shoot_training_bot_head_and_body"},
+      "observes": ["cap.hit_25001", "cap.damage_25000", "cap.pool_c51"],
+      "assertions": [
+        {
+          "id": "A-W3-HEADBODY-1",
+          "oracle": "O2",
+          "basis": "O2 metamorphic head-vs-body invariant: head shot sets critical=true and deals strictly greater damage than body shot",
+          "check": "eval_o2_head_vs_body passes with head.critical==true, body.critical==false, head.dealt > body.dealt"
+        }
+      ]
+    },
+    {
+      "id": "W3-BOT-HEAD-VS-BODY-NEG-01",
+      "family": "hitbox_critical",
+      "hero": "0x02E0000000000042",
+      "hero_name": "Cassidy / 卡西迪",
+      "slot": "primary",
+      "polarity": "counter_proof",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-BOT-HUD-NAME-01"],
+      "setup": ["1P_SOLO"],
+      "tape": {"action": "shoot_past_bot_silhouette"},
+      "observes": ["cap.hit_25001", "cap.damage_25000"],
+      "assertions": [
+        {
+          "id": "A-W3-HEADBODY-NEG-1",
+          "oracle": "O2",
+          "basis": "O2 negative miss bound: ray outside bot hitbox must emit zero 25001 hit events",
+          "check": "missing the bot silhouette produces zero hit confirmations"
+        }
+      ]
+    },
+    {
+      "id": "W3-ARMOR-MITIGATION-01",
+      "family": "damage_mitigation",
+      "hero": "0x02E0000000000003",
+      "hero_name": "Tracer / 猎空",
+      "slot": "primary",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-SPAWN-PR-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"action": "shoot_armored_target", "target_hero": "0x02E0000000000007"},
+      "observes": ["cap.damage_25000", "cap.pool_c51"],
+      "assertions": [
+        {
+          "id": "A-W3-ARMOR-1",
+          "oracle": "O1",
+          "basis": "104319 Component 51 armor pool mitigation and DamageReceived 25000 armor_or_shield flag",
+          "check": "hitting armored target sets armor_or_shield=true and reduces armor pool before base HP"
+        }
+      ]
+    },
+    {
+      "id": "W3-BREAKABLE-RAILING-01",
+      "family": "breakables",
+      "hero": "0x02E0000000000042",
+      "hero_name": "Cassidy / 卡西迪",
+      "slot": "primary",
+      "polarity": "positive",
+      "layer": "L4_TERRAIN_INTERACTION",
+      "depends_on": ["W1-MOVE-PR-01"],
+      "setup": ["1P_SOLO"],
+      "terrain": "T3",
+      "tape": {"anchor_ref": "T3-PR-01", "action": "shoot_breakable_railing_then_shoot_through"},
+      "observes": ["cap.hit_25001", "cap.entity_lifecycle"],
+      "assertions": [
+        {
+          "id": "A-W3-BREAK-1",
+          "oracle": "O1",
+          "basis": "104319 CollisionScene breakable placement state and second-shot ray pass-through",
+          "check": "first shot breaks railing placement; subsequent shot through same ray passes unobstructed"
+        }
+      ]
+    }
+  ]
+}

@@ -1,0 +1,81 @@
+{
+  "schema_version": 1,
+  "case_id": "room-dynamic-definition-lifecycle-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "bundle": {
+    "version": 1,
+    "graphs": [],
+    "bodies": {},
+    "entities": {
+      "0x040000000000F401": {
+        "name": "first synthetic sphere",
+        "target_tags": ["0x0D6000000000F101"],
+        "graphs": [],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100751,
+          "collision_mask": 8,
+          "center": [0.25, 0.0, 0.0],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {"990791918021546241": [0.0, 0.25, 2.0]}
+        }
+      },
+      "0x040000000000F402": {
+        "name": "second synthetic sphere",
+        "target_tags": ["0x0D6000000000F101"],
+        "graphs": [],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100752,
+          "collision_mask": 16,
+          "center": [0.0, 0.5, 0.0],
+          "radius": 0.75,
+          "holder": {},
+          "root_hardpoints": {"990791918021546241": [0.0, 0.5, 4.0]}
+        }
+      },
+      "0x040000000000F403": {
+        "name": "legacy synthetic definition without a rigid shape",
+        "graphs": [],
+        "weapons": []
+      }
+    },
+    "missing": []
+  },
+  "hardpoint": "0x0DC0000000009101",
+  "absent_hardpoint": "0x0DC0000000009102",
+  "inventory": {
+    "shared": "0x0D6000000000F101",
+    "local": "0x0D6000000000F102",
+    "anchor": "0x0D6000000000F103",
+    "placed": 42,
+    "static": 43,
+    "pose": [12.0, 3.0, 7.0],
+    "rotation": [0.0, 1.0, 0.0, 0.0],
+    "forward": [0.0, 0.0, -1.0]
+  },
+  "accepted": [
+    {
+      "definition": "0x040000000000F401",
+      "position": [5.0, 3.0, -2.0],
+      "yaw_radians": 1.5707963267948966,
+      "forward": [1.0, 0.0, 0.0],
+      "world_hardpoint": [7.0, 3.25, -2.0]
+    },
+    {
+      "definition": "0x040000000000F402",
+      "position": [-2.0, 7.0, 11.0],
+      "yaw_radians": -1.5707963267948966,
+      "forward": [-1.0, 0.0, 0.0],
+      "world_hardpoint": [-6.0, 7.5, 11.0]
+    }
+  ],
+  "rejected": [
+    {"definition": "0x040000000000F403", "position": [0.0, 0.0, 0.0], "yaw_radians": 0.0},
+    {"definition": "0x040000000000F404", "position": [0.0, 0.0, 0.0], "yaw_radians": 0.0},
+    {"definition": "0x040000000000F401", "position": [1e40, 0.0, 0.0], "yaw_radians": 0.0},
+    {"definition": "0x040000000000F401", "position": [0.0, 0.0, 0.0], "yaw_radians": 1e40}
+  ]
+}

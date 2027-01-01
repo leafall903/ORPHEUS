@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "case_id": "room-area-first-create-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "source": "Scoped ordinary startup of the prepared arena mode with the first regular creation and its original cooldown. No phase or weighted replenishment.",
+  "input": {
+    "maps": ["0x08000000000006B3", "0x0800000000000CEB"],
+    "cooldown_observation_ms": 1200
+  },
+  "expected": {
+    "startup_rids": [65, 293],
+    "wait_ms": 100,
+    "regular_count": 1,
+    "weighted_count": 0,
+    "definition": "0x04000000000015DE",
+    "all_tag": "0x0D600000000002F7",
+    "weighted_tag": "0x0D600000000009BC"
+  }
+}

@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "case_id": "custom-picker-subscription-v1",
+  "target_build": "104319",
+  "source": "104319 screen entry subscribes to 0692 and requires absence of 0DEA, 06AF and 02DF before contributing true to instance 25377.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "maps": [
+      ["0x0800000000000165","0x0230000000000014","Assault"],
+      ["0x08000000000002C3","0x0230000000000015","Escort"],
+      ["0x08000000000000D4","0x0230000000000016","Hybrid"],
+      ["0x08000000000004B7","0x0230000000000017","Control"]
+    ],
+    "exclusions": ["0x0240000000000DEA","0x02400000000006AF","0x02400000000002DF"]
+  },
+  "expected": {"waiting": false, "assembly": true, "excluded": false, "withdrawn": false, "clock_parameter": 382}
+}

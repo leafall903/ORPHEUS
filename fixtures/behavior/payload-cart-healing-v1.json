@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-cart-healing",
+  "target_build": 104319,
+  "source": "104319 cart target arrays and continuous ModifyHealth state",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "health": 200.0,
+    "damage": 40.0,
+    "visible_radius": 2.0,
+    "outside_radius": 20.0,
+    "sample_interval_ms": 16,
+    "elapsed_ms": 48
+  },
+  "expected": {
+    "heal_rate": 10.0,
+    "healing_state": 9,
+    "primary_targets": 6815,
+    "healing_only_targets": 16227,
+    "healing_only_tag": 12346,
+    "push_targets": 573
+  }
+}

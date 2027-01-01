@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "input": {
+    "feet": [
+      0.0,
+      5.0,
+      0.0
+    ],
+    "category": 24,
+    "destination": [
+      0.0,
+      10.0,
+      5.0
+    ],
+    "speed": 20.0,
+    "dt": 0.016,
+    "frame": 1,
+    "second_frame": 2,
+    "third_frame": 3
+  },
+  "arrival_frame": {
+    "steps_before_arrival": 25,
+    "minimum_drive_velocity": 9.0,
+    "retired_velocity_tolerance": 0.001
+  },
+  "expected": {
+    "measured_velocity": [
+      0.0,
+      14.142578125,
+      14.142578125
+    ],
+    "kept_minimum_forward": 4.0,
+    "kept_maximum_vertical_decay": 2.0
+  }
+}

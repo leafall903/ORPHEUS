@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case_id": "room-tagged-scene-pose",
+  "target_build": 104319,
+  "source": "Synthetic static scene anchors and prepared mode collection action",
+  "evidence": "synthetic-reference",
+  "input": {
+    "placements": [
+      {"placeable": 8, "position": [1,2,3], "rotation": [0,0.70710678,0,0.70710678], "target_tags": [17]},
+      {"placeable": 9, "position": [4,5,6], "target_tags": [17]},
+      {"placeable": 10, "position": [7,8,9], "rotation": [0,0,0,0], "target_tags": [17]}
+    ]
+  },
+  "expected": {"position": [1,2,3], "forward": [1,0,0], "unavailable": [9,10,11]}
+}

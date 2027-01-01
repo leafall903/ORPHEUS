@@ -1,0 +1,14 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.target-status.v1",
+  "target_build": 104319,
+  "source": "Synthetic application with independently changing target and named arguments. Only the opted-in World receives the full parameter map.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"targets": [601, 602], "amount": 3, "flags": [true, false]},
+  "expected": {
+    "applications": [[601, 3, true], [602, 3, true], [602, 3, false]],
+    "scalar": 3.0,
+    "exit_targets": []
+  }
+}

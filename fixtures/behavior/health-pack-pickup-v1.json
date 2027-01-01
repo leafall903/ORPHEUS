@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "case_id": "health-pack-pickup.synthetic.v1",
+  "target_build": 104319,
+  "evidence": "prepared-runtime-rust",
+  "source": {
+    "basis": "Synthetic damage, Hack targeting and packet loss in prepared rooms using the authored placement receiver."
+  },
+  "client_acceptance": "pending",
+  "input": {
+    "small_pack_damage": 100,
+    "large_pack_damage": 300,
+    "step_ms": 16
+  },
+  "expected": {
+    "small_heal": 75,
+    "large_heal": 250,
+    "small_cooldown_ms": 10000,
+    "large_cooldown_ms": 15000,
+    "hacked_small_cooldown_ms": 2500,
+    "pickup_remote_action": 0,
+    "available_remote_action": 1,
+    "create_ack_before_full": true,
+    "retry_same_chunk": true,
+    "late_join_full_during_cooldown": true
+  }
+}

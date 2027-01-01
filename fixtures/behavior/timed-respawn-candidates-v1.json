@@ -1,0 +1,46 @@
+{
+  "schema_version": 1,
+  "case_id": "timed-respawn-candidates",
+  "target_build": 104319,
+  "source": "104319 timed mode objective tag writers and nested tagged placement selector",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "cases": [
+      {
+        "map": "0x0800000000000165",
+        "mode": "0x0230000000000014",
+        "waiting": [[284, 570, 968, 981, 983, 1006], [281, 289, 290, 355, 769, 925]],
+        "next_section": [[284, 570, 968, 981, 983, 1006], [393, 430, 504, 590, 747, 1035]]
+      },
+      {
+        "map": "0x08000000000000D4",
+        "mode": "0x0230000000000016",
+        "waiting": [[554, 1046, 1075, 1088, 1401, 1622], [710, 810, 852, 1036, 1354, 1513]],
+        "next_section": [[497, 758, 979, 1033, 1048, 1364], [524, 545, 807, 995, 1084, 1419]]
+      },
+      {
+        "map": "0x08000000000002C3",
+        "mode": "0x0230000000000015",
+        "waiting": [[1124, 1125, 1126, 1127, 1128, 1129], [2486, 2487, 2488, 2489, 2490, 2491]],
+        "next_section": [[881, 1073, 1121, 1326, 1792, 2200], [2229, 2230, 2231, 2232, 2233, 2234]]
+      },
+      {
+        "map": "0x08000000000006D3",
+        "mode": "0x0230000000000014",
+        "waiting": [[653, 731, 896, 1387, 1515], [944, 1084, 1114, 1475, 1595, 1838]],
+        "next_section": [[653, 731, 896, 1387, 1515], [383, 769, 955, 1040, 1155, 1455]]
+      }
+    ]
+  },
+  "expected": {
+    "shared_variable": 32774,
+    "initial_frame_base": 0,
+    "ordinary_death": {
+      "preserves_existing_deadline": true,
+      "uses_current_team_placement_pose": true,
+      "distinct_unambiguous_placements_within_history_window": true,
+      "retires_previous_body_once": true
+    }
+  }
+}

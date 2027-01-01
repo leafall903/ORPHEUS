@@ -1,0 +1,18 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-publication-refresh-v1",
+  "target_build": 104319,
+  "source": "Synthetic persistent providers with independent or nested GameMessageEntry subscriptions.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "entity": 500,
+    "defaults": [-1, -2],
+    "initial": [12, 34],
+    "changed": [56, 78]
+  },
+  "expected": {
+    "refresh": [[12, 34], [56, 34], [-1, 34]],
+    "nested": [[12, -2], [12, 34], [12, -2]]
+  }
+}

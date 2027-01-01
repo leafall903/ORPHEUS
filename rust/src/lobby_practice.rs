@@ -1,0 +1,672 @@
+//! Post-login solo Practice Range, Junkenstein, and custom match handoffs.
+
+use std::io;
+
+use crate::{
+    accounts::battle_tag,
+    collection::Collection,
+    game_content::GameMap,
+    game_service::{GameService, MatchPlayer},
+    jam_codec::{Fields, Value},
+    lobby_session::PreparedLogin,
+    lobby_transport::LobbyMessage,
+    match_handoff::{
+        Handoff, LobbySeat, enter_game, game_found, general_channel, match_channel, queue_popped,
+    },
+    match_scene::PlayerCard,
+    scene_assets::{PreparedScene, SceneAssets},
+};
+
+pub const GAME_REQUEST: u32 = 0xa6e5_3896;
+pub const CREATE_GAME: u32 = 24000;
+pub const MATCHMAKE: u32 = 0x1c6e_c712;
+pub const QUEUE_JOIN: u32 = 44100;
+pub const QUEUE_CANCEL: u32 = 44101;
+pub const QUEUE_CANCEL_ALT: u32 = 44102;
+pub const ROLE_QUEUE_JOIN: u32 = 44110;
+pub const ROLE_QUEUE_JOIN_PASS: u32 = 44111;
+const QUEUE: u32 = 0xb4f8_bc62;
+
+pub fn arcade_queue((crc, id, fields): &LobbyMessage) -> Option<(u64, &Fields)> {
+    if (*crc, *id) != (MATCHMAKE, QUEUE_JOIN) {
+        return None;
+    }
+    let Value::Struct(key) = fields.get(&0x78)? else {
+        return None;
+    };
+    let Value::Struct(mode) = key.get(&0)? else {
+        return None;
+    };
+    let Value::Unsigned(card) = mode.get(&0)? else {
+        return None;
+    };
+    Some((*card, key))
+}
+
+/// Decode any matchmaking queue join request (`44100` standard/arcade/open queue
+/// or `44110`/`44111` role-queue join) into `(card_guid, queue_key_fields)`.
+pub fn matchmake_queue((crc, id, fields): &LobbyMessage) -> Option<(u64, Fields)> {
+    if *crc != MATCHMAKE {
+        return None;
+    }
+    match *id {
+        QUEUE_JOIN => arcade_queue(&(*crc, *id, fields.clone())).map(|(c, k)| (c, k.clone())),
+        ROLE_QUEUE_JOIN | ROLE_QUEUE_JOIN_PASS => {
+            let Value::Unsigned(card) = fields.get(&0x78)? else {
+                return None;
+            };
+            let roles = match fields.get(&0x80) {
+                Some(Value::Unsigned(v)) => *v,
+                _ => 0,
+            };
+            let f32_a = match fields.get(&0x88) {
+                Some(Value::Unsigned(v)) => *v,
+                _ => 0,
+            };
+            let f32_b = match fields.get(&0x8c) {
+                Some(Value::Unsigned(v)) => *v,
+                _ => 0,
+            };
+            let key = Fields::from([
+                (
+                    0,
+                    Value::Struct(Fields::from([
+                        (0, Value::Unsigned(*card)),
+                        (8, Value::Unsigned(roles)),
+                        (16, Value::Unsigned(0)),
+                        (24, Value::Unsigned(0)),
+                    ])),
+                ),
+                (32, Value::Unsigned(f32_a)),
+                (36, Value::Unsigned(f32_b)),
+                (40, Value::Unsigned(0)),
+            ]);
+            Some((*card, key))
+        }
+        _ => None,
+    }
+}
+
+pub fn queue_unavailable(key: Fields) -> LobbyMessage {
+    (
+        QUEUE,
+        44202,
+        Fields::from([(0x78, Value::Struct(key)), (0xa8, Value::Unsigned(0))]),
+    )
+}
+
+/// Chat and address data from the authenticated session's owner. The caller
+/// supplies this only after confirming the account is playing alone.
+pub struct SoloPracticeHandoff<'a> {
+    pub match_id: [u64; 2],
+    pub host: &'a str,
+    pub general: Fields,
+    pub match_channel: Fields,
+}
+
+impl<'a> SoloPracticeHandoff<'a> {
+    pub fn new(match_id: [u64; 2], host: &'a str) -> Self {
+        Self {
+            match_id,
+            host,
+            general: general_channel(),
+            match_channel: match_channel(match_id),
+        }
+    }
+}
+
+/// Practice uses a creation kind and flags, separate from a matchmaking card.
+pub fn is_request((crc, id, fields): &LobbyMessage) -> bool {
+    (*crc, *id) == (GAME_REQUEST, CREATE_GAME)
+        && matches!(
+            fields.get(&0x78),
+            Some(Value::Unsigned(2) | Value::Signed(2))
+        )
+        && matches!(
+            fields.get(&0xa8),
+            Some(Value::Unsigned(4) | Value::Signed(4))
+        )
+}
+
+/// Reserve a seat for a decoded post-login request and send its transfer in
+/// order. The listener supplies the live login and an opener for this worker,
+/// which may capture prepared world data in addition to the Practice Range map.
+pub fn dispatch(
+    request: &LobbyMessage,
+    login: &PreparedLogin,
+    game: &GameService,
+    input: SoloPracticeHandoff<'_>,
+    open_match: impl FnOnce(
+        &GameService,
+        [u64; 2],
+        GameMap,
+        Vec<MatchPlayer>,
+    ) -> io::Result<Vec<Handoff>>,
+    send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
+) -> io::Result<Option<LobbySeat>> {
+    if !is_request(request) {
+        return Ok(None);
+    }
+    transfer(
+        login,
+        game,
+        input,
+        (GameMap::practice_range(), 0, None),
+        open_match,
+        send,
+    )
+    .map(Some)
+}
+
+fn transfer(
+    login: &PreparedLogin,
+    game: &GameService,
+    input: SoloPracticeHandoff<'_>,
+    (map, team, queue): (GameMap, u8, Option<Fields>),
+    open_match: impl FnOnce(
+        &GameService,
+        [u64; 2],
+        GameMap,
+        Vec<MatchPlayer>,
+    ) -> io::Result<Vec<Handoff>>,
+    mut send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
+) -> io::Result<LobbySeat> {
+    let players = vec![MatchPlayer {
+        name: login.account.name.clone(),
+        team,
+        tournament: login.tournament,
+        ranked: false,
+    }];
+    let tickets = open_match(game, input.match_id, map, players)?;
+    let [handoff] = match <[Handoff; 1]>::try_from(tickets) {
+        Ok(tickets) => tickets,
+        Err(tickets) => {
+            let mut error = io::Error::other("a solo match requires exactly one UDP seat");
+            for ticket in tickets {
+                error = release(game, ticket.conn, error);
+            }
+            return Err(error);
+        }
+    };
+    let result = (|| {
+        if handoff.match_id != input.match_id {
+            return Err(io::Error::other(
+                "the reserved UDP seat is for another match",
+            ));
+        }
+        let [leave, join, ticket] = enter_game(
+            input.general,
+            input.match_channel,
+            &handoff,
+            input.host,
+            game.local_addr().port(),
+        )?;
+        if let Some(key) = queue {
+            send(&(QUEUE, 44201, queue_joined(&key)))?;
+            send(&queue_popped(key.clone()))?;
+            for message in game_found(key, input.match_id, None) {
+                send(&message)?;
+            }
+        }
+        send(&leave)?;
+        send(&join)?;
+        if !send(&ticket)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the client did not announce the game handoff protocol",
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return Err(release(game, handoff.conn, error));
+    }
+    Ok(LobbySeat {
+        account_lo: login.account.account_lo,
+        lobby_session: login.identity.session[0],
+        handoff,
+    })
+}
+
+fn queue_joined(key: &Fields) -> Fields {
+    Fields::from([(
+        0x78,
+        Value::Struct(Fields::from([
+            (0, Value::Struct(key.clone())),
+            (
+                0x30,
+                Value::Struct(Fields::from([
+                    (0, Value::Unsigned(0)),
+                    (8, Value::Unsigned(0)),
+                    (0x10, Value::Unsigned(0)),
+                ])),
+            ),
+            (0x48, Value::Unsigned(0)),
+            (0x50, Value::Float32(0.0)),
+            (0x54, Value::Unsigned(0)),
+            (0x55, Value::Bool(false)),
+            (0x56, Value::Bool(false)),
+        ])),
+    )])
+}
+
+/// Build the player's world card from the same account and collection used at
+/// login, then reserve the prepared map outside the game tick loop.
+pub fn dispatch_prepared(
+    request: &LobbyMessage,
+    login: &PreparedLogin,
+    game: &GameService,
+    input: SoloPracticeHandoff<'_>,
+    assets: &SceneAssets,
+    collection: &Collection,
+    send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
+) -> io::Result<Option<LobbySeat>> {
+    dispatch_scene(
+        request,
+        login,
+        game,
+        input,
+        (assets, collection),
+        |map| assets.prepare(map),
+        send,
+    )
+}
+
+pub fn dispatch_scene(
+    request: &LobbyMessage,
+    login: &PreparedLogin,
+    game: &GameService,
+    input: SoloPracticeHandoff<'_>,
+    (assets, collection): (&SceneAssets, &Collection),
+    prepare: impl FnOnce(GameMap) -> io::Result<PreparedScene>,
+    send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
+) -> io::Result<Option<LobbySeat>> {
+    dispatch(
+        request,
+        login,
+        game,
+        input,
+        |game, id, map, players| {
+            open_with_card(
+                login,
+                game,
+                id,
+                players,
+                (assets, collection),
+                prepare(map)?,
+            )
+        },
+        send,
+    )
+}
+
+/// Prepared solo match parameters for [`transfer_prepared_solo`].
+pub struct SoloTransfer {
+    pub scene: PreparedScene,
+    pub team: u8,
+    pub ranked: bool,
+    pub queue: Option<Fields>,
+}
+
+/// Reserve a solo UDP seat for an already-prepared `PreparedScene` (Practice Range,
+/// Quick Play, Play vs. AI, Competitive, or Arcade including Junkenstein) and send
+/// the retail handoff sequence in order.
+pub fn transfer_prepared_solo(
+    transfer: SoloTransfer,
+    login: &PreparedLogin,
+    game: &GameService,
+    input: SoloPracticeHandoff<'_>,
+    (assets, collection): (&SceneAssets, &Collection),
+    mut send: impl FnMut(&LobbyMessage) -> io::Result<bool>,
+) -> io::Result<LobbySeat> {
+    let SoloTransfer {
+        scene,
+        team,
+        ranked,
+        queue,
+    } = transfer;
+    let player = MatchPlayer {
+        name: login.account.name.clone(),
+        team,
+        tournament: login.tournament,
+        ranked,
+    };
+    let card = player_card(login, assets, collection)?;
+    let handoff = game.open_prepared_solo(input.match_id, scene, player, card)?;
+    let result = (|| {
+        if handoff.match_id != input.match_id {
+            return Err(io::Error::other(
+                "the reserved UDP seat is for another match",
+            ));
+        }
+        let [leave, join, ticket] = enter_game(
+            input.general,
+            input.match_channel,
+            &handoff,
+            input.host,
+            game.local_addr().port(),
+        )?;
+        if let Some(key) = queue {
+            send(&(QUEUE, 44201, queue_joined(&key)))?;
+            send(&queue_popped(key.clone()))?;
+            for message in game_found(key, input.match_id, None) {
+                send(&message)?;
+            }
+        }
+        send(&leave)?;
+        send(&join)?;
+        if !send(&ticket)? {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "the client did not announce the game handoff protocol",
+            ));
+        }
+        Ok(())
+    })();
+    if let Err(error) = result {
+        return Err(release(game, handoff.conn, error));
+    }
+    Ok(LobbySeat {
+        account_lo: login.account.account_lo,
+        lobby_session: login.identity.session[0],
+        handoff,
+    })
+}
+
+fn open_with_card(
+    login: &PreparedLogin,
+    game: &GameService,
+    id: [u64; 2],
+    mut players: Vec<MatchPlayer>,
+    (assets, collection): (&SceneAssets, &Collection),
+    scene: PreparedScene,
+) -> io::Result<Vec<Handoff>> {
+    let player = players.pop().expect("solo player");
+    let card = player_card(login, assets, collection)?;
+    game.open_prepared_solo(id, scene, player, card)
+        .map(|ticket| vec![ticket])
+}
+
+pub fn player_card(
+    login: &PreparedLogin,
+    assets: &SceneAssets,
+    collection: &Collection,
+) -> io::Result<PlayerCard> {
+    let profile = login.account.profile();
+    Ok(PlayerCard {
+        account: login.identity.account_id(),
+        battle_tag: battle_tag(&profile.player_name, login.identity.account_lo),
+        level: Some(u32::try_from(profile.level).map_err(io::Error::other)?),
+        portrait_frame: Some(collection.portrait_frame(&profile)),
+        skins: assets
+            .heroes()
+            .heroes()
+            .map(|hero| {
+                collection
+                    .equipped_skin(&profile, hero.guid)
+                    .map(|skin| (hero.guid, skin))
+            })
+            .collect::<io::Result<_>>()?,
+        wheel_cosmetics: assets
+            .heroes()
+            .heroes()
+            .map(|hero| {
+                collection
+                    .equipped_wheel_cosmetics(&profile, hero.guid)
+                    .map(|cosmetics| (hero.guid, cosmetics))
+            })
+            .collect::<io::Result<_>>()?,
+        ..PlayerCard::default()
+    })
+}
+
+fn release(game: &GameService, connection: u32, error: io::Error) -> io::Error {
+    match game.cancel_handoff(connection) {
+        Ok(_) => error,
+        Err(release) => io::Error::new(
+            error.kind(),
+            format!("{error} (could not release the solo seat: {release})"),
+        ),
+    }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "tier:t3a-runtime: requires an authorized 104319 lobby schema"]
+fn junkenstein_queue_messages_encode_against_retail_schema() {
+    let runtime = std::path::PathBuf::from(std::env::var_os("ORPHEUS_RUNTIME_DIR").unwrap());
+    let schemas =
+        orpheus_wire::jam_codec::Schemas::load(runtime.join("data/schemas_174.json")).unwrap();
+    let card = 0x0630_0000_0000_003c;
+    let key = Fields::from([(0, Value::Struct(Fields::from([(0, Value::Unsigned(card))])))]);
+    let request = (
+        MATCHMAKE,
+        44100,
+        Fields::from([(0x78, Value::Struct(key.clone()))]),
+    );
+    assert_eq!(arcade_queue(&request), Some((card, &key)));
+    let mut messages = vec![
+        (QUEUE, 44201, queue_joined(&key)),
+        queue_popped(key.clone()),
+        queue_unavailable(key.clone()),
+    ];
+    messages.extend(game_found(key, [1, 2], None));
+    for (crc, id, fields) in messages {
+        assert!(!schemas.encode(crc, id, &fields).unwrap().is_empty());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{net::UdpSocket, path::PathBuf, sync::Arc, time::Duration};
+
+    use crate::{
+        accounts::Accounts,
+        game_content::{PRACTICE_RANGE_MAP, PRACTICE_RANGE_MODE},
+        game_link::{ACK, KIND_CONTROL, LinkCipher, MAX_DATAGRAM, Packet, SYN},
+        jam_codec::Schemas,
+        lobby_login::Identity,
+        match_handoff::{HANDOFF, HANDOFF_MESSAGE},
+    };
+
+    const REQUEST: &[u8] = b"\x02\x00\x04\x00\x00\x00";
+
+    #[test]
+    fn checks_the_practice_kind_flags_and_message_identity() {
+        let schemas = Schemas::from_json(
+            r#"{"A6E53896":{"24000":[
+                {"type":2,"off":120,"count":0,"array":false},
+                {"type":12,"off":128,"count":0,"array":false},
+                {"type":7,"off":168,"count":0,"array":false}
+            ]}}"#,
+        )
+        .unwrap();
+        let fields = schemas
+            .decode(GAME_REQUEST, CREATE_GAME, REQUEST, true)
+            .unwrap();
+        assert!(is_request(&(GAME_REQUEST, CREATE_GAME, fields.clone())));
+        assert!(!is_request(&(
+            GAME_REQUEST,
+            CREATE_GAME + 1,
+            fields.clone()
+        )));
+        assert!(!is_request(&(
+            GAME_REQUEST + 1,
+            CREATE_GAME,
+            fields.clone()
+        )));
+        let mut wrong_flags = fields.clone();
+        wrong_flags.insert(0xa8, Value::Signed(12));
+        assert!(!is_request(&(GAME_REQUEST, CREATE_GAME, wrong_flags)));
+        let mut wrong_kind = fields;
+        wrong_kind.insert(0x78, Value::Unsigned(1));
+        assert!(!is_request(&(GAME_REQUEST, CREATE_GAME, wrong_kind)));
+    }
+
+    fn input(match_id: [u64; 2]) -> SoloPracticeHandoff<'static> {
+        SoloPracticeHandoff::new(match_id, "127.0.0.1")
+    }
+
+    fn require_unsigned(fields: &Fields, offset: u32) -> u64 {
+        let Value::Unsigned(value) = fields[&offset] else {
+            panic!("missing unsigned field {offset:#x}");
+        };
+        value
+    }
+
+    fn require_bytes<const N: usize>(fields: &Fields, offset: u32) -> [u8; N] {
+        let Value::Array(values) = &fields[&offset] else {
+            panic!("missing byte array field {offset:#x}");
+        };
+        values
+            .iter()
+            .map(|value| match value {
+                Value::Unsigned(byte) => u8::try_from(*byte).unwrap(),
+                _ => panic!("expected a byte"),
+            })
+            .collect::<Vec<_>>()
+            .try_into()
+            .unwrap()
+    }
+
+    #[test]
+    #[ignore = "tier:t3a-runtime: requires authorized 104319 lobby and game schemas in ORPHEUS_RUNTIME_DIR"]
+    fn practice_request_hands_off_an_authenticated_udp_seat_and_releases_failed_sends() {
+        let data = PathBuf::from(
+            std::env::var_os("ORPHEUS_RUNTIME_DIR").expect("set ORPHEUS_RUNTIME_DIR"),
+        )
+        .join("data");
+        let lobby = Schemas::load(data.join("schemas_174.json")).unwrap();
+        let game_schemas = Arc::new(Schemas::load(data.join("game_schemas_174.json")).unwrap());
+        let mut game = GameService::bind("127.0.0.1:0".parse().unwrap(), game_schemas).unwrap();
+        let fields = lobby
+            .decode(GAME_REQUEST, CREATE_GAME, REQUEST, true)
+            .unwrap();
+        let request = (GAME_REQUEST, CREATE_GAME, fields);
+        let temporary = tempfile::tempdir().unwrap();
+        let accounts = Accounts::new(
+            temporary.path().join("profiles"),
+            temporary.path().join("seed"),
+        )
+        .unwrap();
+        let account = accounts.get("fixture player").unwrap();
+        let login = PreparedLogin {
+            identity: Identity::create(account.account_lo, 0x1234).unwrap(),
+            account,
+            tournament: true,
+        };
+        let unrelated = (GAME_REQUEST, CREATE_GAME + 1, request.2.clone());
+        assert!(
+            dispatch(
+                &unrelated,
+                &login,
+                &game,
+                input([4, 7]),
+                |_, _, _, _| panic!("unrelated request opened a match"),
+                |_| panic!("unrelated request sent a message"),
+            )
+            .unwrap()
+            .is_none()
+        );
+
+        let match_id = [5, 8];
+        let mut messages = Vec::new();
+        let seat = dispatch(
+            &request,
+            &login,
+            &game,
+            input(match_id),
+            |game, id, map, players| {
+                assert_eq!(id, match_id);
+                assert_eq!(map.map_guid, PRACTICE_RANGE_MAP);
+                assert_eq!(map.mode_guid, PRACTICE_RANGE_MODE);
+                assert_eq!(map.team_sizes, [1, 0]);
+                assert_eq!(players.len(), 1);
+                assert_eq!(players[0].name, "fixture player");
+                assert!(players[0].tournament);
+                assert!(!players[0].ranked);
+                game.open_match(id, map, players)
+            },
+            |(group, id, fields)| {
+                let wire = lobby.encode(*group, *id, fields).unwrap();
+                let decoded = lobby.decode(*group, *id, &wire, true).unwrap();
+                messages.push((*group, *id, decoded));
+                Ok(true)
+            },
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(seat.account_lo, login.account.account_lo);
+        assert_eq!(seat.lobby_session, 0x1234);
+        let chat = 0x5f91_3f6b;
+        assert_eq!(
+            messages
+                .iter()
+                .map(|&(crc, id, _)| (crc, id))
+                .collect::<Vec<_>>(),
+            [(chat, 20404), (chat, 20402), (HANDOFF, HANDOFF_MESSAGE)],
+        );
+        let Value::Struct(ticket) = &messages[2].2[&0x80] else {
+            panic!("handoff ticket missing");
+        };
+        let connection = u32::try_from(require_unsigned(ticket, 0x28)).unwrap();
+        assert_eq!(connection, seat.handoff.conn);
+        assert_eq!(
+            require_unsigned(ticket, 0x2c),
+            u64::from(game.local_addr().port())
+        );
+        let address = require_bytes::<64>(ticket, 0x2e);
+        assert_eq!(&address[..10], b"127.0.0.1\0");
+        assert_eq!(require_bytes::<64>(ticket, 0x6e), address);
+        assert!(game.handoff_pending(connection).unwrap());
+        let cipher = LinkCipher::new(require_bytes(ticket, 0xce), require_bytes(ticket, 0xae));
+        let client = UdpSocket::bind("127.0.0.1:0").unwrap();
+        client.connect(game.local_addr()).unwrap();
+        client
+            .set_read_timeout(Some(Duration::from_secs(2)))
+            .unwrap();
+        let syn = Packet {
+            conn: connection,
+            kind: KIND_CONTROL,
+            flags: SYN,
+            ..Packet::default()
+        };
+        client.send(&cipher.seal(&syn).unwrap()).unwrap();
+        let mut buffer = [0; MAX_DATAGRAM];
+        let count = client.recv(&mut buffer).unwrap();
+        let response = cipher.open(&buffer[..count]).unwrap();
+        assert_eq!((response.conn, response.flags), (connection, SYN | ACK));
+        assert!(!game.handoff_pending(connection).unwrap());
+
+        for (index, failed_id, kind) in [
+            (0, 20402, io::ErrorKind::BrokenPipe),
+            (1, HANDOFF_MESSAGE, io::ErrorKind::InvalidData),
+        ] {
+            let mut failed_seat = None;
+            let result = dispatch(
+                &request,
+                &login,
+                &game,
+                input([6 + index, 8]),
+                |game, id, map, players| {
+                    let tickets = game.open_match(id, map, players)?;
+                    failed_seat = Some(tickets[0].conn);
+                    Ok(tickets)
+                },
+                |(_, id, _)| {
+                    if *id == failed_id && kind == io::ErrorKind::BrokenPipe {
+                        return Err(io::Error::new(kind, "test socket closed"));
+                    }
+                    Ok(*id != failed_id)
+                },
+            );
+            let Err(error) = result else {
+                panic!("failed handoff should release its seat");
+            };
+            assert_eq!(error.kind(), kind);
+            assert!(!game.handoff_pending(failed_seat.unwrap()).unwrap());
+        }
+        game.stop().unwrap();
+    }
+}

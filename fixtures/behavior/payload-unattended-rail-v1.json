@@ -1,0 +1,26 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-unattended-rail-v1",
+  "target_build": 104319,
+  "source": "Prepared Escort room using authored rail commands, synthetic bodies and an instance override",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "cart_graph": 4645,
+    "delay_variable": 2312,
+    "ruleset_speed": 1.5,
+    "placement_speed_variable": 7779,
+    "placement_push_speed": 1.25,
+    "override_ms": 750,
+    "elapsed_after_expiry_ms": 125
+  },
+  "expected": {
+    "wait_state": 8,
+    "hold_state": 69,
+    "retreat_state": 6,
+    "default_ms": 10000,
+    "retreat_metres_per_second": 0.45
+  }
+}

@@ -1,0 +1,26 @@
+{
+  "contract": "control-five-rounds",
+  "version": 1,
+  "scope": "Rust prepared 104319 Nepal room. ECS occupancy and compatibility rotation feed mounted point, phase and score publishers. No native RNG or intermission reset roster claim.",
+  "input": {
+    "map": "0x08000000000004B7",
+    "points_to_win": 3,
+    "capture_scale": 2.0,
+    "score_scale": 5.0,
+    "occupants": [0, 1, 0, 1, 1],
+    "seconds_to_capture_sample": 4,
+    "seconds_to_result_sample": 28
+  },
+  "expected": {
+    "stages": 3,
+    "round_numbers": [0, 1, 2, 3, 4],
+    "wins": [[1, 0], [1, 1], [2, 1], [2, 2], [2, 3]],
+    "winner": 1,
+    "slow_state": 59,
+    "slow_scale": 0.375,
+    "summary_after": 7.733333333,
+    "setup_after": 15.733333333,
+    "unlock_after_setup": 30,
+    "active_after_setup": 60
+  }
+}

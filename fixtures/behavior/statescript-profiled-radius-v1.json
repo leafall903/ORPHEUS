@@ -1,0 +1,22 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-profiled-radius",
+  "target_build": 104319,
+  "source": "Synthetic graph using the authored omnidirectional TrackTargets fields",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "profile": "0x06900000000000AA",
+    "position": [10.0, 3.0, -5.0],
+    "radius": 4.5,
+    "sample_ms": [0, 40, 80],
+    "initial_candidates": [54, 55, 53]
+  },
+  "expected": {
+    "static_sight_mask": 8159,
+    "center": [10.0, 5.0, -5.0],
+    "initial": [53],
+    "missing_sample": [53],
+    "empty_sample": []
+  }
+}

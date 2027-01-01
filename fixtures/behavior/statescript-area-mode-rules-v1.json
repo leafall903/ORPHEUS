@@ -1,0 +1,35 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-area-mode-rules-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "input": {
+    "mode": "0x0230000000000018",
+    "preset": "0x0FD000000000F401",
+    "script": {"graph": "0x058000000000002A", "pve": false, "scripted_loading": false, "teams": {}},
+    "operands": [
+      {"$": "STU_BEDA850F", "m_EE729DCB": 0},
+      {"$": "STUConfigVarDynamic", "m_identifier": 90, "m_60DB8F99": 1},
+      {"$": "STUConfigVarDynamic", "m_identifier": 91, "m_60DB8F99": 1},
+      {"$": "STUConfigVarDynamic", "m_identifier": 92, "m_60DB8F99": 0},
+      {"$": "STUConfigVarDynamic", "m_identifier": 93, "m_60DB8F99": 1},
+      {"$": "STUConfigVarDynamic", "m_identifier": 94, "m_60DB8F99": 1},
+      {"$": "STUConfigVarDynamic", "m_identifier": 95, "m_60DB8F99": 1}
+    ],
+    "rules": [
+      {"id": 90, "value": 0},
+      {"id": 91, "value": 8},
+      {"id": 92, "value": true},
+      {"id": 93, "value": 3.5},
+      {"id": 94, "body": "0x0400000000000001", "value": 41},
+      {"id": 93, "body": "0x0400000000000001", "value": 77},
+      {"id": 96, "value": 40}
+    ],
+    "variables": {"91": 9, "98": false},
+    "overrides": {"91": 10, "92": false, "95": 17, "97": 99}
+  },
+  "expected": {
+    "base": {"90": 0, "91": 9, "93": 3.5, "98": false},
+    "preset": {"90": 0, "91": 10, "93": 3.5, "95": 17, "98": false}
+  }
+}

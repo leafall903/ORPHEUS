@@ -1,0 +1,23 @@
+{
+  "schema_version": 1,
+  "case_id": "health-pack-placement.synthetic.v1",
+  "evidence": "synthetic-native",
+  "source": {
+    "basis": "Synthetic mirrored placement IDs, positions and StateScript bindings, supplied in a different order from the map's mirror list."
+  },
+  "input": {
+    "map": "0x0800000000000081",
+    "mirrored": [8, 24],
+    "health_packs": [
+      {"placeable": 24, "kind": "small", "position": [12.25, 1.0, -3.0], "script_bindings": [{"graph": 4, "variables": {"17": 1}}]},
+      {"placeable": 8, "kind": "large", "position": [-5.0, 2.0, 6.5], "script_bindings": [{"graph": 7, "variables": {}}]}
+    ]
+  },
+  "expected": {
+    "placements": [
+      {"placeable": 24, "mega": false, "position": [12.25, 1.0, -3.0], "graph": 4, "variables": {"17": 1}},
+      {"placeable": 8, "mega": true, "position": [-5.0, 2.0, 6.5], "graph": 7, "variables": {}}
+    ],
+    "duplicate_placement_is_invalid": true
+  }
+}

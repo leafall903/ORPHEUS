@@ -1,0 +1,228 @@
+[workspace]
+members = [
+    "rust/crates/assets",
+    "rust/crates/bnet",
+    "rust/crates/casc",
+    "rust/crates/collision",
+    "rust/crates/content",
+    "rust/crates/core",
+    "rust/crates/golden-trace",
+    "rust/crates/inspector",
+    "rust/crates/launcher",
+    "rust/crates/lobby",
+    "rust/crates/lua-mod",
+    "rust/crates/physics",
+    "rust/crates/relay",
+    "rust/crates/runtime",
+    "rust/crates/sim",
+    "rust/crates/statescript",
+    "rust/crates/stu",
+    "rust/crates/wire",
+    "rust/crates/workshop",
+    "rust/crates/macro",
+    "rust/xtask",
+]
+default-members = [
+    ".",
+    "rust/crates/assets",
+    "rust/crates/bnet",
+    "rust/crates/casc",
+    "rust/crates/collision",
+    "rust/crates/content",
+    "rust/crates/core",
+    "rust/crates/golden-trace",
+    "rust/crates/inspector",
+    "rust/crates/launcher",
+    "rust/crates/lobby",
+    "rust/crates/lua-mod",
+    "rust/crates/physics",
+    "rust/crates/relay",
+    "rust/crates/runtime",
+    "rust/crates/sim",
+    "rust/crates/statescript",
+    "rust/crates/stu",
+    "rust/crates/wire",
+    "rust/crates/workshop",
+]
+resolver = "3"
+
+[workspace.package]
+version = "0.2.4"
+edition = "2024"
+rust-version = "1.85"
+license = "MIT"
+publish = false
+
+[workspace.lints.rust]
+elided_lifetimes_in_paths = "warn"
+meta_variable_misuse = "warn"
+redundant_lifetimes = "warn"
+trivial_casts = "warn"
+trivial_numeric_casts = "warn"
+unsafe_code = "forbid"
+unused_import_braces = "warn"
+unused_lifetimes = "warn"
+
+[workspace.lints.clippy]
+dbg_macro = "warn"
+empty_structs_with_brackets = "warn"
+exit = "warn"
+flat_map_option = "warn"
+fn_to_numeric_cast_any = "warn"
+inefficient_to_string = "warn"
+let_underscore_must_use = "warn"
+mem_forget = "warn"
+mutex_atomic = "warn"
+needless_pass_by_ref_mut = "warn"
+rc_mutex = "warn"
+rest_pat_in_fully_bound_structs = "warn"
+todo = "warn"
+unimplemented = "warn"
+verbose_file_reads = "warn"
+
+[package]
+name = "orpheus"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Modular Rust multiplayer server framework"
+build = "rust/build.rs"
+
+[lints]
+workspace = true
+
+[lib]
+path = "rust/src/lib.rs"
+
+[[bin]]
+name = "orpheus"
+path = "rust/src/bin/orpheus.rs"
+
+[[test]]
+name = "cli_unified"
+path = "rust/tests/cli_unified.rs"
+
+[[test]]
+name = "runtime_preflight"
+path = "rust/tests/runtime_preflight.rs"
+
+[[test]]
+name = "protocol"
+path = "rust/tests/protocol.rs"
+
+[[test]]
+name = "world_queries"
+path = "rust/tests/world_queries.rs"
+
+[[test]]
+name = "profile_settings"
+path = "rust/tests/profile_settings.rs"
+
+[[test]]
+name = "server_bind_host"
+path = "rust/tests/server_bind_host.rs"
+
+[[test]]
+name = "code_quality_gates"
+path = "rust/tests/code_quality_gates.rs"
+
+[[test]]
+name = "conformance"
+path = "rust/tests/conformance.rs"
+
+[[example]]
+name = "conformance_gen"
+path = "rust/tests/conformance_gen.rs"
+
+[[example]]
+name = "fuzz_spatial"
+path = "rust/tests/fuzz_spatial.rs"
+
+[[example]]
+name = "nightly_stress"
+path = "rust/tests/nightly_stress.rs"
+
+[[bench]]
+name = "script_actions"
+path = "rust/benches/script_actions.rs"
+harness = false
+
+[dev-dependencies]
+criterion = { version = "=0.7.0", default-features = false, features = ["cargo_bench_support"] }
+orpheus-physics = { path = "rust/crates/physics", features = ["inspector"] }
+orpheus-sim = { path = "rust/crates/sim", features = ["test-support"] }
+
+[features]
+default = []
+lua-mods = ["dep:mlua", "dep:orpheus-lua-mod", "orpheus-physics/lua-mods", "orpheus-sim/lua-mods"]
+lua-debug = ["lua-mods", "orpheus-sim/lua-debug"]
+inspector = ["dep:orpheus-inspector", "orpheus-statescript/node-observations", "orpheus-physics/inspector", "orpheus-sim/inspector"]
+script-coverage = ["inspector", "orpheus-statescript/extended-node-observations", "orpheus-sim/script-coverage"]
+
+[dependencies]
+bevy_ecs = { version = "0.16.1", default-features = false, features = ["std"] }
+crc32fast = "1"
+flate2 = "1.1"
+getrandom = "0.3"
+hmac = "0.12"
+indexmap = { version = "2", features = ["serde"] }
+mio = { version = "1.1.1", features = ["net", "os-poll"] }
+mlua = { version = "=0.11.6", default-features = false, features = ["lua54", "vendored", "send"], optional = true }
+orpheus-assets = { path = "rust/crates/assets" }
+orpheus-bnet = { path = "rust/crates/bnet" }
+orpheus-casc = { path = "rust/crates/casc" }
+orpheus-collision = { path = "rust/crates/collision" }
+orpheus-content = { path = "rust/crates/content" }
+orpheus-core = { path = "rust/crates/core" }
+orpheus-inspector = { path = "rust/crates/inspector", optional = true }
+orpheus-launcher = { path = "rust/crates/launcher" }
+orpheus-lobby = { path = "rust/crates/lobby" }
+orpheus-lua-mod = { path = "rust/crates/lua-mod", optional = true }
+orpheus-physics = { path = "rust/crates/physics" }
+orpheus-runtime = { path = "rust/crates/runtime" }
+orpheus-sim = { path = "rust/crates/sim" }
+orpheus-statescript = { path = "rust/crates/statescript" }
+orpheus-wire = { path = "rust/crates/wire" }
+orpheus-workshop = { path = "rust/crates/workshop" }
+orpheus-macro = { path = "rust/crates/macro" }
+prost = "0.14"
+prost-reflect = "0.16"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tempfile = "3"
+thiserror = "2"
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
+inventory = "0.3.25"
+log = "0.4.35"
+
+[profile.dev]
+debug = false
+incremental = true
+
+[profile.test]
+debug = false
+incremental = true
+
+[profile.release]
+incremental = true
+
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.playtest]
+inherits = "release"
+opt-level = 1
+codegen-units = 256
+incremental = true
+debug = false
+
+[profile.gametest]
+inherits = "release"
+opt-level = 3
+codegen-units = 256
+incremental = true
+debug = false
+debug-assertions = true

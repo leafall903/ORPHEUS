@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "case_id": "owner-locomotion-reconciliation.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "source": {
+    "basis": "Frame-based owner-reconciliation eligibility. Mounted mobility blocker sites blank eligibility only while active; dormant mobility, plain locomotion and camera-only states keep the owner eligible. Mandatory motion windows and unsent retries survive ineligible spans; re-eligibility resumes recording from the current pose. Frame ACK and the stale-correction guard are untouched."
+  },
+  "input": {
+    "root_graph": {
+      "index": 621,
+      "mounted_blocker_states": [1, 3],
+      "action_only_variants": [2]
+    },
+    "phases": [
+      {
+        "name": "ineligible-spawn",
+        "frame": 101,
+        "eligible": false,
+        "mandatory_window": false,
+        "expect_history": false
+      },
+      {
+        "name": "ineligible-mandatory",
+        "frame": 102,
+        "eligible": false,
+        "mandatory_window": true,
+        "expect_history": true
+      },
+      {
+        "name": "ineligible",
+        "frame": 103,
+        "eligible": false,
+        "mandatory_window": false,
+        "expect_history": true,
+        "candidate": "mandatory-survives",
+        "verdict": "ineligible"
+      },
+      {
+        "name": "relapsed",
+        "frame": 104,
+        "eligible": true,
+        "mandatory_window": false,
+        "expect_history": true,
+        "candidate": "offered",
+        "verdict": "eligible"
+      }
+    ]
+  },
+  "expected": {
+    "voluntary_candidates_while_ineligible_without_pending_mandatory_motion": "none",
+    "ineligible_spans": "history and pending mandatory motion survive; no pose records are dropped on re-eligibility"
+  }
+}

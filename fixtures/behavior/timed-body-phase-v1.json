@@ -1,0 +1,45 @@
+{
+  "schema_version": 1,
+  "case_id": "timed-body-phase",
+  "target_build": 104319,
+  "source": "Synthetic players exercise the prepared timed rooms and the authored mode-to-body phase registration",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "rooms": [
+    { "map": "0x0800000000000165", "mode": "0x0230000000000014" },
+    { "map": "0x08000000000000D4", "mode": "0x0230000000000016" },
+    { "map": "0x08000000000002C3", "mode": "0x0230000000000015" }
+  ],
+  "topic": "0x0240000000000735",
+  "body_root_visible": { "owner": false, "observer": false },
+  "body_graph": "0x0580000000000C8E",
+  "parameter_slot": 985,
+  "parameter_value": true,
+  "receiver_state": 28,
+  "provider_present_states": [26, 29, 65],
+  "match_result": {
+    "topic": "0x0240000000000713",
+    "state": 19,
+    "remote": 12,
+    "parameter_slot": 966,
+    "instance_input": 8956,
+    "parameter_default": null,
+    "receiver_state": 48,
+    "provider_variable": 40,
+    "result_flag": 9093,
+    "timeout_seconds": 720
+  },
+  "wire": {
+    "waiting": { "state": 31, "remote": 18 },
+    "setup": { "state": 93, "remote": 50 },
+    "active": { "state": 32, "remote": 19 }
+  },
+  "expected": {
+    "waiting": "waiting",
+    "assemble": null,
+    "setup": "setup",
+    "active": "active",
+    "complete": null,
+    "setup_later_section": null
+  }
+}

@@ -1,0 +1,31 @@
+[package]
+name = "orpheus-assets"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure-Rust runtime asset derivations and cache manager"
+
+[lints]
+workspace = true
+
+[dependencies]
+flate2 = "1.1"
+lzma-rust2 = { version = "0.25", default-features = false, features = ["std", "encoder", "xz"] }
+orpheus-casc = { path = "../casc" }
+orpheus-stu = { path = "../stu" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[build-dependencies]
+sha2 = "0.10"
+
+[dev-dependencies]
+flate2 = "1.1"
+orpheus-collision = { path = "../collision" }
+orpheus-runtime = { path = "../runtime" }
+orpheus-statescript = { path = "../statescript" }
+prost-reflect = "0.16"
+tempfile = "3"

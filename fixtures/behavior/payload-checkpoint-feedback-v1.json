@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-checkpoint-feedback",
+  "target_build": 104319,
+  "source": "104319 cart waypoint response and authored cart frame actions",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "waypoint_graph": 4638,
+    "rail_node": 20,
+    "feedback_variable": 2446,
+    "arrival_ms": 75016
+  },
+  "expected": {
+    "checkpoint_stage": 1,
+    "attacking_team_variable": 10795,
+    "attacking_team": 1,
+    "actions": [
+      {"message": "0x02400000000004E7", "position": 71, "remote_slot": 16},
+      {"message": "0x0240000000000932", "position": 201, "remote_slot": 39}
+    ],
+    "retired_effect_graph": 8782,
+    "retired_server_stimulus": 408
+  }
+}

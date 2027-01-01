@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.foreign-current.v1",
+  "target_build": 104319,
+  "source": "Synthetic clock samples using only the graph and entity inputs from statescript-foreign-notification-v1.json. A room can resolve a new provider between command frames.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"now_ms": 17, "prior_frame": 1, "next_frame": 2},
+  "expected": {"current_due_ms": [17], "frame_due_ms": [32], "complete_at_ms": 17}
+}

@@ -1,0 +1,91 @@
+{
+  "schema_version": 2,
+  "wave": "W4",
+  "description": "DOT temporal progression, deployable lifecycle zero-leak, sleep dart voice cue, and ultimate charge conservation.",
+  "cases": [
+    {
+      "id": "W4-ANA-DOT-TEMPORAL-01",
+      "family": "dot_temporal",
+      "hero": "0x02E000000000013B",
+      "hero_name": "Ana / 安娜",
+      "slot": "primary",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-BOT-HUD-NAME-01"],
+      "setup": ["1P_SOLO", "2P_DUAL"],
+      "tape": {"action": "ana_primary_hit_and_observe_dot_ticks"},
+      "observes": ["cap.damage_25000", "cap.pool_c51", "cap.hit_25001"],
+      "assertions": [
+        {
+          "id": "A-W4-DOT-1",
+          "oracle": "O5",
+          "basis": "INV-08 DOT temporal progression invariant (must span >= 2 ticks, never collapse into 1 tick)",
+          "check": "eval_inv08_dot_temporal verifies multi-tick damage progression and stops cleanly on cleanse/end"
+        }
+      ]
+    },
+    {
+      "id": "W4-DEPLOYABLE-ZERO-LEAK-01",
+      "family": "entity_lifecycle",
+      "hero": "0x02E0000000000016",
+      "hero_name": "Symmetra / 秩序之光",
+      "slot": "ability1",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-SPAWN-PR-01"],
+      "setup": ["1P_SOLO", "2P_DUAL"],
+      "tape": {"action": "deploy_turrets_exceed_cap_and_swap_hero"},
+      "observes": ["cap.entity_lifecycle", "cap.possess_c44"],
+      "assertions": [
+        {
+          "id": "A-W4-LIFECYCLE-1",
+          "oracle": "O5",
+          "basis": "INV-06 deployable lifecycle zero-leak invariant on OP_DESTROY",
+          "check": "eval_inv06_lifecycle_zero_leak confirms all expired/replaced deployables emit OP_DESTROY"
+        }
+      ]
+    },
+    {
+      "id": "W4-SLEEP-DART-VOICE-01",
+      "family": "cc_and_voice",
+      "hero": "0x02E000000000013B",
+      "hero_name": "Ana / 安娜",
+      "slot": "ability1",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W1-SPAWN-PR-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"action": "ana_sleep_dart_enemy_hero"},
+      "observes": ["cap.voice_27500", "cap.hit_25001", "cap.script_chunk_count"],
+      "assertions": [
+        {
+          "id": "A-W4-SLEEP-1",
+          "oracle": "O1",
+          "basis": "104319 CombatNotice::Voice (27500) stimulus/line and CC sleep duration",
+          "check": "Sleep Dart emits expected 27500 voice stimulus and incapacitates target until damaged or expired"
+        }
+      ]
+    },
+    {
+      "id": "W4-ULT-CONSERVATION-01",
+      "family": "ult_conservation",
+      "hero": "0x02E0000000000042",
+      "hero_name": "Cassidy / 卡西迪",
+      "slot": "ultimate",
+      "polarity": "positive",
+      "layer": "L3_COMBAT_STATE",
+      "depends_on": ["W3-BOT-HEAD-VS-BODY-01"],
+      "setup": ["1P_SOLO"],
+      "tape": {"action": "deal_damage_then_cast_ultimate"},
+      "observes": ["cap.damage_25000", "cap.script_vars", "cap.script_chunk_count"],
+      "assertions": [
+        {
+          "id": "A-W4-ULT-1",
+          "oracle": "O5",
+          "basis": "INV-07 ultimate charge conservation (passive + damage-scaled gain, reset to 0 on cast)",
+          "check": "ultimate charge increases monotonically with damage and resets on cast"
+        }
+      ]
+    }
+  ]
+}

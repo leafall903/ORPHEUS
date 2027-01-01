@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "case_id": "fixed-scene-collision-v1",
+  "target_build": 104319,
+  "source": {
+    "commit": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/assets/src/maps/builders.rs",
+      "rust/crates/collision/src/collision_cache.rs"
+    ]
+  },
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "map": {
+      "name": "Fixed scenery",
+      "modes": [
+        "0x0230000000000014",
+        "0x0230000000000015"
+      ],
+      "placeables_by_mode": {
+        "0x0230000000000014": [
+          41
+        ],
+        "0x0230000000000015": [
+          41
+        ]
+      },
+      "spawns": [
+        {
+          "team": 0,
+          "position": [
+            0,
+            0,
+            0
+          ],
+          "yaw": 0
+        }
+      ],
+      "scene_collision_by_mode": {
+        "0x0230000000000014": [
+          {
+            "placeable": 41,
+            "model": 78,
+            "translation": [
+              2,
+              1,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          },
+          {
+            "placeable": 42,
+            "model": 78,
+            "translation": [
+              6,
+              1,
+              0
+            ],
+            "scale": [
+              1,
+              1,
+              1
+            ],
+            "rotation": [
+              0,
+              0,
+              0,
+              1
+            ]
+          }
+        ]
+      },
+      "scene_collision_models": {
+        "78": [
+          [
+            "mesh",
+            152,
+            [
+              [
+                -1,
+                0,
+                -1
+              ],
+              [
+                1,
+                0,
+                -1
+              ],
+              [
+                -1,
+                0,
+                1
+              ]
+            ],
+            [
+              [
+                0,
+                2,
+                1,
+                -1,
+                -1,
+                -1,
+                152,
+                0
+              ]
+            ]
+          ]
+        ]
+      }
+    },
+    "present_probe": [
+      1.75,
+      -0.25
+    ],
+    "absent_probe": [
+      5.75,
+      -0.25
+    ]
+  },
+  "expected": {
+    "assault_placements": [
+      41
+    ],
+    "escort_placements": [],
+    "present_ground_y": 1.0,
+    "absent_ground_y": null,
+    "original_shape_breakable": true,
+    "appended_shape_breakable": false
+  }
+}

@@ -1,0 +1,148 @@
+// Aim warm-up: five Tracer bots strafe and jump in front of you and come back when killed.
+// Interact moves them to where you stand and resets the counter.
+// Launch with: orpheus play --workshop-script assets/workshop/tracer_warmup.ow
+
+variables { global: 0: Center 1: Aim 2: StartedAt player: 0: i 1: home 2: kills }
+subroutines { 0: PlaceBot }
+
+rule("Warm-up: five Tracers")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+    }
+    actions
+    {
+        Wait(3, Ignore Condition);
+        Event Player.kills = 0;
+        Global.StartedAt = Total Time Elapsed;
+        Create HUD Text(Event Player, Custom String("WARM-UP"), Custom String("Kills: {0}", Event Player.kills), Custom String("Time: {0} s   F: restart here", Round To Integer(Total Time Elapsed - Global.StartedAt, Down)), Left, 0, Color(Yellow), Color(White), Color(White), Visible To and String, Default Visibility);
+        Global.Center = Position Of(Event Player);
+        Global.Aim = Facing Direction Of(Event Player);
+        For Player Variable(Event Player, i, 0, 5, 1);
+            Call Subroutine(PlaceBot);
+        End;
+        Small Message(Event Player, Custom String("Warm-up ready: {0} bots", Event Player.i));
+    }
+}
+
+rule("Place a bot at random")
+{
+    event
+    {
+        Subroutine;
+        PlaceBot;
+    }
+    actions
+    {
+        Create Dummy Bot(Hero(Tracer), Team 2, Event Player.i, Global.Center + Global.Aim * Random Real(5, 9) + Vector(Random Real(-4, 4), 0, 0), Vector(0, 0, 1));
+        Wait(0.250, Ignore Condition);
+    }
+}
+
+rule("Bot strafes")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+    }
+    actions
+    {
+        Start Facing(Event Player, Direction Towards(Event Player, Global.Center), 360, To World, Direction and Turn Rate);
+        If(Event Player.home == 0);
+            Event Player.home = Position Of(Event Player);
+        End;
+        Start Throttle In Direction(Event Player, Left, 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Wait(Random Real(0.4, 1.1), Abort When False);
+        Start Throttle In Direction(Event Player, Right, 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Wait(Random Real(0.4, 1.1), Abort When False);
+        If(Distance Between(Event Player, Event Player.home) > 2.5);
+            Start Throttle In Direction(Event Player, Direction Towards(Event Player, Event Player.home), 1, To World, Replace existing throttle, Direction and Magnitude);
+            Wait(0.45, Abort When False);
+        End;
+        Loop If Condition Is True;
+    }
+}
+
+rule("Bot jumps now and then")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+    }
+    actions
+    {
+        Wait(Random Real(1, 3), Abort When False);
+        Press Button(Event Player, Button(Jump));
+        Loop If Condition Is True;
+    }
+}
+
+rule("Interact: reset and bring the bots here")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Event Player.i >= 5;
+        Is Button Held(Event Player, Button(Interact)) == True;
+    }
+    actions
+    {
+        Destroy All Dummy Bots;
+        Wait(0.5, Ignore Condition);
+        Global.Center = Position Of(Event Player);
+        Global.Aim = Facing Direction Of(Event Player);
+        Event Player.kills = 0;
+        Global.StartedAt = Total Time Elapsed;
+        For Player Variable(Event Player, i, 0, 5, 1);
+            Call Subroutine(PlaceBot);
+        End;
+    }
+}
+
+rule("Count kills")
+{
+    event
+    {
+        Player Dealt Final Blow;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Dummy Bot(Victim) == True;
+    }
+    actions
+    {
+        Event Player.kills += 1;
+        Small Message(Event Player, Custom String("Kills: {0}", Event Player.kills));
+    }
+}

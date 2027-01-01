@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "case_id": "npc.status-velocity-admission.v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "notes": "Issue #217 follow-up report: Doomfist Uppercut (hero graph 0x0DD8 node 22) plays the knockback status graph 0x0E7D on each Practice Range training bot. The graph's STU_FF3471E9 velocity node (0x0E7D node 5) fell through every shape arm because the NPC pair host gated all velocity operations behind Junkenstein mode, so the strict scene-enemy VM aborted the whole status attach with UnsupportedAction(\"STU_FF3471E9\") and the knockback never applied. The rows below intentionally dodge the horizontal-clamp, vertical-impulse, and single-row edit shapes so the node routes through the generic velocity-op arm. A live scene enemy must accept authored velocity operations at its own site in every mode: the combat consumer drains control_records.velocity_changes for every scene enemy each tick, independent of the room mode.",
+  "source_frame": 100,
+  "graph": {
+    "index": 3709,
+    "items": 8,
+    "nodes": [
+      {
+        "pos": 0,
+        "class": "STUStatescriptEntry",
+        "uid": 0,
+        "rid": 0,
+        "remote": -1,
+        "state": null,
+        "client_only": false,
+        "server_only": false,
+        "fields": {
+          "m_outPlug": {
+            "$": "STUStatescriptOutputPlug",
+            "links": [
+              [5, "m_inPlug"]
+            ]
+          }
+        }
+      },
+      {
+        "pos": 5,
+        "class": "STU_FF3471E9",
+        "uid": 5,
+        "rid": 5,
+        "remote": -1,
+        "state": null,
+        "client_only": false,
+        "server_only": false,
+        "fields": {
+          "m_ADEB6E05": 1,
+          "m_BC5E91CF": [
+            {
+              "$": "STU_9AF0FA80",
+              "m_A9561CA0": 2,
+              "m_priority": null,
+              "m_9B7A63EA": {
+                "$": "STUConfigVarInt",
+                "m_value": 15
+              }
+            },
+            {
+              "$": "STU_4635C5E2",
+              "m_A9561CA0": 0,
+              "m_9B7A63EA": {
+                "$": "STUConfigVarVec3",
+                "m_value": {
+                  "X": 1.5,
+                  "Y": 10.0,
+                  "Z": 0.0
+                }
+              }
+            }
+          ],
+          "m_outPlug": {
+            "$": "STUStatescriptOutputPlug",
+            "links": [
+              [6, "m_inPlug"]
+            ]
+          }
+        }
+      },
+      {
+        "pos": 6,
+        "class": "STUStatescriptActionSetVar",
+        "uid": 6,
+        "rid": 6,
+        "remote": -1,
+        "state": null,
+        "client_only": false,
+        "server_only": false,
+        "fields": {
+          "m_out_Var": {
+            "$": "STUConfigVarDynamic",
+            "m_identifier": 900,
+            "m_60DB8F99": 1
+          },
+          "m_value": true,
+          "m_ADEB6E05": 1
+        }
+      }
+    ],
+    "states": [],
+    "entries": [0],
+    "remote": [],
+    "sync_vars": [],
+    "containers": {},
+    "fields": {},
+    "unknown_nodes": [],
+    "header": {
+      "m_nodesBitCount": 6,
+      "m_statesBitCount": 4,
+      "m_remoteSyncNodesBitCount": 4,
+      "m_syncVarsBitCount": 4
+    }
+  },
+  "expected": {
+    "modes": ["junkenstein_revenge", "tutorial"],
+    "active_frame": 101,
+    "vertical_reset": 15.0,
+    "impulse": [1.5, 10.0, 0.0],
+    "marker": true
+  },
+  "client_acceptance": "pending"
+}

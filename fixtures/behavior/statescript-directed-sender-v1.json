@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.directed-sender.v1",
+  "target_build": 104319,
+  "source": "Synthetic ordinary receivers with identical topics and separate instance variables.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"owner": 41, "sender": 72, "now_ms": 17, "parameters": [23, 59]},
+  "expected": {"recipient": 2, "sender": 72, "values": [23, 59], "local_sender": 41}
+}

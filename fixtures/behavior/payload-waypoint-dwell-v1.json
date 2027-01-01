@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-waypoint-dwell-v1",
+  "target_build": 104319,
+  "source": "Synthetic dwell overrides at the first scored Dorado waypoint",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "waypoint_graph": 4638,
+    "rail_index": 20,
+    "legacy_wait_seconds": 3,
+    "wait_variable": 955,
+    "wait_ms": [0, 750],
+    "arrival_ms": 75016,
+    "after_release_ms": 7
+  },
+  "expected": {
+    "hold_variable": 1975,
+    "hold_value": 1,
+    "stack_state": 16,
+    "remote_slot": 3,
+    "committed_section": 1,
+    "player_speed": 1.5
+  }
+}

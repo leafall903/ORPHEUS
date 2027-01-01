@@ -1,0 +1,375 @@
+{
+  "schema_version": 1,
+  "map_guid": "0x0800000000000688",
+  "spawn_position": [
+    54.56507,
+    0.9999988079071045,
+    42.14788
+  ],
+  "anchors": [
+    {
+      "id": "T3-PR-01",
+      "category": "T3",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        54.56507,
+        0.9999988079071045,
+        38.14788
+      ],
+      "yaw_deg": 135.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 4.0,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision+ray_hit_breakable_placement",
+        "placement_id": 382,
+        "ray_dist_m": 5.89263664838727
+      }
+    },
+    {
+      "id": "T5-PR-01",
+      "category": "T5",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        58.56507,
+        0.9999988079071045,
+        44.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 4.47213595499958,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision",
+        "wall_normal_dot_abs": 7.500204530497268e-7
+      }
+    },
+    {
+      "id": "T1-PR-01",
+      "category": "T1",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        46.56507,
+        0.9999988079071045,
+        42.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 8.0,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "ceiling_height_m": 5.445897817611694,
+        "oracle": "O1+collision",
+        "upper_walkable_y": 10.750004768371582
+      }
+    },
+    {
+      "id": "T5-PR-02",
+      "category": "T5",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        48.56507,
+        0.9999988079071045,
+        44.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 6.324555320336759,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision",
+        "wall_normal_dot_abs": 0.32929979040643187
+      }
+    },
+    {
+      "id": "T3-PR-02",
+      "category": "T3",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        58.56507,
+        0.9999988079071045,
+        38.14788
+      ],
+      "yaw_deg": 180.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 6.47213595499958,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision+ray_hit_breakable_placement",
+        "placement_id": 382,
+        "ray_dist_m": 4.874467238287339
+      }
+    },
+    {
+      "id": "T1-PR-02",
+      "category": "T1",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        44.56507,
+        0.9999988079071045,
+        42.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 10.0,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "ceiling_height_m": 5.445897817611694,
+        "oracle": "O1+collision",
+        "upper_walkable_y": 10.750004768371582
+      }
+    },
+    {
+      "id": "T2-PR-01",
+      "category": "T2",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        60.56507,
+        0.8496002251770619,
+        38.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 8.474962423095242,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "O1+collision",
+        "slope_deg": 26.565067418750786
+      }
+    },
+    {
+      "id": "T2-PR-02",
+      "category": "T2",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        42.56507,
+        1.412240884731679,
+        40.14788
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 12.172507692743704,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "O1+collision",
+        "slope_deg": 26.565067469091748
+      }
+    },
+    {
+      "id": "T6-PR-01",
+      "category": "T6",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        60.56507,
+        2.7189684325653447,
+        20.14788
+      ],
+      "yaw_deg": 225.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 24.819536924543684,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "height_delta_m": 3.26710809509613,
+        "high_y": 2.7189684325653447,
+        "low_y": -0.5481396625307854,
+        "oracle": "collision"
+      }
+    },
+    {
+      "id": "T6-PR-02",
+      "category": "T6",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        42.56507,
+        6.999989817042475,
+        36.14788
+      ],
+      "yaw_deg": 45.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 27.06047963740279,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "height_delta_m": 5.99999100913537,
+        "high_y": 6.999989817042475,
+        "low_y": 0.9999988079071045,
+        "oracle": "collision"
+      }
+    },
+    {
+      "id": "T4-PR-01",
+      "category": "T4",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        30.56507,
+        2.0293252074506394,
+        2.1478800000000007
+      ],
+      "yaw_deg": 225.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 48.723633193409235,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "lethal_y_max": -18.0,
+        "mode": "jump_off",
+        "oracle": "O1(map_environment_174.lethal_volumes)+collision"
+      }
+    },
+    {
+      "id": "T4-PR-02",
+      "category": "T4",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        32.56507,
+        2.0604383239192994,
+        0.14788000000000068
+      ],
+      "yaw_deg": 225.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 49.3620065346119,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "lethal_y_max": -18.0,
+        "mode": "jump_off",
+        "oracle": "O1(map_environment_174.lethal_volumes)+collision"
+      }
+    },
+    {
+      "id": "T7-ENV-01",
+      "category": "T7",
+      "map_guid": "0x080000000000069E",
+      "position": [
+        163.944,
+        4.11,
+        267.944
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": false,
+      "path_length_m": 0.0,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "kind": "jump_pad",
+        "oracle": "O1(map_environment_174.json)",
+        "source_key": "maps.0x080000000000069E.jump_pads"
+      }
+    },
+    {
+      "id": "T7-ENV-02",
+      "category": "T7",
+      "map_guid": "0x080000000000074A",
+      "position": [
+        163.944,
+        4.11,
+        267.944
+      ],
+      "yaw_deg": 0.0,
+      "reachable_from_spawn": false,
+      "path_length_m": 0.0,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "kind": "jump_pad",
+        "oracle": "O1(map_environment_174.json)",
+        "source_key": "maps.0x080000000000074A.jump_pads"
+      }
+    },
+    {
+      "id": "T8-PR-01",
+      "category": "T8",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        53.5,
+        0.9999988079071045,
+        42.14788
+      ],
+      "yaw_deg": -90.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 1.0650699999999986,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision+spawn_corridor",
+        "side": "inside_spawn"
+      }
+    },
+    {
+      "id": "T8-PR-02",
+      "category": "T8",
+      "map_guid": "0x0800000000000688",
+      "position": [
+        45.5,
+        0.9999988079071045,
+        42.14788
+      ],
+      "yaw_deg": -90.0,
+      "reachable_from_spawn": true,
+      "path_length_m": 9.065069999999999,
+      "envelope": {
+        "radius_m": 0.25,
+        "samples_checked": 4,
+        "all_passed": true
+      },
+      "evidence": {
+        "oracle": "collision+spawn_corridor",
+        "side": "outside_spawn"
+      }
+    }
+  ]
+}

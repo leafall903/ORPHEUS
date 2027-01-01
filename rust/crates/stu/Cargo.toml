@@ -1,0 +1,15 @@
+[package]
+name = "orpheus-stu"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Pure-Rust STUv2 structured data reader"
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+orpheus-casc = { path = "../casc" }
+roxmltree = "0.20"

@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "case_id": "assembly-room-door-bindings-v1",
+  "target_build": "104319",
+  "source": "Ordinary room doors receive the assembly reset from their placed script. The synthetic rows exercise definition defaults, a placement override and previously attached rows.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "first_entity": 50,
+    "definition": 301,
+    "graph": 401,
+    "defaults": {"7": false, "9": 15},
+    "override": {"variable": 7, "value": true},
+    "rooms": [
+      {"placeable": 51, "kind": "door", "rooms": [[1, 1]]},
+      {"placeable": 50, "kind": "door", "rooms": [[0, 1]]},
+      {"placeable": 52, "kind": "overlay"},
+      {"placeable": 53, "kind": "checkpoint_gate"},
+      {"placeable": 54, "kind": "door", "script_bindings": [{"graph": 402, "variables": {"5": 3}}], "target_tags": [42]}
+    ],
+    "invalid_placeables": [49, 52]
+  },
+  "expected": {
+    "rooms": [
+      {"placeable": 51, "kind": "door", "rooms": [[1, 1]], "script_bindings": [{"graph": 401, "variables": {"7": true, "9": 15}}], "target_tags": []},
+      {"placeable": 50, "kind": "door", "rooms": [[0, 1]], "script_bindings": [{"graph": 401, "variables": {"7": false, "9": 15}}], "target_tags": []},
+      {"placeable": 52, "kind": "overlay"},
+      {"placeable": 53, "kind": "checkpoint_gate"},
+      {"placeable": 54, "kind": "door", "script_bindings": [{"graph": 402, "variables": {"5": 3}}], "target_tags": [42]}
+    ]
+  },
+  "prepared_replay": {
+    "map": "0x0800000000000165",
+    "collection": "assault_room_placeables",
+    "placeables": [245, 408, 704, 856],
+    "reset": "0x024000000000093B"
+  }
+}

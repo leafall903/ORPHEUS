@@ -1,0 +1,106 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-waypoint-placement-v1",
+  "target_build": 104319,
+  "source": {
+    "commit": "fbd6d23e",
+    "paths": [
+      "rust/crates/assets/src/maps/objectives.rs",
+      "rust/crates/sim/src/game_content.rs",
+      "rust/crates/sim/src/pvp_mode/cart_progress/arrivals.rs",
+      "rust/crates/sim/src/pvp_mode/cart_progress/waypoints.rs",
+      "rust/crates/sim/src/room_script_world/mod.rs",
+      "rust/crates/statescript/src/script_init/vm/nodes/arrays_entities.rs"
+    ]
+  },
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": {
+      "modes": ["0x0230000000000015"],
+      "placeables": [4, 17],
+      "objectives": [
+        {"kind": "payload", "placeable": 4},
+        {"kind": "checkpoint", "placeable": 17, "objective": 0}
+      ],
+      "escort_rail": [
+        {"position": [0, 0, 0], "curve": [[0, 0, 0], [0, 0, 0], [1, 0, 0]]},
+        {
+          "position": [1, 0, 0],
+          "curve": [[0, 0, 0], [0, 0, 0], [1, 0, 0]],
+          "waypoint": {"placeable": 16, "script_bindings": [{"graph": 9, "variables": {"955": 0}}]}
+        },
+        {
+          "position": [2, 0, 0],
+          "checkpoint": 17,
+          "waypoint": {"placeable": 17, "script_bindings": [{"graph": 9, "variables": {"955": 7}}]}
+        }
+      ]
+    }
+  },
+  "expected": {
+    "node_count": 3,
+    "waypoint_placeables": {"1": 16, "2": 17},
+    "reject_duplicate_placeable": true,
+    "reject_checkpoint_mismatch": true
+  },
+  "mode_gate_publications": {
+    "subscription": "0x024000000000097B",
+    "request": "0x0240000000000702",
+    "opened_notice": "0x0240000000000939",
+    "closed_notice": "0x024000000000093A",
+    "request_open_parameter": 965,
+    "startup_parameters": [963, 964]
+  },
+  "range_override": [1, 1],
+  "commanded_arrival": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "node": 20,
+    "placeable": 548,
+    "sections": {"placed_checkpoint": null, "overridden_matching": -1, "overridden_non_scoring": -1},
+    "stage_after": {"placed_checkpoint": 1, "overridden_matching": 0, "overridden_non_scoring": 0},
+    "gate_tags_after": {
+      "placed_checkpoint": ["0x0D600000000004BB", null],
+      "overridden_matching": ["0x0D600000000004BB", "0x0D600000000004BC"],
+      "overridden_non_scoring": ["0x0D6000000000F123", "0x0D6000000000F456"]
+    },
+    "gate_targets_after": {
+      "placed_checkpoint": [[1947], []],
+      "overridden_matching": [[1947], [986]],
+      "overridden_non_scoring": [[], []]
+    }
+  },
+  "later_automatic_arrival": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "start_node": 45,
+    "end_node": 46,
+    "end_placeable": 574,
+    "wait_ms": 250,
+    "gate_tags_at_start": ["0x0D600000000004BC", null],
+    "gate_tags_at_end": [null, "0x0D600000000004BC"],
+    "gate_targets_at_start": [[986], []],
+    "gate_targets_at_end": [[], [986]]
+  },
+  "prepared_cases": [
+    {
+      "map": "0x08000000000002C3",
+      "mode": "0x0230000000000015",
+      "graph": 4638,
+      "waypoint_placeables": {"20": 548, "43": 571, "45": 573, "46": 574, "59": 587},
+      "range": [0, 2],
+      "checkpoint_sections": {"20": 0, "43": 1, "59": 2},
+      "sample": {"node": 45, "wait_seconds": 5, "auto_drive_to": 46, "open_gate": 1212}
+    },
+    {
+      "map": "0x08000000000000D4",
+      "mode": "0x0230000000000016",
+      "graph": 4638,
+      "waypoint_placeables": {"1": 1538, "12": 1549, "19": 1556},
+      "range": [1, 2],
+      "checkpoint_sections": {"12": 1, "19": 2},
+      "sample": {"node": 12, "wait_seconds": 6, "auto_drive_to": null, "open_gate": 1212}
+    }
+  ]
+}

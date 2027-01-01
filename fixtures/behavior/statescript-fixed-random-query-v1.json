@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-fixed-random-query-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "cases": [
+    {"name":"zero base and inclusive maximum", "low":0, "high":2, "use_base":true, "base":0, "sample":2, "reads_base":true, "query":[0,0,2], "expected":2},
+    {"name":"explicit signed index and inclusive minimum", "low":-4, "high":1, "use_base":false, "index":-7, "sample":-4, "reads_base":false, "query":[-7,-4,1], "expected":-4},
+    {"name":"missing native base", "low":0, "high":2, "use_base":true, "base":null, "sample":0, "reads_base":true, "query":null, "error":"STU_CBF6FF14"},
+    {"name":"missing indexed sample", "low":1, "high":2, "use_base":false, "index":5, "sample":null, "reads_base":false, "query":[5,1,2], "error":"STU_4EC41E8A"},
+    {"name":"out-of-range host sample", "low":0, "high":2, "use_base":false, "index":10, "sample":3, "reads_base":false, "query":[10,0,2], "error":"STU_4EC41E8A"},
+    {"name":"reversed bounds", "low":3, "high":2, "use_base":true, "base":0, "sample":2, "reads_base":false, "query":null, "error":"bounds"},
+    {"name":"unbound explicit index", "low":0, "high":2, "use_base":false, "index":null, "sample":0, "reads_base":false, "query":null, "error":"operand"}
+  ],
+  "control_rotation": [
+    {"base":18, "samples":[0,2], "second_bounds":[1,2], "stages":[0,2,1]},
+    {"base":29, "samples":[1,1], "second_bounds":[0,1], "stages":[1,2,0]},
+    {"base":35, "samples":[2,1], "second_bounds":[0,1], "stages":[2,1,0]}
+  ]
+}

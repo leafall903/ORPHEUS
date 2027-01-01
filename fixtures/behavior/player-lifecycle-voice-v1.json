@@ -1,0 +1,31 @@
+{
+  "schema_version": 1,
+  "case_id": "player-lifecycle-voice",
+  "target_build": 104319,
+  "source": "104319 stock body reset entry and its Practice Range voice branch. Hero selection and skin refresh pin current room behavior.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "watch_stimuli": [
+      "0x0EE0000000000020",
+      "0x0EE000000000002B",
+      "0x0EE000000000002C"
+    ]
+  },
+  "expected": {
+    "body_graph": "0x05800000000001CA",
+    "respawn_flag": 2227,
+    "wait_state": 8,
+    "wait_ms": 1500,
+    "first_pick": [
+      "0x0EE000000000002B"
+    ],
+    "respawn": [
+      "0x0EE000000000002C"
+    ],
+    "hero_switch": [
+      "0x0EE000000000002B"
+    ],
+    "skin_refresh": []
+  }
+}

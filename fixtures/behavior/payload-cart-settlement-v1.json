@@ -1,0 +1,23 @@
+{
+  "version": 1,
+  "map": "0x08000000000002C3",
+  "latch": 624,
+  "animation": 29,
+  "remote": 12,
+  "arrival": {
+    "counter": 1,
+    "late_offset_ms": 1250
+  },
+  "completion_credit": {
+    "body_graph": "0x05800000000001D8",
+    "points_variable": 2499,
+    "description_variable": 7462,
+    "points": 25,
+    "description": "0x0DE00000000038D4",
+    "unlisted_distance_metres": 30
+  },
+  "defending_timeout": {
+    "settled": false,
+    "animation_active": false
+  }
+}

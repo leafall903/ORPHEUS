@@ -1,0 +1,668 @@
+//! Match-authoritative direct damage and training bot lifetimes.
+//!
+//! The projectile and body scripts supply shot events. The match supplies
+//! the command and pose at consumption, and owns identity-gated delivery.
+//! Hit selection, damage, and respawn order follow ow174/game/combat.py.
+
+use std::{
+    collections::{BTreeMap, HashMap},
+    io,
+    sync::Arc,
+    time::Duration,
+};
+
+use bevy_ecs::{component::Component, entity::Entity, world::World};
+use indexmap::IndexMap;
+
+use crate::{
+    actor_voice::ActorVoiceCatalog,
+    collision_index::IndexError,
+    collision_scene::CollisionScene,
+    commands::Command,
+    game_bots::{BOT_ENTITY, BOT_RECORD_DELAY, BOT_RESPAWN_TIME, Bot},
+    game_combat_messages::CombatNotice,
+    game_hitscan::{
+        HitDefinition, HitscanShot, HurtPose, Impact, TargetHistory, TargetPose, ViewFrame,
+    },
+    game_projectiles::ProjectileToken,
+    game_replication::BodyId,
+    match_scene::bot_create,
+    mover::Mover,
+    projectile_flight::{ProjectileBallistics, ProjectileFlight},
+    pve_encounter::messages::DefenderMessage,
+    pve_encounter::navigation::{GateApproach, ReaperExit},
+    scene_assets::BotQueries,
+    script_expr::{RoomEntityFacts, SpatialCandidate},
+    script_graph::RoomSpatialNeeds,
+    script_init::{HealthTargetFacts, ShotEvent},
+    static_ray::{Vec3, capsule_entry_hit, norm, segment_separation},
+    vitals::{Death, NamedPoolLoss},
+    world::{EntityUpdate, Operation},
+};
+
+#[cfg(any(test, feature = "inspector", feature = "test-support"))]
+use crate::game_debug::{Actor, ActorKind};
+#[cfg(test)]
+use crate::scene_assets::MOVER_CATEGORY;
+
+#[derive(Debug, thiserror::Error)]
+pub enum CombatError {
+    #[error("bot wire ID {0:08X} is already in use")]
+    BotIdInUse(u32),
+    #[error("bot wire IDs exhausted")]
+    BotIdsExhausted,
+    #[error("bot {wire:08X} references missing ECS body {entity:?}")]
+    MissingBot { wire: u32, entity: Entity },
+    #[error("bot index {wire:08X} references body with wire ID {actual:08X}")]
+    BotIdentity { wire: u32, actual: u32 },
+    #[error("deployed mine: {0}")]
+    MineFault(String),
+    #[error("player {wire:08X} references missing ECS body {entity:?}")]
+    MissingPlayerBody { wire: u32, entity: Entity },
+    #[error("player index {wire:08X} references body with wire ID {actual:08X}")]
+    PlayerBodyIdentity { wire: u32, actual: u32 },
+    #[error("projectile batch {connection} references missing ECS flight {entity:?}")]
+    MissingFlight { connection: u32, entity: Entity },
+    #[error(
+        "projectile batch {connection} generation {generation} belongs to {expected:08X}, not {actual:08X}"
+    )]
+    FlightOwnerIdentity {
+        connection: u32,
+        generation: u64,
+        expected: u32,
+        actual: u32,
+    },
+    #[error("bot index slot {0} is unavailable")]
+    MissingBotSlot(usize),
+    #[error("cannot encode respawn for bot {wire:08X}: {source}")]
+    RespawnCreate {
+        wire: u32,
+        #[source]
+        source: io::Error,
+    },
+    #[error("combat collision query failed: {0}")]
+    Collision(#[from] IndexError),
+    #[error("hull contact failure for actor {wire:08X}: {error:?}")]
+    Contact {
+        wire: u32,
+        error: crate::contact_hull::HullContactError,
+    },
+    #[error("objective contact layer: {0}")]
+    ObjectiveContacts(#[source] io::Error),
+    #[error("timed objective script: {0}")]
+    TimedObjectiveScript(#[source] io::Error),
+    #[error("Control HUD script: {0}")]
+    ControlHudScript(#[source] io::Error),
+    #[error("gate {wire:08X} references missing ECS component {entity:?}")]
+    MissingGate { wire: u32, entity: Entity },
+    #[error("gate index {wire:08X} references gate with wire ID {actual:08X}")]
+    GateIdentity { wire: u32, actual: u32 },
+    #[error("gate {0:08X} is already registered")]
+    GateAlreadyRegistered(u32),
+    #[error("encounter references missing ECS component {entity:?}")]
+    MissingEncounter { entity: Entity },
+    #[error("encounter is already registered")]
+    EncounterAlreadyRegistered,
+    #[error("encounter requires a registered Junkenstein gate")]
+    MissingEncounterGate,
+    #[error("room membership StateScript: {0}")]
+    RoomMembership(#[source] crate::script_init::InitFault),
+    #[error("rigid entity StateScript: {0}")]
+    DefinitionScript(String),
+    #[error("placed entity StateScript: {0}")]
+    PlacementScript(#[source] crate::script_init::InitFault),
+    #[error("invalid Junkenstein gate definition: {0}")]
+    InvalidGate(&'static str),
+    #[error("invalid Junkenstein encounter state: {0}")]
+    InvalidEncounter(&'static str),
+}
+
+pub fn eye_height(_hero: u64, crouched: bool) -> f64 {
+    crate::mover_settings::MoverSettings::default().eye_height(crouched)
+}
+
+pub fn script_eye_position(_hero: u64, mover: &Mover) -> Option<[f64; 3]> {
+    let mut position = mover.pose().position;
+    position[1] += mover.eye_height() + f64::from(mover.spring_offset());
+    position.into_iter().all(f64::is_finite).then_some(position)
+}
+
+#[derive(Clone)]
+pub struct PosedHitscan {
+    pub source: u32,
+    pub origin: [f64; 3],
+    pub direction: [f64; 3],
+    pub command: Command,
+    pub shot_frame: u32,
+    pub reach: f64,
+    pub hit: HitDefinition,
+    pub knockback: Option<crate::script_init::Knockback>,
+}
+
+pub enum PosedShot {
+    Hitscan(Box<PosedHitscan>),
+    AllyHitscan(Box<PosedHitscan>, crate::game_hitscan::HitTargetPolicy),
+    Projectile(Box<PosedProjectile>),
+    BioticField(PosedBioticField),
+}
+
+pub const BIOTIC_CANISTER: u64 = 0x0400_0000_0000_072d;
+pub const BIOTIC_FIELD_ENTITY: u64 = 0x0400_0000_0000_03dc;
+const FIELD_DELAY: u32 = 12;
+const FIELD_TICKS: u32 = 313; // ceil(5 seconds / 16 ms).
+const FIELD_FADE_TICKS: u32 = 282; // ceil(4.5 seconds / 16 ms).
+const HEAL_PER_TICK: f64 = 35.0 * 0.016;
+
+pub struct PosedBioticField {
+    pub shot: ShotEvent,
+    pub feet: Vec3,
+    pub canister: u64,
+    pub definition: u64,
+}
+
+pub struct BioticField {
+    centre: Vec3,
+    pub canister: u64,
+    pub definition: u64,
+    clock: Option<(u32, u32)>,
+    pub(crate) spawned_deployables: Vec<(u32, u32)>,
+}
+
+#[derive(Clone, Copy)]
+pub struct HealingPulse {
+    centre: Vec3,
+    pub amount: f64,
+}
+
+impl HealingPulse {
+    pub fn reaches(self, target: TargetPose) -> bool {
+        let [a, b] = target.segment();
+        norm(segment_separation(self.centre, a, b)) - target.radius <= 5.0
+    }
+
+    fn total_at(pulses: &[Self], target: TargetPose) -> f64 {
+        pulses
+            .iter()
+            .filter(|pulse| pulse.reaches(target))
+            .map(|pulse| pulse.amount)
+            .sum()
+    }
+}
+
+impl BioticField {
+    pub const BOUND: u32 = FIELD_DELAY + FIELD_TICKS;
+
+    pub fn new([x, y, z]: Vec3) -> Self {
+        Self {
+            centre: [x, y + 1.0, z],
+            canister: BIOTIC_CANISTER,
+            definition: BIOTIC_FIELD_ENTITY,
+            clock: None,
+            spawned_deployables: Vec::new(),
+        }
+    }
+
+    pub fn with_entities([x, y, z]: Vec3, canister: u64, definition: u64) -> Self {
+        Self {
+            centre: [x, y + 1.0, z],
+            canister,
+            definition,
+            clock: None,
+            spawned_deployables: Vec::new(),
+        }
+    }
+
+    pub fn centre(&self) -> Vec3 {
+        self.centre
+    }
+
+    pub fn presentation(&self, tick: u32) -> Option<bool> {
+        let (start, _) = self.clock?;
+        let age = tick.checked_sub(start)?;
+        (age < FIELD_TICKS).then_some(age >= FIELD_FADE_TICKS)
+    }
+
+    pub fn advance(&mut self, tick: u32) -> (Option<HealingPulse>, bool) {
+        let (start, last) = self.clock.get_or_insert_with(|| {
+            let start = tick.saturating_add(FIELD_DELAY);
+            (start, start)
+        });
+        let end = start.saturating_add(FIELD_TICKS);
+        let through = tick.min(end - 1);
+        let steps = through.saturating_sub(*last);
+        *last = through.max(*last);
+        let pulse = (steps != 0).then_some(HealingPulse {
+            centre: self.centre,
+            amount: HEAL_PER_TICK * f64::from(steps),
+        });
+        (pulse, tick >= end)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Stun {
+    pub ticks: u32,
+}
+
+impl Stun {
+    pub fn from_seconds(seconds: f64) -> Option<Self> {
+        let ticks = (seconds as f32 / crate::game_clock::TICK_PERIOD.as_secs_f32()).ceil();
+        (seconds.is_finite()
+            && seconds > 0.0
+            && ticks > 0.0
+            && f64::from(ticks) < f64::from(u32::MAX))
+        .then_some(Self {
+            ticks: ticks as u32,
+        })
+    }
+}
+
+pub struct PosedProjectile {
+    pub expiry_volley: Option<crate::script_enemy::ProjectilePattern>,
+    pub stun: Option<Stun>,
+    pub hit_effect: Option<crate::script_init::Site>,
+    pub gravity: Option<f32>,
+    pub shot: ShotEvent,
+    pub ballistics: ProjectileBallistics,
+    pub origin: [f64; 3],
+    pub direction: [f64; 3],
+    pub predicted: bool,
+    pub target_policy: crate::game_hitscan::HitTargetPolicy,
+    pub piercing: bool,
+    pub impact_spawn: Option<crate::game_projectiles::ImpactSpawn>,
+    /// A contract-carrying projectile-to-actor handoff (see [`impact_mine`]):
+    /// the thrown model never becomes an entity; the room deploys the actor.
+    pub mine: Option<impact_mine::ActorSpawn>,
+    pub post_bounce_fuse: Option<f64>,
+    pub sticky_delay: Option<f64>,
+    pub direct_effect: Option<u64>,
+    pub blast_effect: Option<u64>,
+    pub direct_knockback: Option<crate::script_init::Knockback>,
+    pub presentation: Option<Arc<ObservedShot>>,
+}
+
+mod ecs_components;
+mod ecs_resources;
+mod ecs_world_ops;
+pub(crate) use ecs_components::*;
+pub(crate) use ecs_resources::*;
+pub(crate) use ecs_world_ops::*;
+
+#[derive(Clone, Copy)]
+pub struct ShotContext {
+    pub team: u8,
+    pub quanta: u32,
+    pub tick: u32,
+    pub now: Duration,
+}
+
+pub struct BotHit {
+    pub damage: AppliedDamage,
+    pub notices: [Option<CombatNotice>; 2],
+}
+
+#[derive(Clone)]
+pub struct AppliedDamage {
+    pub source: u32,
+    /// Actual pool loss, including armour reduction and remaining health limits.
+    pub amount: f64,
+    pub named_pool_losses: Vec<NamedPoolLoss>,
+    pub tags: crate::game_hitscan::DamageTags,
+    pub target_facts: HealthTargetFacts,
+}
+
+#[derive(Clone)]
+pub struct BotReplacement {
+    pub retired: u32,
+    pub created: EntityUpdate,
+    pub waits_for_presentation: bool,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct SeatedBotInfo {
+    pub slot: u8,
+    pub controller: u32,
+    pub body: u32,
+    pub hero: u64,
+    pub team: u8,
+    pub name: String,
+    pub hidden: bool,
+}
+
+pub(crate) mod definition_messages;
+pub(crate) mod deployables;
+pub(crate) use deployables::{
+    pet_wire_and_team as deployable_pet_wire_and_team,
+    request_retirement as request_deployable_retirement,
+};
+pub(crate) mod dynamic_definitions;
+pub(crate) use deployables::{extract_play_script_stun_ticks, next_pet_wire_id};
+mod encounter;
+mod enemy;
+mod environment;
+mod ground_wave;
+mod health;
+pub(crate) use health::extract_wrapper_stun_seconds;
+mod health_events;
+pub mod impact_mine;
+pub mod mine_room;
+#[cfg(feature = "lua-mods")]
+mod mod_bridge;
+mod movement;
+pub(crate) mod placed_messages;
+mod placed_pickups;
+mod placed_voice;
+mod workshop_actions;
+mod workshop_bridge;
+pub(crate) use workshop_bridge::WorkshopMessage;
+mod workshop_events;
+mod workshop_room;
+pub(crate) use movement::MovementContactFrame;
+mod observed_projectiles;
+mod player;
+mod script_requests;
+pub(crate) use script_requests::ActorVoiceQuery;
+pub mod status_scripts;
+mod stock_bot;
+mod view_targeting;
+pub(crate) use encounter::{ENCOUNTER_INSTANCE, EncounterRegistration, GateState};
+use encounter::{EncounterComponent, GateHandle};
+#[cfg(test)]
+pub(crate) use encounter::{EncounterPhase, GateDamageStage, GateHealth};
+pub(crate) use enemy::BotState;
+use enemy::EnemyState;
+use health::HealthEffect;
+use health_events::{HealthDamageEvidence, HealthEventContext, SampledBody};
+pub(crate) use observed_projectiles::{ObservedProjectileEvent, ObservedShot};
+pub use player::{
+    PlayerBodyEvent, PlayerBodyHandle, PlayerBodyState, PlayerDeath, PlayerSpawnVoice,
+};
+use script_requests::{ActorHealthSnapshot, PlayerRoomCue, RoomScriptTarget};
+pub(crate) use script_requests::{RoomScriptRequest, RoomScriptRequests};
+
+#[derive(Component)]
+pub struct AdmittedFlight {
+    pub expiry_volley: Option<crate::script_enemy::ProjectilePattern>,
+    pub stun: Option<Stun>,
+    pub hit_effect: Option<crate::script_init::Site>,
+    pub token: ProjectileToken,
+    pub launch_frame: u32,
+    pub flight: ProjectileFlight,
+    pub impact_spawn: Option<crate::game_projectiles::ImpactSpawn>,
+    /// The impact handoff's authored contract, parsed at volley build.
+    pub mine: Option<impact_mine::ActorSpawn>,
+    pub presentation: Option<Arc<ObservedShot>>,
+}
+
+#[derive(Clone)]
+pub struct DeathSourceFacts {
+    pub target: HealthTargetFacts,
+    pub velocity: Vec3,
+}
+
+pub enum FlightOutcome {
+    Ended {
+        token: ProjectileToken,
+        travelled: f64,
+        impact: bool,
+        point: Option<Vec3>,
+        authoritative_explosion: bool,
+        impact_count: u32,
+    },
+    Failed(ProjectileToken),
+    /// World-contact deployment and the actor that replaces this flight.
+    Handoff(ProjectileToken, u32),
+}
+
+/// One room frame's living candidates, optional body facts and collision views.
+#[derive(Clone)]
+pub struct RoomSpatialFrame {
+    candidates: Vec<SpatialCandidate>,
+    actor_capsules: Option<BTreeMap<u32, TargetPose>>,
+    entity_facts: Option<BTreeMap<u32, RoomEntityFacts>>,
+    script_targets: HashMap<u32, RoomScriptTarget>,
+    dead_bodies: HashMap<u32, DeadCombatBody>,
+    dead_voice: HashMap<u32, script_requests::DeathVoiceBody>,
+    player_wires: HashMap<u32, u32>,
+    knockback_scales: HashMap<u32, f64>,
+    placement_bodies: HashMap<u32, Arc<orpheus_physics::contact_body::CharacterBody>>,
+    persistent_messages: Vec<crate::script_init::PersistentMessageSender>,
+    ground: Arc<CollisionScene>,
+    breakables: Option<Arc<crate::collision_scene::BreakableState>>,
+    // Sight queries stay on the captured state. Combat may mutate the live breakables.
+    sight_breakables: Option<Arc<crate::collision_scene::BreakableState>>,
+    sight_receivers: Vec<deployables::BarrierProbeEntry>,
+    actor_voice: Option<Arc<ActorVoiceCatalog>>,
+    map_guid: Option<u64>,
+    pub(crate) tagged_placements:
+        Option<crate::room_script_world::components::RoomTaggedPlacements>,
+    retired: Arc<std::collections::BTreeSet<u32>>,
+    captured_tick: u32,
+    #[cfg(any(test, feature = "inspector", feature = "test-support"))]
+    debug_rays: Arc<crate::game_debug::DebugRayHistory>,
+}
+
+/// A dead body keeps its script state until the room retires it.
+#[derive(Clone)]
+pub(crate) struct DeadCombatBody {
+    pub(crate) position: Vec3,
+    pub(crate) controller: Option<u32>,
+    pub(crate) script_state: crate::script_entity_state::EntityScriptState,
+}
+
+// The stock impact-sphere and ground-wave target filters select living damageable bodies.
+pub const DAMAGEABLE_BODY_MASK: u64 = 1 << 6;
+
+mod clearance;
+mod combat_settlement;
+#[cfg(any(test, feature = "inspector", feature = "test-support"))]
+mod debug_snapshot;
+mod ecs_actors;
+mod message_state;
+mod player_projectiles;
+pub mod projectile_controllers;
+mod projectile_fields;
+pub mod repro_dump;
+mod room_setup;
+mod spatial;
+pub(crate) use spatial::unhardpointed_root_position;
+mod spatial_queries;
+mod tick_pipeline;
+
+struct RoomSpatialQueries {
+    free_for_all: bool,
+    ground: Arc<CollisionScene>,
+    breakables: Option<Arc<crate::collision_scene::BreakableState>>,
+    needs: RoomSpatialNeeds,
+    actor_movers: Option<Arc<crate::mover_settings::MoverCatalog>>,
+    actor_voice: Option<Arc<ActorVoiceCatalog>>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct EliminationStreak {
+    last_frame: u32,
+    expires_at: u32,
+    count: u32,
+}
+
+/// Pure single-ECS room simulation container. All actors, projectiles, mines,
+/// status scripts, deployables, health packs, and room services live inside `world`.
+pub struct RoomSimulation {
+    pub(crate) world: World,
+}
+
+impl RoomSimulation {
+    pub(crate) fn actors_index(&self) -> &RoomActorsIndexResource {
+        self.world.resource::<RoomActorsIndexResource>()
+    }
+
+    pub(crate) fn actors_index_mut(&mut self) -> &mut RoomActorsIndexResource {
+        self.world
+            .resource_mut::<RoomActorsIndexResource>()
+            .into_inner()
+    }
+
+    pub(crate) fn config(&self) -> &RoomConfigResource {
+        self.world.resource::<RoomConfigResource>()
+    }
+
+    pub(crate) fn config_mut(&mut self) -> &mut RoomConfigResource {
+        self.world.resource_mut::<RoomConfigResource>().into_inner()
+    }
+
+    fn spatial(&self) -> &RoomSpatialStateResource {
+        self.world.resource::<RoomSpatialStateResource>()
+    }
+
+    fn spatial_mut(&mut self) -> &mut RoomSpatialStateResource {
+        self.world
+            .resource_mut::<RoomSpatialStateResource>()
+            .into_inner()
+    }
+
+    pub(crate) fn events(&self) -> &RoomEventsOutboxResource {
+        self.world.resource::<RoomEventsOutboxResource>()
+    }
+
+    pub(crate) fn events_mut(&mut self) -> &mut RoomEventsOutboxResource {
+        self.world
+            .resource_mut::<RoomEventsOutboxResource>()
+            .into_inner()
+    }
+
+    fn services(&self) -> &RoomServicesResource {
+        self.world.resource::<RoomServicesResource>()
+    }
+
+    fn services_mut(&mut self) -> &mut RoomServicesResource {
+        self.world
+            .resource_mut::<RoomServicesResource>()
+            .into_inner()
+    }
+
+    pub(crate) fn record_diagnostic(&mut self, message: impl Into<String>) {
+        const MAX_RUNTIME_DIAGNOSTICS: usize = 256;
+        let diags = &mut self.services_mut().runtime_diagnostics;
+        if diags.len() >= MAX_RUNTIME_DIAGNOSTICS {
+            diags.remove(0);
+        }
+        diags.push(message.into());
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn set_disable_practice_spawn_heal(&mut self, disabled: bool) {
+        self.config_mut().disable_practice_spawn_heal = disabled;
+    }
+
+    pub(crate) fn alloc_ecs_order(&mut self) -> u64 {
+        self.actors_index_mut().alloc_order()
+    }
+
+    pub(crate) fn actor_entity_for_wire(&self, wire: u32) -> Option<Entity> {
+        self.actors_index().actor_entity_for_wire(wire)
+    }
+
+    pub(crate) fn actor_status(&self, wire: u32) -> Option<&ActorStatusComponent> {
+        let entity = self.actor_entity_for_wire(wire)?;
+        self.world.get::<ActorStatusComponent>(entity)
+    }
+
+    pub(crate) fn actor_status_mut(
+        &mut self,
+        wire: u32,
+    ) -> Option<bevy_ecs::world::Mut<'_, ActorStatusComponent>> {
+        let entity = self.actor_entity_for_wire(wire)?;
+        if self.world.get::<ActorStatusComponent>(entity).is_none() {
+            self.world
+                .entity_mut(entity)
+                .insert(ActorStatusComponent::default());
+        }
+        self.world.get_mut::<ActorStatusComponent>(entity)
+    }
+
+    pub(crate) fn remove_actor_status(&mut self, wire: u32) {
+        if let Some(entity) = self.actor_entity_for_wire(wire) {
+            if let Ok(mut e) = self.world.get_entity_mut(entity) {
+                e.remove::<ActorStatusComponent>();
+            }
+        }
+    }
+}
+
+struct PracticeTargetBotState {
+    entity: u32,
+    position: [f64; 3],
+    yaw: f64,
+    heroes: Vec<(u64, u64, String, crate::game_pools::HealthPools)>,
+    index: usize,
+    cooldown_until_tick: u32,
+}
+
+fn bot_health_update(state: &mut BotState, killed: bool) -> EntityUpdate {
+    let mut components = vec![state.vitals.cumulative_component()];
+    state.vitals.clear_changed();
+    if killed {
+        if let Ok(filter) = crate::match_scene::bot_filter_component(state.bot.spawn.team, true) {
+            components.push(filter);
+        }
+    }
+    EntityUpdate {
+        entity: state.bot.entity,
+        operation: Some(Operation::Update(components)),
+        ..EntityUpdate::default()
+    }
+}
+
+fn check_bot_identity(wire: u32, state: &BotState) -> Result<(), CombatError> {
+    if state.bot.entity != wire {
+        return Err(CombatError::BotIdentity {
+            wire,
+            actual: state.bot.entity,
+        });
+    }
+    Ok(())
+}
+
+struct WeaponTarget {
+    wire: u32,
+    team: u8,
+    pose: crate::game_hitscan::HurtPose,
+}
+
+impl WeaponTarget {
+    fn hostile_to(
+        &self,
+        source: u32,
+        team: u8,
+        free_for_all: bool,
+    ) -> Option<(u32, crate::game_hitscan::HurtPose)> {
+        eligible_target(self.wire, true, self.team, source, team, free_for_all)
+            .then(|| (self.wire, self.pose.clone()))
+    }
+}
+
+fn eligible_target(
+    entity: u32,
+    alive: bool,
+    target_team: u8,
+    source: u32,
+    source_team: u8,
+    free_for_all: bool,
+) -> bool {
+    alive && entity != source && (free_for_all || target_team != source_team)
+}
+
+#[cfg(test)]
+fn eligible_bot(bot: &Bot, source: u32, team: u8, free_for_all: bool) -> bool {
+    eligible_target(
+        bot.entity,
+        !bot.dead,
+        bot.spawn.team,
+        source,
+        team,
+        free_for_all,
+    )
+}
+
+#[cfg(test)]
+mod tests;

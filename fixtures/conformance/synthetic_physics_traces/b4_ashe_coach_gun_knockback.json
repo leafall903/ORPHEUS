@@ -1,0 +1,823 @@
+{
+  "build": 104319,
+  "case_id": "B4-ASHE-KIT-01",
+  "command_tape": [
+    {
+      "buttons": 0,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "tick": 0,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 1,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 2,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 3,
+      "velocity_impulse": [
+        0.0,
+        5.5,
+        -10.5
+      ],
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 4,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 5,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 6,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 7,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 8,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 9,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 10,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 11,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 12,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 13,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 14,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 15,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 16,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 17,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 18,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 19,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 20,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 21,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 22,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 23,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 24,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 25,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 26,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 27,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 28,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 29,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 30,
+      "yaw": 0
+    },
+    {
+      "buttons": 8,
+      "forward": 0,
+      "pitch": 0,
+      "right": 0,
+      "speed_scale": 1.0,
+      "tick": 31,
+      "yaw": 0
+    }
+  ],
+  "hero": "ashe",
+  "inputs": [
+    "VK_SHIFT"
+  ],
+  "lag_ticks": 0,
+  "max_mean_err_cm": 5.0,
+  "max_peak_err_cm": 15.0,
+  "mechanic": "coach_gun_knockback",
+  "samples": [
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 0
+    },
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 1
+    },
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 2
+    },
+    {
+      "position": [
+        0.0,
+        0.083984375,
+        -0.166015625
+      ],
+      "tick": 3
+    },
+    {
+      "position": [
+        0.0,
+        0.1630859375,
+        -0.3291015625
+      ],
+      "tick": 4
+    },
+    {
+      "position": [
+        0.0,
+        0.2373046875,
+        -0.490234375
+      ],
+      "tick": 5
+    },
+    {
+      "position": [
+        0.0,
+        0.3076171875,
+        -0.6484375
+      ],
+      "tick": 6
+    },
+    {
+      "position": [
+        0.0,
+        0.373046875,
+        -0.8046875
+      ],
+      "tick": 7
+    },
+    {
+      "position": [
+        0.0,
+        0.4345703125,
+        -0.958984375
+      ],
+      "tick": 8
+    },
+    {
+      "position": [
+        0.0,
+        0.4912109375,
+        -1.111328125
+      ],
+      "tick": 9
+    },
+    {
+      "position": [
+        0.0,
+        0.54296875,
+        -1.26171875
+      ],
+      "tick": 10
+    },
+    {
+      "position": [
+        0.0,
+        0.5908203125,
+        -1.41015625
+      ],
+      "tick": 11
+    },
+    {
+      "position": [
+        0.0,
+        0.6337890625,
+        -1.556640625
+      ],
+      "tick": 12
+    },
+    {
+      "position": [
+        0.0,
+        0.6728515625,
+        -1.701171875
+      ],
+      "tick": 13
+    },
+    {
+      "position": [
+        0.0,
+        0.70703125,
+        -1.84375
+      ],
+      "tick": 14
+    },
+    {
+      "position": [
+        0.0,
+        0.736328125,
+        -1.9853515625
+      ],
+      "tick": 15
+    },
+    {
+      "position": [
+        0.0,
+        0.76171875,
+        -2.125
+      ],
+      "tick": 16
+    },
+    {
+      "position": [
+        0.0,
+        0.7822265625,
+        -2.2626953125
+      ],
+      "tick": 17
+    },
+    {
+      "position": [
+        0.0,
+        0.798828125,
+        -2.3994140625
+      ],
+      "tick": 18
+    },
+    {
+      "position": [
+        0.0,
+        0.810546875,
+        -2.5341796875
+      ],
+      "tick": 19
+    },
+    {
+      "position": [
+        0.0,
+        0.8173828125,
+        -2.66796875
+      ],
+      "tick": 20
+    },
+    {
+      "position": [
+        0.0,
+        0.8203125,
+        -2.7998046875
+      ],
+      "tick": 21
+    },
+    {
+      "position": [
+        0.0,
+        0.818359375,
+        -2.9306640625
+      ],
+      "tick": 22
+    },
+    {
+      "position": [
+        0.0,
+        0.8125,
+        -3.060546875
+      ],
+      "tick": 23
+    },
+    {
+      "position": [
+        0.0,
+        0.8017578125,
+        -3.1884765625
+      ],
+      "tick": 24
+    },
+    {
+      "position": [
+        0.0,
+        0.787109375,
+        -3.3154296875
+      ],
+      "tick": 25
+    },
+    {
+      "position": [
+        0.0,
+        0.767578125,
+        -3.44140625
+      ],
+      "tick": 26
+    },
+    {
+      "position": [
+        0.0,
+        0.7431640625,
+        -3.56640625
+      ],
+      "tick": 27
+    },
+    {
+      "position": [
+        0.0,
+        0.71484375,
+        -3.689453125
+      ],
+      "tick": 28
+    },
+    {
+      "position": [
+        0.0,
+        0.681640625,
+        -3.8115234375
+      ],
+      "tick": 29
+    },
+    {
+      "position": [
+        0.0,
+        0.64453125,
+        -3.9326171875
+      ],
+      "tick": 30
+    },
+    {
+      "position": [
+        0.0,
+        0.6025390625,
+        -4.052734375
+      ],
+      "tick": 31
+    }
+  ],
+  "schema_version": 1,
+  "server_samples": [
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 0
+    },
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 1
+    },
+    {
+      "position": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "tick": 2
+    },
+    {
+      "position": [
+        0.0,
+        0.083984375,
+        -0.166015625
+      ],
+      "tick": 3
+    },
+    {
+      "position": [
+        0.0,
+        0.1630859375,
+        -0.3291015625
+      ],
+      "tick": 4
+    },
+    {
+      "position": [
+        0.0,
+        0.2373046875,
+        -0.490234375
+      ],
+      "tick": 5
+    },
+    {
+      "position": [
+        0.0,
+        0.3076171875,
+        -0.6484375
+      ],
+      "tick": 6
+    },
+    {
+      "position": [
+        0.0,
+        0.373046875,
+        -0.8046875
+      ],
+      "tick": 7
+    },
+    {
+      "position": [
+        0.0,
+        0.4345703125,
+        -0.958984375
+      ],
+      "tick": 8
+    },
+    {
+      "position": [
+        0.0,
+        0.4912109375,
+        -1.111328125
+      ],
+      "tick": 9
+    },
+    {
+      "position": [
+        0.0,
+        0.54296875,
+        -1.26171875
+      ],
+      "tick": 10
+    },
+    {
+      "position": [
+        0.0,
+        0.5908203125,
+        -1.41015625
+      ],
+      "tick": 11
+    },
+    {
+      "position": [
+        0.0,
+        0.6337890625,
+        -1.556640625
+      ],
+      "tick": 12
+    },
+    {
+      "position": [
+        0.0,
+        0.6728515625,
+        -1.701171875
+      ],
+      "tick": 13
+    },
+    {
+      "position": [
+        0.0,
+        0.70703125,
+        -1.84375
+      ],
+      "tick": 14
+    },
+    {
+      "position": [
+        0.0,
+        0.736328125,
+        -1.9853515625
+      ],
+      "tick": 15
+    },
+    {
+      "position": [
+        0.0,
+        0.76171875,
+        -2.125
+      ],
+      "tick": 16
+    },
+    {
+      "position": [
+        0.0,
+        0.7822265625,
+        -2.2626953125
+      ],
+      "tick": 17
+    },
+    {
+      "position": [
+        0.0,
+        0.798828125,
+        -2.3994140625
+      ],
+      "tick": 18
+    },
+    {
+      "position": [
+        0.0,
+        0.810546875,
+        -2.5341796875
+      ],
+      "tick": 19
+    },
+    {
+      "position": [
+        0.0,
+        0.8173828125,
+        -2.66796875
+      ],
+      "tick": 20
+    },
+    {
+      "position": [
+        0.0,
+        0.8203125,
+        -2.7998046875
+      ],
+      "tick": 21
+    },
+    {
+      "position": [
+        0.0,
+        0.818359375,
+        -2.9306640625
+      ],
+      "tick": 22
+    },
+    {
+      "position": [
+        0.0,
+        0.8125,
+        -3.060546875
+      ],
+      "tick": 23
+    },
+    {
+      "position": [
+        0.0,
+        0.8017578125,
+        -3.1884765625
+      ],
+      "tick": 24
+    },
+    {
+      "position": [
+        0.0,
+        0.787109375,
+        -3.3154296875
+      ],
+      "tick": 25
+    },
+    {
+      "position": [
+        0.0,
+        0.767578125,
+        -3.44140625
+      ],
+      "tick": 26
+    },
+    {
+      "position": [
+        0.0,
+        0.7431640625,
+        -3.56640625
+      ],
+      "tick": 27
+    },
+    {
+      "position": [
+        0.0,
+        0.71484375,
+        -3.689453125
+      ],
+      "tick": 28
+    },
+    {
+      "position": [
+        0.0,
+        0.681640625,
+        -3.8115234375
+      ],
+      "tick": 29
+    },
+    {
+      "position": [
+        0.0,
+        0.64453125,
+        -3.9326171875
+      ],
+      "tick": 30
+    },
+    {
+      "position": [
+        0.0,
+        0.6025390625,
+        -4.052734375
+      ],
+      "tick": 31
+    }
+  ]
+}

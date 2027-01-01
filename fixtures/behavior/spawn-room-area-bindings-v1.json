@@ -1,0 +1,114 @@
+{
+  "schema_version": 1,
+  "case_id": "spawn-room-area-bindings-v1",
+  "target_build": 104319,
+  "source": {
+    "commit": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/assets/src/maps/mod.rs",
+      "rust/crates/sim/src/room_primitives.rs"
+    ]
+  },
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "catalog": {
+      "0x80": {
+        "name": "Synthetic spawn-room placement",
+        "modes": [
+          "0x20",
+          "0x21"
+        ],
+        "first_entity": 16,
+        "spawns": [
+          {
+            "team": 0,
+            "position": [
+              1.0,
+              0.0,
+              3.0
+            ],
+            "yaw": 0.0
+          }
+        ],
+        "spawn_room_script_placements_by_mode": {
+          "0x20": [
+            {
+              "placeable": 42,
+              "position": [
+                1.0,
+                2.0,
+                3.0
+              ],
+              "trigger_boxes": [
+                [
+                  0.0,
+                  0.0,
+                  0.0,
+                  1.0,
+                  1.0,
+                  2.0,
+                  3.0,
+                  1.0,
+                  2.0,
+                  4.0
+                ]
+              ],
+              "target_tags": [
+                963770320257286160
+              ],
+              "script_bindings": [
+                {
+                  "graph": 123,
+                  "variables": {
+                    "72": false,
+                    "73": 1
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      }
+    }
+  },
+  "expected": {
+    "selected": [
+      {
+        "placeable": 42,
+        "position": [
+          1.0,
+          2.0,
+          3.0
+        ],
+        "trigger_boxes": [
+          [
+            0.0,
+            0.0,
+            0.0,
+            1.0,
+            1.0,
+            2.0,
+            3.0,
+            1.0,
+            2.0,
+            4.0
+          ]
+        ],
+        "target_tags": [
+          963770320257286160
+        ],
+        "script_bindings": [
+          {
+            "graph": 123,
+            "variables": {
+              "72": false,
+              "73": 1
+            }
+          }
+        ]
+      }
+    ],
+    "other": []
+  }
+}

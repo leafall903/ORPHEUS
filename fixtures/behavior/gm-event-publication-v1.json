@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "case_id": "gm_event_publication",
+  "target_build": 104319,
+  "source": {
+    "candidate_base": "fbd6d23e9aae636b7fd806aaa311f2df3e4bb43d",
+    "paths": [
+      "rust/crates/lobby/src/lobby_celebrations.rs",
+      "rust/crates/lobby/src/lobby_arcade.rs",
+      "rust/crates/lobby/src/published_events.rs",
+      "rust/crates/inspector/src/event_publication.rs"
+    ]
+  },
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "publish": {
+      "event": "archives"
+    }
+  },
+  "expected": {
+    "unpublished": {
+      "events": []
+    },
+    "published": {
+      "events": [
+        "archives"
+      ]
+    },
+    "profiles": [
+      {
+        "events": [],
+        "effective": [
+          "archives"
+        ]
+      },
+      {
+        "events": [
+          "goodbye",
+          "halloween"
+        ],
+        "effective": [
+          "archives",
+          "goodbye",
+          "halloween"
+        ]
+      },
+      {
+        "events": [
+          "lunar",
+          "anniversary",
+          "malevento",
+          " ARCHIVES ",
+          "archives"
+        ],
+        "effective": [
+          "archives",
+          "lunar",
+          "anniversary",
+          "malevento"
+        ]
+      }
+    ],
+    "celebration": "0x04300000000000A8",
+    "arcade_cards": [
+      "0x0630000000000029",
+      "0x0630000000000119"
+    ],
+    "login_message_order": [
+      20504,
+      38900,
+      39802,
+      39810,
+      39804
+    ]
+  }
+}

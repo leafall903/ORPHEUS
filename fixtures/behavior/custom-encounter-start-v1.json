@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "case_id": "custom-encounter-start-104319-v1",
+  "target_build": 104319,
+  "source": {"basis": "Synthetic custom-room settings based on the 104319 mode, presets, and difficulty schema."},
+  "map": "08000000000006C9",
+  "mode": "0230000000000003",
+  "teams": [4, 0],
+  "cases": [
+    {"preset": "0FD000000000001A", "difficulty": "0D8000000000195E", "tier": 0, "endless": false},
+    {"preset": "0FD0000000000084", "difficulty": "0D8000000000195E", "tier": 0, "endless": true},
+    {"preset": "0FD000000000001A", "override": 9951, "difficulty": "0D800000000026DF", "tier": 2, "endless": false}
+  ],
+  "ready_roster": {
+    "heroes": ["02E0000000000042", "02E000000000013B"],
+    "countdown_after_first_selection": false,
+    "countdown_after_both_selections": true,
+    "countdown_range": [7.0, 8.0]
+  }
+}

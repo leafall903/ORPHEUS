@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "case_id": "timed-mode-final-music",
+  "target_build": 104319,
+  "source": "104319 timed mode battle clock and the authored final music publication",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "rooms": [
+      { "map": "0x08000000000002C3", "mode": "0x0230000000000015", "name": "Escort" },
+      { "map": "0x08000000000000D4", "mode": "0x0230000000000016", "name": "Hybrid" },
+      { "map": "0x0800000000000165", "mode": "0x0230000000000014", "name": "Assault" }
+    ],
+    "samples": [
+      { "remaining_ms": 30001, "rounded_seconds": 31, "published": false },
+      { "remaining_ms": 30000, "rounded_seconds": 30, "published": true, "retry": true },
+      { "remaining_ms": 29999, "rounded_seconds": 30, "published": true, "late_join": true },
+      { "remaining_ms": 1, "rounded_seconds": 1, "published": true },
+      { "remaining_ms": 0, "rounded_seconds": null, "published": false }
+    ]
+  },
+  "expected": {
+    "message": "0x0240000000000D18",
+    "clock_stack": 69,
+    "clock_stack_remote": 36,
+    "rounded_clock": 7974,
+    "publisher": 147,
+    "publisher_remote": 78
+  }
+}

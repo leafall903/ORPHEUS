@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript.event-clock.v1",
+  "target_build": 104319,
+  "source": "Synthetic 20 ms wait on a public root started during a command frame.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"frame": 1, "event_ms": 17, "seconds": 0.02},
+  "expected": {"frame_due_ms": 36, "event_due_ms": 37}
+}

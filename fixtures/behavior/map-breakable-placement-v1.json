@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "case_id": "map-breakable-placement.synthetic.v1",
+  "source": {
+    "basis": "Synthetic model order and placement subsets for movement and weapon collision caches."
+  },
+  "evidence": "synthetic",
+  "authored_placements": [10, 20, 30, 30],
+  "fracture_zones": {"2": [7, 2], "3": [9, 1]},
+  "movement_support": {
+    "placement": 2,
+    "intact_height": 0.25,
+    "broken_height": 0.0
+  },
+  "movement": {
+    "shape_counts": {"10": 0, "20": 0, "30": 2},
+    "breakable_shapes": {"2": [1]},
+    "breakable_placement_ids": {"0": 2, "1": 3}
+  },
+  "weapon_rays": {
+    "shape_counts": {"10": 0, "20": 1, "30": 2},
+    "breakable_shapes": {"2": [1]},
+    "breakable_placement_ids": {"1": 2, "2": 3}
+  }
+}

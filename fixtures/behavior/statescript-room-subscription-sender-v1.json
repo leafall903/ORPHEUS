@@ -1,0 +1,39 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-room-subscription-sender-v1",
+  "target_build": 104319,
+  "source": "104319 GameMessageEntry sender-change flag, as authored by a route door. Senders, state positions and parameter values are synthetic.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "recipient": 602,
+    "default_value": 17,
+    "topic": "0x0240000000000031",
+    "restart_on_sender_change": true,
+    "steps": [
+      {"sources": []},
+      {"sources": [{"entity": 500, "started": 2, "targets": [602], "value": 3}]},
+      {"sources": [{"entity": 500, "started": 2, "targets": [602], "value": 4}]},
+      {"sources": [{"entity": 500, "started": 3, "node": 8, "targets": [602], "value": 5}]},
+      {"sources": [
+        {"entity": 500, "started": 3, "node": 8, "targets": [604], "value": 5},
+        {"entity": 501, "started": 3, "targets": [602], "value": 5}
+      ]},
+      {"sources": [{"entity": 501, "started": 3, "targets": [602], "value": null}]},
+      {"sources": []},
+      {"sources": [{"entity": 501, "started": 7, "targets": [602], "value": 8}]},
+      {"sources": [{"entity": 501, "started": 7, "targets": [602], "value": 8}], "end_receiver": true}
+    ]
+  },
+  "expected": [
+    {"entity": null, "value": 17, "present": false, "absent": true, "present_activations": 0},
+    {"entity": 500, "value": 3, "present": true, "absent": false, "present_activations": 1},
+    {"entity": 500, "value": 4, "present": true, "absent": false, "present_activations": 1},
+    {"entity": 500, "value": 5, "present": true, "absent": false, "present_activations": 1},
+    {"entity": 501, "value": 5, "present": true, "absent": false, "present_activations": 2},
+    {"entity": 501, "value": 17, "present": true, "absent": false, "present_activations": 2},
+    {"entity": null, "value": 17, "present": false, "absent": true, "present_activations": 2},
+    {"entity": 501, "value": 8, "present": true, "absent": false, "present_activations": 3},
+    {"entity": null, "value": 17, "present": false, "absent": false, "present_activations": 3}
+  ]
+}
