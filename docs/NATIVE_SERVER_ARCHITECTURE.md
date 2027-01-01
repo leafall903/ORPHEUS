@@ -24,7 +24,7 @@ The Cargo workspace separates 18 focused crates plus the root `orpheus` server/C
 | --- | --- | --- |
 | `orpheus-core` | `rust/crates/core/` | Shared primitives, TCP framing helpers, zero-dependency structured logger (`ORPHEUS_LOG` / `--log-level`) |
 | `orpheus-wire` | `rust/crates/wire/` | Bits, JAM cipher/framing/codecs, commands, game UDP framing |
-| `orpheus-casc` | `rust/crates/casc/` | Pure-Rust Battle.net CASC/TACT archive reader |
+| `orpheus-casc` | `rust/crates/casc/` | Pure-Rust CASC/TACT archive reader |
 | `orpheus-stu` | `rust/crates/stu/` | Pure-Rust `104319` STU/TE binary deserializer |
 | `orpheus-collision` | `rust/crates/collision/` | `.col`/`.rays.col` cache decoding, spatial triangle grid, static rays, GJK/EPA solver, navigation queries |
 | `orpheus-runtime` | `rust/crates/runtime/` | Pack manifest validation, `--check-runtime`, `prepare_server_runtime` binary |
@@ -33,7 +33,7 @@ The Cargo workspace separates 18 focused crates plus the root `orpheus` server/C
 | `orpheus-physics` | `rust/crates/physics/` | Character mover, contact solver, and projectile flight physics |
 | `orpheus-sim` | `rust/crates/sim/` | Pure-data Bevy ECS simulation core, 7-stage command-frame pipeline, combat/bots/PvE/PvP/replication runtime, `scene_assets`, `script_player`/`script_enemy`, and unified `RoomScriptWorld` (acyclic from lobby/bnet/casc/inspector/assets) |
 | `orpheus-content` | `rust/crates/content/` | Retail catalog, hero/map/queue metadata, and asset lookup |
-| `orpheus-bnet` | `rust/crates/bnet/` | Battle.net protobuf RPC & stall service |
+| `orpheus-bnet` | `rust/crates/bnet/` | Protobuf RPC & stall service |
 | `orpheus-lobby` | `rust/crates/lobby/` | Accounts, collection, gallery, arcade, ranked, custom room, and lobby protocol services |
 | `orpheus-workshop` | `rust/crates/workshop/` | Layer 2 native Workshop parser & deterministic 16 ms rule VM (Arrays, HUD Text, Chase Variables) |
 | `orpheus-lua-mod` | `rust/crates/lua-mod/` | Layer 3 sandboxed Lua 5.4 Super-Mod VM (ABI v1–v3, 512 KiB cap, hot-reload) |
