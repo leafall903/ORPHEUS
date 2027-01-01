@@ -1,0 +1,31 @@
+name: Nightly stress and fuzz CI
+
+on:
+  schedule:
+    - cron: '0 3 * * *'
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  nightly-soak-sla-fuzz:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Install Rust stable toolchain
+        run: rustup toolchain install stable --profile minimal
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          shared-key: nightly-stress
+      - name: Run 30-min virtual-clock Soak, 6v6 1230B/62.5Hz SLA, and 50,000-seed JAM/Wire Fuzz
+        run: cargo +stable run --locked --release --example nightly_stress
+      - name: Run full workspace unit & integration regression
+        run: cargo +stable test --locked --workspace --all-targets

@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "case_id": "timed-objective-registration",
+  "target_build": 104319,
+  "source": "Synthetic placements exercise the authored sender, indexed registration, current objective stack, HUD publishers and cart presence switch",
+  "evidence": "synthetic-reference",
+  "input": {
+    "placements_in_mount_order": [
+      { "placeable": 19, "section": 1, "presenter": 90 },
+      { "placeable": 43, "section": 0, "presenter": 91 },
+      { "placeable": 7, "section": 2, "presenter": 90 }
+    ],
+    "section_changes": [1, 1, 1, 2, 0],
+    "point_progress": [0.25, 0.25, 0.5, 0.0, 0.0]
+  },
+  "expected": {
+    "registered_placeables_in_section_order": [43, 19, 7],
+    "current_placeables": [19, 19, 19, 7, 43],
+    "active_cart_when_no_checkpoint_is_selected": 0.0,
+    "capture_only_refreshes": 0
+  },
+  "prepared_room": {
+    "standard_hud_goal": 1.0,
+    "refresh_action_position": 508,
+    "refresh_remote_slot": 89,
+    "escort_startup_refreshes": 1,
+    "hybrid_capture_refreshes": 0,
+    "hybrid_handoff_refreshes": 1
+  },
+  "live_score": {
+    "variable": 2499,
+    "stack": 174,
+    "remote": 98,
+    "initial": [0, 0],
+    "first_completion": [0, 1],
+    "second_completion": [0, 2]
+  },
+  "prepared_capture_placement": {
+    "reset_message": "0x02400000000007A0",
+    "outline_provider": "0x024000000000079F",
+    "outline_locked_variable": 10156,
+    "capture_seconds_variable": 12395,
+    "decay_seconds_variable": 12396
+  },
+  "prepared_point_reset": {
+    "cases": [
+      { "map": "0x0800000000000165", "mode": "0x0230000000000014", "point_count": 2 },
+      { "map": "0x08000000000000D4", "mode": "0x0230000000000016", "point_count": 1 }
+    ],
+    "shared_progress": 9866,
+    "shared_peak": 9900,
+    "shared_owner": 99,
+    "hud_progress": 0.0,
+    "peak": 0,
+    "owner": 0
+  },
+  "client_acceptance": "pending"
+}

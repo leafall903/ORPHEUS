@@ -1,0 +1,10 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-publication-query-v1",
+  "target_build": 104319,
+  "source": "Synthetic persistent providers with broadcast and scalar or list targets.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {"source": 512, "recipient": 513, "other": 514, "parameter": 25},
+  "expected": {"all": [1,2], "topic": [2], "directed": [1], "unmatched": []}
+}

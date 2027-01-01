@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-cart-progress",
+  "target_build": 104319,
+  "source": "Synthetic acceptance for the authored payload rail progress stack and acknowledged cart frames",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "placement_bindings": [
+    {
+      "map": "0x08000000000002C3",
+      "mode": "0x0230000000000015",
+      "placeable": 875,
+      "graph": 4645,
+      "overrides": { "12455": 2 }
+    },
+    {
+      "map": "0x08000000000000D4",
+      "mode": "0x0230000000000016",
+      "placeable": 655,
+      "graph": 4645,
+      "overrides": {
+        "12454": 1,
+        "12455": 2,
+        "1362": true,
+        "2102": 4.0,
+        "2118": 5.0,
+        "12586": { "$": "STU_357DABBB", "m_7D7C86A1": "0x0D600000000004C6" }
+      }
+    }
+  ],
+  "activation": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "overridden_minimum_section": 1,
+    "steps_ms": [0, 30000, 75016, 75032],
+    "stock_active": [false, false, true, false],
+    "out_of_range_active": [false, false, false, false],
+    "activation_stack": 34,
+    "clock_rate": 1,
+    "first_section_is_short": false,
+    "first_section_is_final": false
+  },
+  "expected": {
+    "first_sample": 0.0,
+    "shared_progress": 154,
+    "instance_rail_sample": 499,
+    "stack_state": 33,
+    "updates_within_section": true,
+    "retains_progress_at_checkpoint": true,
+    "reliable_retry_reuses_record": true,
+    "late_join_uses_current_sample": true
+  }
+}

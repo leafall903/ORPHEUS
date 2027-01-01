@@ -1,0 +1,72 @@
+name: Private self-hosted 104319 regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_t3b:
+        description: 'Run T3b CASC asset derivation, PE header_prefixes, locale-invariance, and crouch capsule checks'
+        required: false
+        type: boolean
+        default: true
+      run_fuzz_spatial:
+        description: 'Run headless T3a 32-hero spatial fuzzer after T3a regression'
+        required: false
+        type: boolean
+        default: false
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+jobs:
+  self-hosted-104319:
+    # Private runner holding a legal local 104319 install; never upload game assets or raw logs.
+    runs-on: [self-hosted, windows, orpheus-104319]
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+      - name: Verify local environment (paths redacted)
+        run: |
+          if (-not $env:ORPHEUS_GAME_DIR -or -not (Test-Path -LiteralPath $env:ORPHEUS_GAME_DIR)) {
+            throw "ORPHEUS_GAME_DIR must be configured on the self-hosted runner."
+          }
+          if (-not $env:ORPHEUS_RUNTIME_DIR -or -not (Test-Path -LiteralPath $env:ORPHEUS_RUNTIME_DIR)) {
+            throw "ORPHEUS_RUNTIME_DIR must be configured on the self-hosted runner."
+          }
+          Write-Host "Local 104319 directories verified (paths redacted)."
+      - name: Run T3b CASC derivation, locale-invariance, PE header_prefixes, and crouch capsule checks
+        if: ${{ inputs.run_t3b }}
+        run: |
+          $rawLog = "$env:RUNNER_TEMP/t3b-raw.log"
+          cargo +stable test --locked --release -p orpheus-assets --test live_104319 -- --ignored 2>&1 |
+            Out-File -FilePath $rawLog -Encoding UTF8
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $rawLog | ForEach-Object {
+            $_.Replace($env:ORPHEUS_GAME_DIR, '<GAME_DIR>').Replace($env:ORPHEUS_RUNTIME_DIR, '<RUNTIME_DIR>')
+          }
+          if ($code -ne 0) { exit $code }
+      - name: Run T3a full 104319 runtime regression (redacted)
+        run: |
+          $rawLog = "$env:RUNNER_TEMP/t3a-raw.log"
+          cargo +stable xtask test t3a 2>&1 | Out-File -FilePath $rawLog -Encoding UTF8
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $rawLog | ForEach-Object {
+            $_.Replace($env:ORPHEUS_GAME_DIR, '<GAME_DIR>').Replace($env:ORPHEUS_RUNTIME_DIR, '<RUNTIME_DIR>')
+          }
+          if ($code -ne 0) { exit $code }
+      - name: Run optional headless T3a 32-hero spatial fuzzer (redacted)
+        if: ${{ inputs.run_fuzz_spatial }}
+        run: |
+          $rawLog = "$env:RUNNER_TEMP/fuzz-spatial-raw.log"
+          cargo +stable xtask fuzz-spatial --out "$env:RUNNER_TEMP/fuzz-spatial" 2>&1 |
+            Out-File -FilePath $rawLog -Encoding UTF8
+          $code = $LASTEXITCODE
+          Get-Content -LiteralPath $rawLog | ForEach-Object {
+            $_.Replace($env:ORPHEUS_GAME_DIR, '<GAME_DIR>').Replace($env:ORPHEUS_RUNTIME_DIR, '<RUNTIME_DIR>')
+          }
+          if ($code -ne 0) { exit $code }

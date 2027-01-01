@@ -1,0 +1,23 @@
+[package]
+name = "orpheus-wire"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+description = "Protocol codecs, framing and command parsing for ORPHEUS"
+
+[lints]
+workspace = true
+
+[dependencies]
+aes-gcm = { version = "0.10.3", default-features = false, features = ["aes", "alloc"] }
+getrandom = "0.3"
+hmac = "0.12"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+
+[dev-dependencies]
+orpheus-macro = { path = "../macro" }
+sha2 = "0.10"

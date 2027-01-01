@@ -1,0 +1,36 @@
+{
+  "contract": "control-live-roster",
+  "version": 1,
+  "scope": "Fixed Nepal C recapture through the prepared room's ECS roster",
+  "input": {
+    "map": "0x08000000000004B7",
+    "fixed_stage": 2,
+    "inactive_stage": 0,
+    "capture_scale": 2.0,
+    "score_scale": 5.0,
+    "opening": [0.0, 30.0, 60.0, 90.0]
+  },
+  "steps": [
+    {"time": 90.0, "inside": [false, true]},
+    {"time": 91.0, "inside": [false, true]},
+    {"time": 94.0, "inside": [false, true], "owner": 1},
+    {"time": 116.9, "inside": [true, true]},
+    {"time": 117.8, "inside": [true, true], "overtime": true},
+    {"time": 118.0, "inside": [true, false]},
+    {"time": 122.0, "inside": [true, false], "owner": 0, "stored_scores": [1]},
+    {"time": 122.1, "inside": [true, false], "overtime": false},
+    {"time": 144.8, "inside": [true, true]},
+    {"time": 145.8, "inside": [true, true], "overtime": true},
+    {"time": 146.0, "inside": [false, true]},
+    {"time": 150.0, "inside": [false, true], "owner": 1, "overtime": true, "stored_scores": [0, 1], "late_owner": 1},
+    {"time": 155.0, "inside": [false, true], "overtime": true},
+    {"time": 155.1, "inside": [false, true], "winner": 1}
+  ],
+  "expected": {
+    "owner_publication": {"variable": 4914, "publisher_state": 156},
+    "score_hud": {"publisher_states": [153, 157, 168, 169], "initial_wins": [0, 0]},
+    "stored_overtime_score": 99.99,
+    "hud_overtime_progress": 0.99,
+    "hud_goal": 1
+  }
+}

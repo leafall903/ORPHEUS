@@ -1,0 +1,1184 @@
+//! Voice stimulus host and StateScript expression evaluation context.
+
+use std::collections::BTreeMap;
+
+use serde_json::Value as Json;
+
+use crate::{
+    script_expr::{self, Context, EntityRelation, OnFire, StackPriority, Variable},
+    script_graph::{GraphStore, Node},
+    script_runtime::PoolKind,
+    script_wire::{Value, Variables},
+};
+
+use super::{
+    machine::{Event, Machine, ObservedSample, StateKey, VarKey},
+    shapes::{field, source_key},
+    types::{InitFault, Issue, StateKind},
+    vm::Vm,
+    world::{HealthTargetFacts, Site, World},
+};
+
+pub(super) enum VoiceFault {
+    Service(&'static str),
+    Reported,
+    Init(InitFault),
+}
+
+pub(super) struct VoiceHost<'a, 'g, 'w, 'm> {
+    pub(super) vm: &'a mut Vm<'g, 'w, 'm>,
+    pub(super) key: StateKey,
+    pub(super) node: &'a Node,
+}
+
+/// Fold active `KNOCKBACK_SCALE` (slot 26) modifiers from the VM's live modifier table.
+/// Mirrors `orpheus_physics::mover_modifiers::knockback_scale_for`.
+fn active_knockback_scale(
+    modifiers: &BTreeMap<crate::script_modifiers::ModifierKey, crate::script_modifiers::Modifier>,
+) -> Option<f64> {
+    const KNOCKBACK_SCALE_SLOT: u8 = 26;
+    let mut entries: Vec<_> = modifiers
+        .values()
+        .copied()
+        .filter(|m| m.index == KNOCKBACK_SCALE_SLOT)
+        .collect();
+    if entries.is_empty() {
+        return None;
+    }
+    entries.sort_by(|left, right| {
+        if left.priority == right.priority {
+            std::cmp::Ordering::Equal
+        } else {
+            left.priority.total_cmp(&right.priority)
+        }
+    });
+    let scale = entries
+        .into_iter()
+        .fold(1.0, |value, modifier| match modifier.operation {
+            crate::script_modifiers::Operation::Add => value + modifier.value,
+            crate::script_modifiers::Operation::Multiply => value * modifier.value,
+            crate::script_modifiers::Operation::Set => modifier.value,
+            crate::script_modifiers::Operation::Minimum => value.min(modifier.value),
+            crate::script_modifiers::Operation::Maximum => value.max(modifier.value),
+        });
+    Some(scale.max(0.0))
+}
+
+impl VoiceHost<'_, '_, '_, '_> {
+    fn check(&mut self) -> Result<Site, VoiceFault> {
+        self.vm
+            .spend("voice service callback")
+            .map_err(VoiceFault::Init)?;
+        if !self
+            .vm
+            .state(self.key)
+            .is_some_and(|state| state.active && !state.ending)
+        {
+            return Err(VoiceFault::Service("voice stimulus owner retired"));
+        }
+        Ok(self.vm.site(self.key.instance, self.node))
+    }
+}
+
+impl crate::script_voice::Host for VoiceHost<'_, '_, '_, '_> {
+    type Error = VoiceFault;
+    fn context(&mut self) -> Result<bool, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_context(site))
+            .ok_or(VoiceFault::Service("voice stimulus context"))
+    }
+    fn manager(&mut self) -> Result<bool, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_manager(site))
+            .ok_or(VoiceFault::Service("voice manager lookup"))
+    }
+    fn clock(&mut self) -> Result<f64, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_clock(site, self.vm.machine.now_ms))
+            .ok_or(VoiceFault::Service("voice global clock"))
+    }
+    fn scalar(&mut self, field_name: &'static str, initial: Value) -> Result<Value, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .evaluate_selected_at(
+                site,
+                field(&self.node.fields, field_name),
+                Some(self.key),
+                initial,
+                true,
+            )
+            .ok_or(VoiceFault::Reported)
+    }
+    fn load(&mut self, guid: u64) -> Result<Option<crate::script_voice::Stimulus>, VoiceFault> {
+        let site = self.check()?;
+        let stimulus = self
+            .vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_stimulus(site, guid))
+            .ok_or(VoiceFault::Service("voice stimulus resource"))?;
+        if stimulus.is_some_and(|stimulus| stimulus.guid != guid) {
+            return Err(VoiceFault::Service("voice stimulus resource"));
+        }
+        Ok(stimulus)
+    }
+    fn allow(&mut self, stimulus: crate::script_voice::Stimulus) -> Result<bool, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_allow(site, stimulus))
+            .ok_or(VoiceFault::Service("voice stimulus permission"))
+    }
+    fn targets(&mut self) -> Result<Vec<u32>, VoiceFault> {
+        self.check()?;
+        let values = self
+            .vm
+            .assignment_group(
+                self.key.instance,
+                self.node,
+                field(&self.node.fields, "m_targets"),
+            )
+            .map_err(VoiceFault::Init)?
+            .ok_or(VoiceFault::Reported)?;
+        let mut targets = Vec::new();
+        let Value::Array(values) = values else {
+            return Err(VoiceFault::Service("voice target iterator"));
+        };
+        for value in values {
+            self.vm
+                .spend("voice target candidate")
+                .map_err(VoiceFault::Init)?;
+            if let Value::Entity(entity) = value {
+                if script_expr::valid_entity(entity) && !targets.contains(&entity) {
+                    targets.push(entity);
+                }
+            }
+        }
+        Ok(targets)
+    }
+    fn submit(
+        &mut self,
+        stimulus: crate::script_voice::Stimulus,
+        targets: &[u32],
+    ) -> Result<u32, VoiceFault> {
+        let site = self.check()?;
+        let actor = if self
+            .vm
+            .world
+            .presentation()
+            .is_some_and(|__w| __w.voice_actor_required(site, stimulus))
+        {
+            Some(
+                self.vm
+                    .evaluate(
+                        self.key.instance,
+                        self.node,
+                        field(
+                            &self.node.fields,
+                            crate::schema::fields::PVE_VOICE_CONDITION,
+                        ),
+                        None,
+                    )
+                    .ok_or(VoiceFault::Reported)?,
+            )
+        } else {
+            None
+        };
+        self.vm
+            .world
+            .presentation_mut()
+            .map_or(Err("capability unavailable"), |__w| {
+                __w.voice_submit(site, stimulus, targets, actor.as_ref())
+            })
+            .map_err(VoiceFault::Service)?
+            .ok_or(VoiceFault::Service("voice stimulus submission"))
+    }
+    fn duration(&mut self, handle: u32, guid: u64, mode: bool) -> Result<f64, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_duration(site, handle, guid, mode))
+            .ok_or(VoiceFault::Service("voice duration status"))
+    }
+    fn part(&mut self, number: u16) -> Result<f64, VoiceFault> {
+        let site = self.check()?;
+        self.vm
+            .world
+            .presentation_mut()
+            .and_then(|__w| __w.voice_part(site, number))
+            .ok_or(VoiceFault::Service("voice next part"))
+    }
+}
+
+impl Vm<'_, '_, '_> {
+    pub(super) fn fail_voice_states(&mut self) {
+        let keys = self
+            .machine
+            .snapshot
+            .instances
+            .iter()
+            .flat_map(|(&instance, state)| {
+                state.states.iter().filter_map(move |(&raw, state)| {
+                    (state.kind == StateKind::VoiceStimulus).then_some(StateKey { instance, raw })
+                })
+            })
+            .collect::<Vec<_>>();
+        for key in keys {
+            let node = self
+                .graph(key.instance)
+                .state(usize::from(key.raw))
+                .expect("voice state");
+            {
+                let __arg0 = self.site(key.instance, node);
+                self.world
+                    .presentation_mut()
+                    .and_then(|__w| __w.voice_context(__arg0))
+            };
+            self.machine
+                .queues
+                .retain(key.instance, |_, event| event.state() != Some(key.raw));
+            if let Some(state) = self.state_mut(key) {
+                state.active = false;
+                state.ending = false;
+            }
+        }
+        self.machine.voice_poll.clear();
+    }
+
+    pub(super) fn voice_fault(
+        &mut self,
+        key: StateKey,
+        error: VoiceFault,
+    ) -> Result<(), InitFault> {
+        self.fail_voice_states();
+        match error {
+            VoiceFault::Init(error) => return Err(error),
+            VoiceFault::Reported => (),
+            VoiceFault::Service(service) => {
+                let node = self
+                    .graph(key.instance)
+                    .state(usize::from(key.raw))
+                    .expect("voice state");
+                self.report(
+                    self.site(key.instance, node),
+                    Issue::UnsupportedField(service),
+                );
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn begin_voice(&mut self, key: StateKey, node: &Node) -> Result<bool, InitFault> {
+        let result = crate::script_voice::begin(&mut VoiceHost {
+            vm: self,
+            key,
+            node,
+        });
+        match result {
+            Ok(Some(voice)) => {
+                self.state_mut(key).expect("active voice state").voice = Some(Box::new(voice));
+                self.machine.voice_poll.push(key);
+            }
+            Ok(None) => (),
+            Err(error) => {
+                self.voice_fault(key, error)?;
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
+    pub(super) fn poll_voice(&mut self) -> Result<(), InitFault> {
+        let registry = self.machine.voice_poll.clone();
+        for &key in &registry {
+            self.spend("voice stimulus poll")?;
+            let node = self
+                .graph(key.instance)
+                .state(usize::from(key.raw))
+                .expect("registered voice state");
+            let Some(mut voice) = self
+                .state(key)
+                .filter(|state| state.active && !state.ending)
+                .and_then(|state| state.voice.as_deref())
+                .copied()
+            else {
+                self.report(
+                    self.site(key.instance, node),
+                    Issue::UnsupportedField("voice stimulus uninitialized poll"),
+                );
+                continue;
+            };
+            let result = crate::script_voice::poll(
+                &mut voice,
+                &mut VoiceHost {
+                    vm: self,
+                    key,
+                    node,
+                },
+            );
+            if let Some(state) = self.state_mut(key) {
+                *state.voice.as_deref_mut().expect("registered voice cache") = voice;
+            }
+            match result {
+                Ok(actions) => {
+                    for action in actions {
+                        match action {
+                            crate::script_voice::Action::Timer(parameter) => self.post_after(
+                                key.instance,
+                                0,
+                                Event::Timer(key.raw, u16::from(parameter)),
+                            )?,
+                            crate::script_voice::Action::Finish => {
+                                self.post(key.instance, Event::Finish(key.raw))?
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    self.voice_fault(key, error)?;
+                    return Ok(());
+                }
+            }
+            if registry != self.machine.voice_poll {
+                self.voice_fault(key, VoiceFault::Service("voice poll registry mutation"))?;
+                break;
+            }
+        }
+        Ok(())
+    }
+
+    pub(super) fn voice_timer(
+        &mut self,
+        key: StateKey,
+        node: &Node,
+        parameter: u16,
+    ) -> Result<(), InitFault> {
+        use crate::script_voice::Host;
+        match (VoiceHost {
+            vm: self,
+            key,
+            node,
+        })
+        .context()
+        {
+            Ok(false) => return Ok(()),
+            Ok(true) => (),
+            Err(error) => return self.voice_fault(key, error),
+        }
+        if parameter == 1 {
+            let output = field(&node.fields, crate::schema::fields::PVE_VOICE_FILTER);
+            if !output.is_null() {
+                let Ok(Some(output)) = script_expr::dynamic(output) else {
+                    return self.voice_fault(key, VoiceFault::Service("voice duration output"));
+                };
+                if output.id != 0 {
+                    let duration = self
+                        .state(key)
+                        .and_then(|state| state.voice.as_deref())
+                        .map_or(Value::Null, |voice| Value::Float(voice.duration));
+                    self.write(source_key(key.instance, output), duration)?;
+                }
+            }
+        }
+        if matches!(parameter, 1 | 2) {
+            self.follow(key.instance, node, "m_onFinishedPlug", Some(key), 0)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn notify_voice_failure(&mut self, key: StateKey) -> Result<bool, InitFault> {
+        if !self.machine.voice_poll.contains(&key)
+            || !self
+                .state(key)
+                .is_some_and(|state| state.active && !state.ending)
+        {
+            return Ok(false);
+        }
+        let node = self
+            .graph(key.instance)
+            .state(usize::from(key.raw))
+            .expect("registered voice state");
+        self.follow(
+            key.instance,
+            node,
+            crate::schema::fields::VOICE_FIELD_F96FC964,
+            Some(key),
+            0,
+        )?;
+        Ok(true)
+    }
+}
+
+pub(super) struct InstanceContext<'a> {
+    pub(super) machine: &'a Machine,
+    pub(super) graphs: &'a GraphStore,
+    pub(super) world: &'a mut dyn World,
+    pub(super) site: Site,
+    pub(super) reads: Vec<VarKey>,
+    pub(super) priority_reads: Vec<VarKey>,
+    pub(super) foreign_reads: Vec<(u32, u32)>,
+    pub(super) parameters: Option<&'a Variables>,
+    pub(super) cycle_candidate: Option<i64>,
+    pub(super) health_target_facts: Option<&'a HealthTargetFacts>,
+    pub(super) observed_sample: Option<&'a ObservedSample>,
+    pub(super) settled_damage: bool,
+    pub(super) watcher: Option<StateKey>,
+    pub(super) read_native: bool,
+    pub(super) read_clock: bool,
+    pub(super) untrusted_native: bool,
+    pub(super) tolerated_configs: Vec<String>,
+}
+
+/// The reference's TRUSTED_NATIVES (driver.py): config classes whose server
+/// answer is the owner client's own for a human player's body. A polled
+/// switch that reads any other native is kept off the owner stream.
+pub(super) const CLIENT_AGREED_NATIVES: [&str; 9] = [
+    crate::schema::classes::NATIVE_ENTITY_STATE_QUERY,
+    crate::schema::classes::NATIVE_ABILITY_STATE,
+    crate::schema::classes::NATIVE_ENTITY_TEAM,
+    crate::schema::classes::NATIVE_ACTOR_STATUS,
+    crate::schema::classes::NATIVE_ANCHOR_QUERY,
+    crate::schema::classes::ENTITY_TAG_METADATA,
+    crate::schema::classes::NATIVE_ACTOR_HEALTH_RATIO,
+    crate::schema::classes::NATIVE_PLAYER_METADATA,
+    crate::schema::classes::NATIVE_MATCH_FLAG,
+];
+
+impl InstanceContext<'_> {
+    fn immediate_health_target(&self) -> Option<&HealthTargetFacts> {
+        self.health_target_facts.filter(|_| self.watcher.is_none())
+    }
+
+    fn settled_target(&self, entity: u32) -> Option<&HealthTargetFacts> {
+        self.immediate_health_target()
+            .filter(|facts| entity != self.site.entity && facts.target == entity)
+    }
+
+    pub(super) fn read(&mut self, key: VarKey) -> Value {
+        if !self.reads.contains(&key) {
+            self.reads.push(key);
+        }
+        let below = self.watcher.filter(|watcher| {
+            self.machine
+                .snapshot
+                .instances
+                .get(&watcher.instance)
+                .and_then(|instance| instance.states.get(&watcher.raw))
+                .is_some_and(|state| {
+                    matches!(state.kind, StateKind::Stack { .. })
+                        && state.linked_variable == Some(key)
+                })
+        });
+        let sampled_base = self
+            .observed_sample
+            .and_then(|sample| sample.input.as_ref())
+            .filter(|(output, _)| *output == key)
+            .map(|(_, value)| value);
+        let (value, read_clock) =
+            self.machine
+                .value_with_clock_dependency(key, below, sampled_base);
+        self.read_clock |= read_clock;
+        value
+    }
+}
+
+impl Context for InstanceContext<'_> {
+    fn viewer_team(&mut self) -> Option<i8> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.viewer_team(__arg0))
+        }
+    }
+
+    fn strict(&self) -> bool {
+        self.machine.strict
+    }
+
+    fn note_tolerated_config(&mut self, class: &str) {
+        if !self.tolerated_configs.iter().any(|seen| seen == class) {
+            self.tolerated_configs.push(class.to_owned());
+        }
+    }
+
+    fn asset_has_category(&mut self, asset: u64, kind: u64, id: u64) -> Option<bool> {
+        self.graphs.asset_has_category(asset, kind, id)
+    }
+
+    fn equipped_cosmetic(
+        &mut self,
+        entity: u32,
+        slot: usize,
+        cosmetic: crate::script_expr::EquippedCosmetic,
+    ) -> Option<u64> {
+        self.world
+            .presentation()
+            .and_then(|__w| __w.equipped_cosmetic(entity, slot, cosmetic))
+    }
+
+    fn asset_texture(&mut self, action: u64) -> Option<u64> {
+        self.graphs.asset_texture(action)
+    }
+
+    fn variable(&mut self, variable: Variable) -> Value {
+        self.read(source_key(self.site.instance, variable))
+    }
+
+    fn parent_variable(&mut self, levels: u8, variable: Variable) -> Value {
+        let mut id = self.site.instance;
+        for _ in 0..levels {
+            let Some((parent, _)) = self.machine.snapshot.instances[&id].parent else {
+                return Value::Null;
+            };
+            id = parent;
+        }
+        self.read(source_key(id, variable))
+    }
+
+    fn parent_entity(&mut self, _levels: u8) -> Value {
+        self.owner()
+    }
+
+    fn parameter(&mut self, id: u32) -> Value {
+        if let Some(candidate) = self.cycle_candidate {
+            return Value::Integer(candidate);
+        }
+        self.parameters
+            .and_then(|parameters| parameters.get(&id))
+            .cloned()
+            .unwrap_or(Value::Null)
+    }
+
+    fn owner(&mut self) -> Value {
+        Value::Entity(self.site.entity)
+    }
+
+    fn entity_member(&mut self, entity: u32, id: u32) -> Option<Value> {
+        if entity == self.site.entity {
+            Some(self.read(VarKey::Entity(id)))
+        } else {
+            self.read_native = true;
+            if let Some(facts) = self.settled_target(entity) {
+                return facts.script_state.read(id);
+            }
+            if !self.foreign_reads.contains(&(entity, id)) {
+                self.foreign_reads.push((entity, id));
+            }
+            self.world.entity_variable(entity, id)
+        }
+    }
+
+    fn ruleset(&mut self, id: u32) -> Value {
+        match self.read(VarKey::Entity(id)) {
+            Value::Null => self
+                .world
+                .entities_mut()
+                .and_then(|__w| __w.ruleset(id))
+                .unwrap_or(Value::Integer(0)),
+            value => value,
+        }
+    }
+
+    fn optional_ruleset(&mut self, id: u32) -> Option<Value> {
+        match self.read(VarKey::Entity(id)) {
+            Value::Null => self
+                .world
+                .entities_mut()
+                .and_then(|__w| __w.ruleset(id))
+                .filter(|value| *value != Value::Null),
+            value => Some(value),
+        }
+    }
+
+    fn ruleset_present(&mut self, id: u32) -> Option<bool> {
+        if !matches!(self.read(VarKey::Entity(id)), Value::Null) {
+            return Some(true);
+        }
+        self.read_native = true;
+        self.world
+            .entities()
+            .and_then(|__w| __w.ruleset_present(id))
+    }
+
+    fn entity_ruleset(&mut self, entity: u32, id: u32) -> Option<Value> {
+        self.world
+            .entities_mut()
+            .and_then(|__w| __w.entity_ruleset(entity, id))
+    }
+
+    fn position(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.world.position(entity)
+    }
+    fn entity_velocity(&mut self, entity: u32) -> script_expr::VelocityQuery {
+        self.read_native = true;
+        self.world
+            .movement()
+            .map_or(script_expr::VelocityQuery::Unavailable, |__w| {
+                __w.entity_velocity(entity)
+            })
+    }
+    fn body_angle(&mut self, entity: u32, axis: script_expr::BodyAngle) -> script_expr::AngleQuery {
+        self.read_native = true;
+        self.world
+            .movement()
+            .map_or(script_expr::AngleQuery::Unavailable, |__w| {
+                __w.body_angle(entity, axis)
+            })
+    }
+
+    fn entity_exists(&mut self, entity: u32) -> Option<bool> {
+        if self.settled_target(entity).is_some() {
+            return Some(true);
+        }
+        self.read_native = true;
+        self.world
+            .entities()
+            .and_then(|__w| __w.entity_exists(entity))
+    }
+
+    fn known_position(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .movement()
+            .and_then(|__w| __w.known_position(entity))
+    }
+
+    fn forward(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.world.movement().and_then(|__w| __w.forward(entity))
+    }
+
+    fn pitch(&mut self, entity: u32) -> Option<f64> {
+        self.world.movement().and_then(|__w| __w.pitch(entity))
+    }
+
+    fn authored_position(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .movement_mut()
+            .and_then(|__w| __w.authored_position(entity))
+            .or_else(|| self.world.position(entity))
+    }
+
+    fn body_hardpoint_position(&mut self, entity: u32, hardpoint: u64) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.placement_hardpoint_position(entity, hardpoint))
+    }
+
+    fn point_in_placement_area(&mut self, area: u32, point: [f64; 3]) -> Option<bool> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.point_in_placement_area(area, point))
+    }
+
+    fn authored_forward(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .movement()
+            .and_then(|__w| __w.authored_forward(entity))
+    }
+
+    fn body_eye_position(&mut self, entity: u32) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.body_eye_position(entity))
+    }
+
+    fn body_hardpoint_frame(&mut self, entity: u32, hardpoint: u64) -> Option<[f64; 16]> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.body_hardpoint_frame(entity, hardpoint))
+    }
+
+    fn body_hardpoint_fallback_position(
+        &mut self,
+        entity: u32,
+        hardpoint: u64,
+    ) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.body_hardpoint_fallback_position(entity, hardpoint))
+    }
+
+    fn body_bone_point(&mut self, entity: u32, bone: u64, local: [f64; 3]) -> Option<[f64; 3]> {
+        self.read_native = true;
+        self.world
+            .spatial_mut()
+            .and_then(|__w| __w.body_bone_point(entity, bone, local))
+    }
+
+    fn body_has_hardpoint(&mut self, entity: u32, hardpoint: u64) -> Option<bool> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .spatial()
+                .and_then(|__w| __w.body_has_hardpoint(__arg0, entity, hardpoint))
+        }
+    }
+
+    fn body_active(&mut self) -> Option<bool> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.body_active(__arg0))
+        }
+    }
+
+    fn spatial_candidates(&mut self) -> Option<&[script_expr::SpatialCandidate]> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.spatial_candidates())
+    }
+
+    fn room_entities(&mut self) -> Option<&BTreeMap<u32, script_expr::RoomEntityFacts>> {
+        self.read_native = true;
+        self.world.entities().and_then(|__w| __w.room_entities())
+    }
+
+    fn settled_health_target(&self, entity: u32) -> Option<&HealthTargetFacts> {
+        self.settled_target(entity)
+    }
+
+    fn spatial_line_clear(&mut self, origin: [f64; 3], target: [f64; 3]) -> Option<bool> {
+        self.read_native = true;
+        self.world
+            .spatial()
+            .and_then(|__w| __w.spatial_line_clear(origin, target))
+    }
+
+    fn spatial_ray_cast(
+        &mut self,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        max_distance: f64,
+    ) -> Option<Option<script_expr::SpatialRayHit>> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            let __arg1 = self.machine.frame;
+            self.world.spatial().and_then(|__w| {
+                __w.spatial_ray_cast(__arg0, __arg1, origin, direction, max_distance)
+            })
+        }
+    }
+
+    fn spatial_actor_ray_cast(
+        &mut self,
+        origin: [f64; 3],
+        direction: [f64; 3],
+        max_distance: f64,
+        targets: &[u32],
+    ) -> Option<Option<script_expr::SpatialActorRayHit>> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            let __arg1 = self.machine.frame;
+            self.world.spatial().and_then(|__w| {
+                __w.spatial_actor_ray_cast(__arg0, __arg1, origin, direction, max_distance, targets)
+            })
+        }
+    }
+
+    fn combat_targets(&mut self, config: &Json) -> Option<Vec<u32>> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .and_then(|__w| __w.combat_targets(__arg0, config))
+        }
+    }
+    fn live_tag_targets(&mut self, tag: u64) -> Option<Vec<u32>> {
+        let targets = {
+            let __arg0 = self.site;
+            self.world
+                .spatial()
+                .and_then(|__w| __w.live_tag_targets(__arg0, tag))
+        }?;
+        self.read_native = true;
+        Some(targets)
+    }
+
+    fn static_target(&mut self, tag: u64) -> Option<u32> {
+        self.world.spatial().and_then(|__w| __w.static_target(tag))
+    }
+
+    fn random_u64(&mut self) -> Option<u64> {
+        Some(self.machine.random_u64())
+    }
+
+    fn fixed_random_index(&mut self) -> Option<i64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.fixed_random_index(__arg0))
+        }
+    }
+
+    fn fixed_random(&mut self, index: i64, low: i32, high: i32) -> Option<i32> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.fixed_random(__arg0, index, low, high))
+        }
+    }
+
+    fn body_scale(&mut self, entity: u32) -> Option<f64> {
+        self.read_native = true;
+        let scale_override = if entity == self.site.entity {
+            self.read(VarKey::Entity(31_210))
+        } else {
+            Value::Null
+        };
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.body_scale(__arg0, entity, &scale_override))
+        }
+    }
+
+    fn body_health(&mut self, entity: u32, kind: Option<PoolKind>, maximum: bool) -> Option<f64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .and_then(|__w| __w.entity_health(__arg0, entity, kind, maximum))
+        }
+    }
+
+    fn temporary_shield_current(&mut self, identifier: u64) -> Option<f64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .and_then(|__w| __w.temporary_shield_current(__arg0, identifier))
+        }
+    }
+
+    fn temporary_armour_current(&mut self, identifier: u64) -> Option<f64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .and_then(|__w| __w.temporary_armour_current(__arg0, identifier))
+        }
+    }
+
+    fn total_health(&mut self, entity: u32) -> script_expr::HealthQuery {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .map_or(script_expr::HealthQuery::Unavailable, |__w| {
+                    __w.total_health(__arg0, entity)
+                })
+        }
+    }
+    fn body_display_name(&mut self, entity: u32) -> Option<String> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.body_display_name(__arg0, entity))
+        }
+    }
+
+    fn entity_team(&mut self, entity: u32) -> Option<i8> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.entity_team(__arg0, entity))
+        }
+    }
+
+    fn entity_hero(&mut self, entity: u32) -> Option<u64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.entity_hero(__arg0, entity))
+        }
+    }
+
+    fn hero_gameplay_entity(&mut self, hero: u64) -> Option<u64> {
+        self.graphs.hero_gameplay_entity(hero)
+    }
+
+    fn hero_definition(&mut self, hero: u64) -> Option<u64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.hero_definition(__arg0, hero))
+        }
+        .or_else(|| self.graphs.hero_gameplay_entity(hero))
+    }
+
+    fn entity_knockback_scale(&mut self, entity: u32) -> f64 {
+        self.read_native = true;
+        if entity == self.site.entity {
+            if let Some(scale) = active_knockback_scale(&self.machine.movement_modifiers) {
+                return scale;
+            }
+        }
+        {
+            let __arg0 = self.site;
+            self.world
+                .combat()
+                .map_or(0.0, |__w| __w.entity_knockback_scale(__arg0, entity))
+        }
+    }
+    fn entity_definition(&mut self, entity: u32) -> Option<u64> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.entity_definition(__arg0, entity))
+        }
+    }
+
+    fn engine_setting(&mut self, key: u32) -> script_expr::EngineSetting {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .map_or(script_expr::EngineSetting::Unavailable, |__w| {
+                    __w.engine_setting(__arg0, key)
+                })
+        }
+    }
+
+    fn native(&mut self, config: &Json) -> Option<Value> {
+        self.read_native = true;
+        if script_expr::native_shape(config, crate::schema::classes::NATIVE_ABILITY_LANDING, None)
+            && {
+                let __arg0 = self.site;
+                self.world
+                    .entities()
+                    .and_then(|__w| __w.local_command_present(__arg0))
+            } == Some(false)
+        {
+            return Some(Value::Bool(false));
+        }
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.native(__arg0, config))
+        }
+    }
+
+    fn native_uses_initial(&mut self, config: &Json) -> bool {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .is_some_and(|__w| __w.native_uses_initial(__arg0, config))
+        }
+    }
+
+    fn watches_natives(&self) -> bool {
+        self.watcher.is_some()
+    }
+
+    fn reference_native(&mut self, class: &str) {
+        if !CLIENT_AGREED_NATIVES.contains(&class) {
+            self.untrusted_native = true;
+        }
+    }
+
+    fn has_target_tag(&mut self, entity: u32, tag: u64) -> Option<bool> {
+        self.read_native = true;
+        match self.settled_target(entity) {
+            Some(facts) => facts.tags.presence(tag),
+            None => {
+                let __arg0 = self.site;
+                self.world
+                    .entities()
+                    .and_then(|__w| __w.has_target_tag(__arg0, entity, tag))
+            }
+        }
+    }
+
+    fn scene_filter_policy(&mut self, filter: &Json) -> Option<script_expr::SceneFilterPolicy> {
+        self.read_native = true;
+        match self
+            .immediate_health_target()
+            .filter(|_| self.settled_damage)
+        {
+            Some(facts) => self
+                .world
+                .entities()
+                .and_then(|__w| __w.settled_scene_filter_policy(self.site, filter, facts)),
+            None => {
+                let __arg0 = self.site;
+                self.world
+                    .entities()
+                    .and_then(|__w| __w.scene_filter_policy(__arg0, filter))
+            }
+        }
+    }
+    fn entity_filter_flags(&mut self, entity: u32) -> Option<u64> {
+        self.read_native = true;
+        match self.settled_target(entity) {
+            Some(facts) => facts.filter_flags,
+            None => {
+                let __arg0 = self.site;
+                self.world
+                    .entities()
+                    .and_then(|__w| __w.entity_filter_flags(__arg0, entity))
+            }
+        }
+    }
+    fn entities_hostile(&mut self, source: u32, target: u32, option: bool) -> Option<bool> {
+        self.read_native = true;
+        match self
+            .immediate_health_target()
+            .filter(|facts| self.settled_damage && facts.target == target)
+        {
+            Some(facts) => self
+                .world
+                .entities()
+                .and_then(|__w| __w.settled_entities_hostile(self.site, source, facts, option)),
+            None => self
+                .world
+                .entities()
+                .and_then(|__w| __w.entities_hostile(self.site, source, target, option)),
+        }
+    }
+
+    fn entities_friendly(&mut self, source: u32, target: u32, option: bool) -> Option<bool> {
+        self.read_native = true;
+        match self
+            .immediate_health_target()
+            .filter(|facts| self.settled_damage && facts.target == target)
+        {
+            Some(facts) => self
+                .world
+                .entities()
+                .and_then(|__w| __w.settled_entities_friendly(self.site, source, facts, option)),
+            None => self
+                .world
+                .entities()
+                .and_then(|__w| __w.entities_friendly(self.site, source, target, option)),
+        }
+    }
+
+    fn body_on_fire(&mut self, entity: u32) -> Option<OnFire> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.body_on_fire(__arg0, entity))
+        }
+    }
+
+    fn has_loaded_players(&mut self) -> Option<bool> {
+        self.read_native = true;
+        self.world
+            .entities()
+            .and_then(|__w| __w.has_loaded_players())
+    }
+
+    fn team_slots(&mut self, team: u8) -> Option<(usize, usize)> {
+        self.read_native = true;
+        self.world.entities().and_then(|__w| __w.team_slots(team))
+    }
+
+    fn team_members(&mut self, team: u8) -> Option<u32> {
+        self.read_native = true;
+        self.world.entities().and_then(|__w| __w.team_members(team))
+    }
+
+    fn entity_component92(&mut self, entity: u32) -> Option<bool> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities()
+                .and_then(|__w| __w.entity_component92(__arg0, entity))
+        }
+    }
+
+    fn button_held(&mut self, entity: u32, button: u8) -> Option<bool> {
+        self.read_native = true;
+        if entity == self.site.entity {
+            Some(
+                !self.machine.control_blocked
+                    && self.machine.button_blocks[usize::from(button)] == 0
+                    && self.machine.held_buttons.contains(&button),
+            )
+        } else {
+            Some(false)
+        }
+    }
+
+    fn related_entity(&mut self, relation: EntityRelation, entity: u32) -> Option<u32> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.related_entity(__arg0, relation, entity))
+        }
+    }
+
+    fn linked_entity(&mut self, entity: u32, slot: u32) -> Option<u32> {
+        self.read_native = true;
+        {
+            let __arg0 = self.site;
+            self.world
+                .entities_mut()
+                .and_then(|__w| __w.linked_entity(__arg0, entity, slot))
+        }
+    }
+
+    fn would_stack_to_top(&mut self, variable: Variable, priority: StackPriority) -> Option<bool> {
+        let key = source_key(self.site.instance, variable);
+        self.read(key);
+        if !self.priority_reads.contains(&key) {
+            self.priority_reads.push(key);
+        }
+        Some(self.machine.allows_stack(key, priority, None))
+    }
+}

@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "build": "1.74.0.0.104319",
+  "map": "0x08000000000002C3",
+  "mode": "0x0230000000000015",
+  "sender": {
+    "graph": "0x0580000000001225",
+    "retreat_state": 6,
+    "wait_state": 32,
+    "wait_ms": 8000,
+    "message": "0x024000000000012A"
+  },
+  "receiver": {
+    "graph": "0x0580000000000C8E",
+    "wait_state": 49,
+    "max_wait_ms": 1000,
+    "criterion": "0x0D8000000000061F"
+  }
+}

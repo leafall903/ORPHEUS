@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "case_id": "script-rigid-sphere-definition-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "input": {
+    "model": 936748722493100545,
+    "contact_set": 81064793292706561,
+    "root_hardpoint": 990791918021546241,
+    "parented_hardpoint": 990791918021546242,
+    "center": [0.25, 0.5, 0.0],
+    "radius": 1.25,
+    "root_position": [0.0, 0.25, 0.0],
+    "holder_override": 0.75
+  },
+  "expected_mask": 8159,
+  "cases": [
+    {"name": "authored sphere", "result": "sphere", "model_reads": 1},
+    {"name": "rigid model plus another model", "second_model": "decorative", "result": "sphere", "model_reads": 1},
+    {"name": "two rigid models", "second_model": "rigid", "result": "absent", "model_reads": 0},
+    {"name": "no authored contact set", "contact": false, "result": "sphere", "model_reads": 1},
+    {"name": "legacy record", "rigid": "absent", "result": "absent", "model_reads": 0},
+    {"name": "inline config defaulted", "rigid": "defaulted", "result": "absent", "model_reads": 0},
+    {"name": "no attached script", "script": false, "result": "absent", "model_reads": 0},
+    {"name": "no model asset", "missing_model": true, "result": "absent", "model_reads": 1},
+    {"name": "two shapes", "shape_count": 2, "result": "absent", "model_reads": 1},
+    {"name": "capsule", "capsule": true, "result": "absent", "model_reads": 1},
+    {"name": "attached to model node", "node": 17, "result": "absent", "model_reads": 1},
+    {"name": "root node sentinel", "node": -1, "result": "sphere", "model_reads": 1},
+    {"name": "unsupported shape motion", "motion": 2, "result": "absent", "model_reads": 1},
+    {"name": "zero radius", "radius": 0, "result": "error", "model_reads": 1},
+    {"name": "non-finite holder field", "invalid_holder": true, "result": "error", "model_reads": 1}
+  ]
+}

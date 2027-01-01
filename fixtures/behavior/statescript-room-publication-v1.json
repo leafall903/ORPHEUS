@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-room-publication-v1",
+  "target_build": 104319,
+  "source": "104319 STU_38EE1100 publication state and its explicit-set and room-wide recipient schemas, including notification of subscribers. Topics, source, recipients and parameter IDs are synthetic.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "source": 400,
+    "steps": [
+      {"targets": [601, 602, 601], "value": 7},
+      {"targets": [603], "value": 9},
+      {"targets": [], "value": 11},
+      {"targets": [603], "value": 12, "stop": true}
+    ]
+  },
+  "repeated_slot_cases": [
+    {"float_operands": [1.25, 1.25], "expected": 1.25},
+    {"float_operands": [1.25, 2.5], "expected": null},
+    {"dynamic_operands": [41, 41], "expected": null}
+  ],
+  "expected": [
+    [
+      {"topic": "0x0240000000000031", "targets": [601, 602], "value": 7},
+      {"topic": "0x0240000000000032", "targets": null, "value": 7},
+      {"topic": "0x0240000000000033", "targets": null, "value": 7},
+      {"topic": "0x0240000000000034", "targets": [601, 602], "value": 7}
+    ],
+    [
+      {"topic": "0x0240000000000031", "targets": [603], "value": 9},
+      {"topic": "0x0240000000000032", "targets": null, "value": 9},
+      {"topic": "0x0240000000000033", "targets": null, "value": 9},
+      {"topic": "0x0240000000000034", "targets": [603], "value": 9}
+    ],
+    [
+      {"topic": "0x0240000000000032", "targets": null, "value": 11},
+      {"topic": "0x0240000000000033", "targets": null, "value": 11}
+    ],
+    []
+  ]
+}

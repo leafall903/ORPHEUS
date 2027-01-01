@@ -1,0 +1,9 @@
+{
+  "cases": [
+    {"date": "2022-01-10", "events": [], "anniversary_source": "availability"},
+    {"date": "2026-11-30", "events": ["halloween"], "anniversary_source": "availability"},
+    {"date": "2027-05-15", "events": ["anniversary"], "anniversary_source": "seasonal"},
+    {"date": "2027-05-16", "events": ["0x0430000000000118"], "anniversary_source": "raw"},
+    {"date": "2027-05-17", "events": ["anniversary_remix_1"], "anniversary_source": "availability"}
+  ]
+}

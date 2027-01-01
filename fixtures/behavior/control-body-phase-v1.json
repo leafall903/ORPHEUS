@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "case_id": "control-body-phase",
+  "target_build": 104319,
+  "source": "Synthetic players exercise the prepared Nepal room and the authored mode-to-body phase and round-ended registrations",
+  "evidence": "synthetic-reference",
+  "map": "0x08000000000004B7",
+  "mode": "0x0230000000000017",
+  "topic": "0x0240000000000735",
+  "parameter_slot": 985,
+  "parameter_value": true,
+  "body_root_visible": { "owner": false, "observer": false },
+  "body_graph": "0x0580000000000C8E",
+  "receiver_state": 28,
+  "provider_present_states": [
+    26,
+    29,
+    65
+  ],
+  "wire": {
+    "waiting": [
+      32,
+      19
+    ],
+    "active": [
+      33,
+      20
+    ]
+  },
+  "expected": {
+    "waiting": 32,
+    "assemble": null,
+    "setup": null,
+    "unlock": 33,
+    "battle": 33,
+    "intermission": null,
+    "final": null
+  },
+  "round_ended": {
+    "topic": "0x0240000000000713",
+    "parameter_slot": 966,
+    "parameter_value": 0.375,
+    "mode_variable": 8956,
+    "receiver_state": 48,
+    "sender_variable": 40,
+    "receiver_variable": 9093,
+    "wire": {
+      "intermission": [83, 41],
+      "final": [20, 14]
+    }
+  },
+  "client_acceptance": "pending"
+}

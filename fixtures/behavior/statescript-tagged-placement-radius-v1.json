@@ -1,0 +1,57 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-tagged-placement-radius",
+  "target_build": 104319,
+  "source": "Synthetic tracker and two prepared native rooms exercising the authored point-to-outline recipient query",
+  "evidence": "synthetic-reference",
+  "input": {
+    "tag": "0x0D60000000000201",
+    "owner_placeable": 6,
+    "center": [10.0, 0.0, 0.0],
+    "empty_center": [30.0, 0.0, 0.0],
+    "radius": 4,
+    "limit": 9999,
+    "output": 1217,
+    "placements": [
+      { "placeable": 27, "position": [14.0, 0.0, 0.0], "target_tags": [963770320257286657] },
+      { "placeable": 12, "position": [11.0, 0.0, 0.0], "target_tags": [963770320257286657] },
+      { "placeable": 9, "position": [10.0, 0.0, 0.0], "target_tags": [963770320257286658] },
+      { "placeable": 30, "position": [14.0, 0.25, 0.0], "target_tags": [963770320257286657] }
+    ]
+  },
+  "expected": {
+    "placeables": [12, 27],
+    "empty_placeables": []
+  },
+  "prepared_room": {
+    "graph": 3726,
+    "subscription_state": 0,
+    "provider": "0x024000000000079E",
+    "tracker_state": 5,
+    "publisher_state": 4,
+    "mode_setup": {
+      "publisher_state": 77,
+      "point_variable": 10551,
+      "repeated_slot": 1056,
+      "repeated_value": 1.0,
+      "distinct_slots": 9
+    },
+    "tag": "0x0D60000000000302",
+    "message": "0x024000000000079F",
+    "setup_delivery": {
+      "setup_ms": 30000,
+      "sampled_locks": [
+        [0, null], [30000, true], [30016, true], [31000, true],
+        [75000, null], [75016, null]
+      ],
+      "active_ms": 75000,
+      "lock_variable": 10156,
+      "locked": true
+    },
+    "maps": [
+      { "map": "0x0800000000000165", "mode": "0x0230000000000014", "point_outline": [[487, 1029], [1034, 370]] },
+      { "map": "0x08000000000000D4", "mode": "0x0230000000000016", "point_outline": [[1182, 1174]] }
+    ]
+  },
+  "client_acceptance": "pending"
+}

@@ -1,0 +1,33 @@
+{
+  "schema_version": 1,
+  "case_id": "script-physics-explosion-operands.synthetic.v1",
+  "evidence": "synthetic-rust",
+  "input": [
+    {
+      "name": "strength is retained when impulse is zero",
+      "fields": {
+        "m_6EFD110C": {"$": "STUConfigVarFloat", "m_value": 24.0},
+        "m_65438EEB": 0.0
+      },
+      "expected_strength": 24.0,
+      "expected_impulse": 0.0
+    },
+    {
+      "name": "strength and impulse remain independent",
+      "fields": {
+        "m_6EFD110C": {"$": "STUConfigVarInt", "m_value": 9},
+        "m_65438EEB": {"$": "STUConfigVarFloat", "m_value": 2.5}
+      },
+      "expected_strength": 9.0,
+      "expected_impulse": 2.5
+    },
+    {
+      "name": "an absent strength leaves the impulse intact",
+      "fields": {
+        "m_65438EEB": 5.0
+      },
+      "expected_strength": 0.0,
+      "expected_impulse": 5.0
+    }
+  ]
+}

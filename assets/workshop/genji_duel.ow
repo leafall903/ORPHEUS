@@ -1,0 +1,180 @@
+// 1v1 duel: stand outside the spawn room and press Interact. A Genji bot appears ten
+// metres ahead; after a short countdown the first to five rounds wins.
+// The opponent is Genji because dummy bots only deal damage with travelling projectiles.
+// Launch with: orpheus play --workshop-script assets/workshop/genji_duel.ow
+
+variables { global: 0: Center 1: Aim 2: MyScore 3: BotScore 4: Phase 5: Human 6: Count 7: Line }
+
+rule("Interact: start the duel here")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Global.Phase == 0;
+        Is In Spawn Room(Event Player) == False;
+        Is Button Held(Event Player, Button(Interact)) == True;
+    }
+    actions
+    {
+        Global.Human = Event Player;
+        Global.Center = Position Of(Event Player);
+        Global.Aim = Direction Towards(Vector(0, 0, 0), Vector(X Component Of(Facing Direction Of(Event Player)), 0, Z Component Of(Facing Direction Of(Event Player))));
+        Global.MyScore = 0;
+        Global.BotScore = 0;
+        Destroy All Dummy Bots;
+        Wait(0.5, Ignore Condition);
+        Create Dummy Bot(Hero(Genji), Team 2, 0, Global.Center + Global.Aim * 10, Global.Aim * -1);
+        Wait(0.5, Ignore Condition);
+        Global.Phase = 1;
+    }
+}
+
+rule("Scoreboard")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+    }
+    actions
+    {
+        Global.Line = Custom String("Leave the spawn room, then press F");
+        Destroy All HUD Text;
+        Create HUD Text(Event Player, Custom String("YOU {0} - {1} BOT", Global.MyScore, Global.BotScore), Global.Line, Null, Top, 0, Color(Yellow), Color(White), Color(White), Visible To and String, Default Visibility);
+    }
+}
+
+rule("Rounds")
+{
+    event
+    {
+        Ongoing - Global;
+    }
+    conditions
+    {
+        Global.Phase == 1;
+    }
+    actions
+    {
+        Wait Until(And(Is Alive(Global.Human), Is Alive(Players In Slot(0, Team 2))), 20);
+        Teleport(Global.Human, Global.Center);
+        Teleport(Players In Slot(0, Team 2), Global.Center + Global.Aim * 10);
+        Set Player Health(Global.Human, Max Health(Global.Human));
+        Set Player Health(Players In Slot(0, Team 2), Max Health(Players In Slot(0, Team 2)));
+        Disallow Button(Global.Human, Button(Primary Fire));
+        For Global Variable(Count, 3, 0, -1);
+            Global.Line = Custom String("{0}", Global.Count);
+            Wait(1, Ignore Condition);
+        End;
+        Allow Button(Global.Human, Button(Primary Fire));
+        Global.Line = Custom String("FIGHT");
+        Global.Phase = 2;
+        Wait Until(Or(Is Dead(Global.Human), Is Dead(Players In Slot(0, Team 2))), 90);
+        Global.Phase = 3;
+        If(Is Dead(Players In Slot(0, Team 2)));
+            Global.MyScore += 1;
+            Global.Line = Custom String("You won the round");
+        Else If(Is Dead(Global.Human));
+            Global.BotScore += 1;
+            Global.Line = Custom String("The bot won the round");
+        Else;
+            Global.Line = Custom String("Draw");
+        End;
+        Small Message(Global.Human, Custom String("You {0} - {1} Bot", Global.MyScore, Global.BotScore));
+        Wait(2, Ignore Condition);
+        If(Or(Compare(Global.MyScore, >=, 5), Compare(Global.BotScore, >=, 5)));
+            Global.Line = Custom String("Match over. F: play again");
+            Global.Phase = 0;
+        Else;
+            Resurrect(Players In Slot(0, Team 2));
+            Global.Phase = 1;
+        End;
+    }
+}
+
+rule("Bot strafes")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+        Global.Phase == 2;
+    }
+    actions
+    {
+        Start Facing(Event Player, Direction Towards(Eye Position(Event Player), Eye Position(Global.Human) + Velocity Of(Global.Human) * (Distance Between(Event Player, Global.Human) / 60) + Vector(Random Real(-0.6, 0.6), -0.3, Random Real(-0.6, 0.6))), 240, To World, Direction and Turn Rate);
+        Start Throttle In Direction(Event Player, Left, 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Wait(Random Real(0.4, 1.1), Abort When False);
+        Start Throttle In Direction(Event Player, Right, 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Wait(Random Real(0.4, 1.1), Abort When False);
+        If(Distance Between(Event Player, Global.Center + Global.Aim * 10) > 3);
+            Start Throttle In Direction(Event Player, Direction Towards(Event Player, Global.Center + Global.Aim * 10), 1, To World, Replace existing throttle, Direction and Magnitude);
+            Wait(0.5, Abort When False);
+        End;
+        Loop If Condition Is True;
+    }
+}
+
+rule("Bot fires on sight")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+        Global.Phase == 2;
+        Is In Line of Sight(Eye Position(Event Player), Eye Position(Global.Human), Barriers Do Not Block LOS) == True;
+    }
+    actions
+    {
+        Wait(Random Real(0.7, 1.5), Abort When False);
+        Start Holding Button(Event Player, Button(Primary Fire));
+        Wait(Random Real(0.4, 0.8), Ignore Condition);
+        Stop Holding Button(Event Player, Button(Primary Fire));
+        Loop If Condition Is True;
+    }
+}
+
+rule("Bot rests between rounds")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Global.Phase != 2;
+    }
+    actions
+    {
+        Stop Holding Button(Event Player, Button(Primary Fire));
+        Stop Throttle In Direction(Event Player);
+    }
+}

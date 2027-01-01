@@ -1,0 +1,320 @@
+//! Initial health, armour, and shield pools for a playable hero body.
+//!
+//! Common body graph 0033 supplies the defaults. Each body's binding can
+//! override them, following ow174/game/pools.py.
+
+use std::{collections::HashMap, io};
+
+use serde_json::Value;
+
+use crate::script_graph::{GraphStore, asset_guid};
+use crate::vitals::Vitals;
+use orpheus_core::parse_guid;
+
+const HEALTH_VAR: u64 = 199;
+const ARMOUR_VAR: u64 = 1736;
+const SHIELDS_VAR: u64 = 221;
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct HealthPools {
+    pub health: f64,
+    pub armour: f64,
+    pub shields: f64,
+}
+
+impl HealthPools {
+    pub fn total(self) -> f64 {
+        self.health + self.armour + self.shields
+    }
+
+    pub fn vitals(self) -> Vitals {
+        Vitals::new(self.health, self.armour, self.shields)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct PoolCatalog {
+    by_hero: HashMap<u64, Option<HealthPools>>,
+}
+
+impl PoolCatalog {
+    /// Read each hero's first common graph binding once, before serving bodies.
+    pub fn from_graphs(graphs: &GraphStore) -> io::Result<Self> {
+        let Some((body_graph, defaults)) = default_pools(graphs)? else {
+            return Ok(Self::default());
+        };
+
+        let mut by_hero = HashMap::with_capacity(graphs.bodies().len());
+        for body in graphs.bodies().values() {
+            let Some(hero) = body.hero.as_deref().and_then(parse_guid) else {
+                continue;
+            };
+            by_hero
+                .entry(hero)
+                .or_insert_with(|| binding_pools(body, body_graph, defaults));
+        }
+        Ok(Self { by_hero })
+    }
+
+    pub fn hero_pools(&self, hero: u64) -> Option<HealthPools> {
+        self.by_hero.get(&hero).copied().flatten()
+    }
+
+    pub fn require_hero_pools(&self, hero: u64) -> io::Result<HealthPools> {
+        self.hero_pools(hero).ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::InvalidData,
+                format!("missing authored health pools for hero 0x{hero:016x}"),
+            )
+        })
+    }
+}
+
+/// Resolve this exact authored body, including encounter-only pool overrides.
+pub fn authored_pools(
+    graphs: &GraphStore,
+    body: &crate::script_graph::Body,
+) -> io::Result<Option<HealthPools>> {
+    Ok(default_pools(graphs)?
+        .and_then(|(body_graph, defaults)| binding_pools(body, body_graph, defaults)))
+}
+
+fn binding_pools(
+    body: &crate::script_graph::Body,
+    body_graph: u32,
+    defaults: HealthPools,
+) -> Option<HealthPools> {
+    let binding = body
+        .graphs
+        .iter()
+        .find(|binding| binding.graph == Some(body_graph))?;
+    let mut pools = defaults;
+    if let Some(entries) = &binding.sync {
+        apply_numbers(&mut pools, entries);
+    }
+    Some(pools)
+}
+
+fn default_pools(graphs: &GraphStore) -> io::Result<Option<(u32, HealthPools)>> {
+    let Some(body_graph) = graphs.common_body_health_graph() else {
+        return Ok(None);
+    };
+    let Some(common) = graphs.graph(body_graph) else {
+        return Ok(None);
+    };
+    let entries = common
+        .fields
+        .get("m_publicSchema")
+        .and_then(|schema| schema.get("m_entries"))
+        .ok_or_else(|| invalid("common body graph has no public schema entries"))?;
+    let entries = match entries {
+        Value::Array(entries) => entries.as_slice(),
+        Value::Null => &[],
+        _ => {
+            return Err(invalid(
+                "invalid public schema entries in common body graph",
+            ));
+        }
+    };
+    let mut defaults = HealthPools {
+        health: 0.0,
+        armour: 0.0,
+        shields: 0.0,
+    };
+    apply_numbers(&mut defaults, entries);
+    Ok(Some((body_graph, defaults)))
+}
+
+fn apply_numbers(pools: &mut HealthPools, entries: &[Value]) {
+    for entry in entries {
+        let Some(variable) = entry
+            .get(crate::schema::fields::HEALTH_POOL_DESCRIPTOR)
+            .and_then(asset_guid)
+        else {
+            continue;
+        };
+        let Some(value) = entry
+            .get("m_value")
+            .and_then(|outer| outer.get("m_value"))
+            .and_then(Value::as_f64)
+        else {
+            continue;
+        };
+        match variable & 0xffff {
+            HEALTH_VAR => pools.health = value,
+            ARMOUR_VAR => pools.armour = value,
+            SHIELDS_VAR => pools.shields = value,
+            _ => {}
+        }
+    }
+}
+
+fn invalid(message: &str) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, message)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::game_heroes::{HeroCatalog, SOLDIER};
+    use crate::world::update;
+    use serde_json::json;
+
+    const BODY_GRAPH: u32 = 0x0033;
+
+    fn entry(variable: u64, value: Value) -> Value {
+        json!({
+            "m_0D09D2D9": format!("0x{:016X}", 0x0d80_0000_0000_0000 | variable),
+            "m_value": { "m_value": value }
+        })
+    }
+
+    fn graph(fields: Value) -> Value {
+        json!({
+            "index": BODY_GRAPH,
+            "header": {
+                "m_nodesBitCount": 1, "m_statesBitCount": 1,
+                "m_remoteSyncNodesBitCount": 1, "m_syncVarsBitCount": 1
+            },
+            "fields": fields, "items": 0, "containers": {}, "unknown_nodes": [],
+            "nodes": [], "states": [], "entries": [], "remote": [], "sync_vars": []
+        })
+    }
+
+    fn store(graphs: Vec<Value>, bodies: Value) -> GraphStore {
+        let bundle = json!({"version": 1, "graphs": graphs, "bodies": bodies, "missing": []});
+        GraphStore::from_json(&serde_json::to_vec(&bundle).unwrap()).unwrap()
+    }
+
+    #[test]
+    fn common_defaults_and_first_body_binding_supply_numeric_pools() {
+        let fields = json!({"m_publicSchema":{"m_entries":[
+            entry(HEALTH_VAR, json!(1000)),
+            entry(ARMOUR_VAR, json!(0)),
+            entry(SHIELDS_VAR, json!(50.0))
+        ]}});
+        let body = |hero, graphs| {
+            json!({
+                "hero": hero, "name": "Fixture", "graphs": graphs, "manager": null, "weapons": []
+            })
+        };
+        let binding = |graph, entries| {
+            json!({
+                "graph": graph, "m_75408640": 0, "m_1EB5A024": entries
+            })
+        };
+        let bodies = json!({
+            "0x10": body("0x1", vec![
+                binding(BODY_GRAPH, json!([
+                    entry(HEALTH_VAR, json!(250.0)),
+                    entry(ARMOUR_VAR, json!(true)),
+                    entry(HEALTH_VAR, json!("ignored")),
+                    entry(SHIELDS_VAR, json!(0.0)),
+                    entry(ARMOUR_VAR, json!(75.0)),
+                    entry(999, json!(777))
+                ])),
+                binding(BODY_GRAPH, json!([entry(HEALTH_VAR, json!(500.0))]))
+            ]),
+            "0x11": body("0x2", vec![binding(BODY_GRAPH, Value::Null)]),
+            "0x12": body("0x3", vec![binding(0x99, Value::Null)])
+        });
+        let graphs = store(vec![graph(fields)], bodies);
+        let pools = PoolCatalog::from_graphs(&graphs).unwrap();
+        let custom = pools.hero_pools(1).unwrap();
+        assert_eq!(
+            custom,
+            HealthPools {
+                health: 250.0,
+                armour: 75.0,
+                shields: 0.0
+            }
+        );
+        assert_eq!(custom.total(), 325.0);
+        assert_eq!(custom.vitals().maximum(), 325.0);
+        assert_eq!(
+            pools.hero_pools(2),
+            Some(HealthPools {
+                health: 1000.0,
+                armour: 0.0,
+                shields: 50.0
+            })
+        );
+        assert_eq!(pools.hero_pools(3), None);
+        assert_eq!(
+            pools.require_hero_pools(3).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+        assert_eq!(
+            pools.require_hero_pools(4).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    fn missing_common_graph_errors_on_require_and_invalid_schema_is_an_error() {
+        let absent = store(Vec::new(), json!({}));
+        assert_eq!(
+            PoolCatalog::from_graphs(&absent)
+                .unwrap()
+                .require_hero_pools(SOLDIER)
+                .unwrap_err()
+                .kind(),
+            io::ErrorKind::InvalidData
+        );
+        let invalid = store(
+            vec![graph(json!({"m_publicSchema":{"m_entries":42}}))],
+            json!({}),
+        );
+        assert_eq!(
+            PoolCatalog::from_graphs(&invalid).unwrap_err().kind(),
+            io::ErrorKind::InvalidData
+        );
+    }
+
+    #[test]
+    #[ignore = "tier:t3a-runtime: requires the separately prepared 104319 hero and graph catalogs"]
+    fn all_hero_pools_match_python_defaults_overrides_and_component_bytes() {
+        use sha2::{Digest, Sha256};
+
+        let root = crate::test_support::runtime::shared_runtime_104319()
+            .root_dir()
+            .to_path_buf();
+        let catalog = HeroCatalog::load(root.join("data/game_heroes_174.json")).unwrap();
+        let graphs = GraphStore::load(root.join("data/game_graphs_174.json.gz")).unwrap();
+        let pools = PoolCatalog::from_graphs(&graphs).unwrap();
+        assert_eq!(
+            pools.hero_pools(SOLDIER),
+            Some(HealthPools {
+                health: 200.0,
+                armour: 0.0,
+                shields: 0.0,
+            })
+        );
+        assert_eq!(
+            pools.hero_pools(0x02e0_0000_0000_0007).unwrap().armour,
+            200.0
+        );
+        assert_eq!(
+            pools.hero_pools(0x02e0_0000_0000_0068).unwrap().shields,
+            200.0
+        );
+        assert_eq!(catalog.heroes().count(), 32);
+        let mut digest = Sha256::new();
+        for (index, hero) in catalog.heroes().enumerate() {
+            let values = pools.hero_pools(hero.guid).unwrap();
+            let origin = index % 8;
+            let record = update(origin, &[values.vitals().component()]).unwrap();
+            digest.update(hero.guid.to_le_bytes());
+            for value in [values.health, values.armour, values.shields] {
+                digest.update(value.to_le_bytes());
+            }
+            digest.update(u32::try_from(origin).unwrap().to_le_bytes());
+            digest.update(u32::try_from(record.bit_len()).unwrap().to_le_bytes());
+            digest.update(record.as_bytes());
+        }
+        assert_eq!(
+            format!("{:x}", digest.finalize()),
+            "5b60977de2bf545e1e4db4ec2087ddc30b3167b29b1fbc7a9cd7dfdb20733ac9"
+        );
+    }
+}

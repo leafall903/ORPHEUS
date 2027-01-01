@@ -1,0 +1,86 @@
+{
+  "schema_version": 2,
+  "wave": "W5_W7",
+  "description": "Dual-viewer team bit consistency, Genji deflect ownership transfer, game mode objectives, and reconnect stress.",
+  "cases": [
+    {
+      "id": "W5-DUAL-VIEWER-TEAM-01",
+      "family": "multiplayer_visibility",
+      "hero": "0x02E0000000000016",
+      "hero_name": "Symmetra / 秩序之光",
+      "slot": "ultimate",
+      "polarity": "positive",
+      "layer": "L5_MULTIPLAYER_VISIBILITY",
+      "depends_on": ["W1-SPAWN-PR-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"action": "observe_deployable_team_bit_from_both_viewers"},
+      "observes": ["cap.teambit_c26", "cap.entity_lifecycle"],
+      "assertions": [
+        {
+          "id": "A-W5-TEAM-1",
+          "oracle": "O5",
+          "basis": "INV-09 Component 26 team bit parity across ally and enemy viewers",
+          "check": "eval_inv09_team_consistency passes for both viewers observing the same entity"
+        }
+      ]
+    },
+    {
+      "id": "W5-GENJI-DEFLECT-OWNERSHIP-01",
+      "family": "deflect_ownership",
+      "hero": "0x02E0000000000029",
+      "hero_name": "Genji / 源氏",
+      "slot": "ability2",
+      "polarity": "positive",
+      "layer": "L5_MULTIPLAYER_VISIBILITY",
+      "depends_on": ["W5-DUAL-VIEWER-TEAM-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"action": "deflect_enemy_projectile_and_check_ownership"},
+      "observes": ["cap.teambit_c26", "cap.damage_25000", "cap.hit_25001"],
+      "assertions": [
+        {
+          "id": "A-W5-DEFLECT-1",
+          "oracle": "O5",
+          "basis": "INV-09 deflect ownership transfer to Genji team and killer attribution",
+          "check": "deflected attack transfers ownership/team to Genji and damages original shooter"
+        }
+      ]
+    },
+    {
+      "id": "W6-MODE-OBJECTIVE-01",
+      "family": "game_mode",
+      "polarity": "positive",
+      "layer": "L6_GAME_MODES",
+      "depends_on": ["W1-SPAWN-PR-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"map": "hanamura_assault", "action": "capture_point_tick_progression"},
+      "observes": ["cap.move_pose", "cap.teambit_c26"],
+      "assertions": [
+        {
+          "id": "A-W6-MODE-1",
+          "oracle": "O3",
+          "basis": "3-way Assault objective capture progression parity",
+          "check": "standing in objective zone advances capture progress deterministically"
+        }
+      ]
+    },
+    {
+      "id": "W7-RECONNECT-STRESS-01",
+      "family": "stress_recovery",
+      "polarity": "positive",
+      "layer": "L7_SOAK_STRESS",
+      "depends_on": ["W1-LEAVE-CLEANUP-01"],
+      "setup": ["2P_DUAL"],
+      "tape": {"action": "rapid_join_leave_and_ability_burst", "rounds": 5},
+      "random": {"seed_count": 3},
+      "observes": ["cap.entity_lifecycle", "cap.move_pose"],
+      "assertions": [
+        {
+          "id": "A-W7-STRESS-1",
+          "oracle": "O5",
+          "basis": "INV-06 zero entity leak and zero server panic under repeated reconnect/burst",
+          "check": "server stays responsive and cleans up all transient entities across 5 reconnect rounds"
+        }
+      ]
+    }
+  ]
+}

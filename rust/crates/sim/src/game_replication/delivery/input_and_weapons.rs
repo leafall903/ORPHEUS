@@ -1,0 +1,1008 @@
+use super::*;
+
+impl WorldDelivery {
+    /// Register a live `RoomPet` so its `SceneScript` bypasses `is_bot_chunk`
+    /// contention throttling in `frame_send.rs`, while keeping delivery gated
+    /// on `BotCreate` ACK (`self.created.contains(&entity)`).
+    pub(in crate::game_replication) fn present_pet_script(
+        &mut self,
+        projection: crate::script_snapshot_wire::SceneProjection<'_>,
+        selected: Option<&[u16]>,
+    ) -> io::Result<()> {
+        let entity = projection.snapshot.entity;
+        if self.bots.get(&entity) == Some(&BotLifetime::Live) {
+            self.pet_script_entities.insert(entity);
+        }
+        self.present_scene_script_with_dead(projection, false, selected)
+    }
+
+    pub(in crate::game_replication) fn present_scene_script(
+        &mut self,
+        projection: crate::script_snapshot_wire::SceneProjection<'_>,
+    ) -> io::Result<()> {
+        self.present_scene_script_with_dead(projection, false, None)
+    }
+
+    pub(in crate::game_replication) fn present_scene_script_with_dead(
+        &mut self,
+        projection: crate::script_snapshot_wire::SceneProjection<'_>,
+        bot_dead: bool,
+        selected: Option<&[u16]>,
+    ) -> io::Result<()> {
+        self.present_scene_script_filtered(projection, bot_dead, selected, None, false)
+    }
+
+    pub(in crate::game_replication) fn present_scene_script_filtered(
+        &mut self,
+        projection: crate::script_snapshot_wire::SceneProjection<'_>,
+        bot_dead: bool,
+        selected: Option<&[u16]>,
+        hidden: Option<&[u16]>,
+        nameplate_visible: bool,
+    ) -> io::Result<()> {
+        let entity = projection.snapshot.entity;
+        if self.gate != Some(entity)
+            && self.bots.get(&entity) != Some(&BotLifetime::Live)
+            && !self
+                .remote_players
+                .get(&entity)
+                .is_some_and(|&(_, life)| life == BotLifetime::Live)
+        {
+            return Ok(());
+        }
+        let bot = self.bots.contains_key(&entity);
+        let controller_ready = !self
+            .bot_controllers
+            .values()
+            .any(|state| state.possessed == Some(entity))
+            || self
+                .bot_controllers
+                .values()
+                .any(|state| state.possessed_acked == Some(entity));
+        let can_introduce = self.mode_ready() && !bot_dead && controller_ready;
+        // Snapshot for this viewer's acknowledged deployed-actor identities
+        // before the per-entity stream borrow: references to the room's
+        // actor wires are viewer-local, exactly as in the owner projection.
+        let remap = self.mine_identity_remap();
+        let clean_identities: BTreeSet<(u32, u32)> = remap.iter().copied().collect();
+        let resolve = move |wire: u32| -> u32 {
+            if crate::game_combat::mine_room::is_deployed_identity(wire) {
+                remap
+                    .iter()
+                    .find(|(server, _)| *server == wire)
+                    .map_or(0, |(_, viewer)| *viewer)
+            } else {
+                wire
+            }
+        };
+        let stream = self
+            .scene_views
+            .entry(entity)
+            .or_insert_with(|| BodyStream::new(entity));
+        if self.created.contains(&entity) {
+            stream.create_arrived();
+        }
+        let pending: Vec<_> = stream
+            .pending()
+            .map(|(last, snapshot, _)| (last, snapshot.has_practice_nameplate()))
+            .collect();
+        if !pending.is_empty() {
+            let allow_pipeline =
+                bot_dead && stream.base().is_some() && pending.iter().all(|&(_, has_np)| has_np);
+            if !allow_pipeline {
+                return Ok(());
+            }
+            for (last, _) in pending {
+                if stream.discard_unsent(last) {
+                    self.queued.retain(|record| {
+                        record.update.entity != entity
+                            || !matches!(record.delivery, Delivery::SceneScript { last: queued } if queued == last)
+                    });
+                }
+            }
+        }
+        let encoder = projection.encoder;
+        let revision = projection.snapshot.revision;
+        let can_cache_clean = !projection.snapshot.has_time_sensitive_projection()
+            && hidden.is_none_or(|h| h.is_empty())
+            && !nameplate_visible
+            && (!bot || !self.observed_projectiles.has_active_volleys_for(entity));
+        if can_cache_clean
+            && stream.observer_matches_clean(revision, bot_dead, can_introduce)
+            && self.observer_clean_identities.get(&entity) == Some(&clean_identities)
+        {
+            return Ok(());
+        }
+        let chunk = if let Some((_, base)) = stream.base() {
+            let mut snapshot = match selected {
+                Some(ids) => encoder.scene_instances(projection.snapshot, ids, Some(base)),
+                None => encoder.project_next(projection.snapshot, base),
+            }
+            .map_err(invalid)?;
+            if bot {
+                snapshot.stage_practice_nameplates((!bot_dead).then_some(base), can_introduce);
+                snapshot.set_practice_nameplate_visible(nameplate_visible);
+            }
+            if let Some(hidden_ids) = hidden {
+                snapshot.remove_instances(hidden_ids);
+            }
+            self.observed_projectiles.retain_volleys(&mut snapshot);
+            snapshot.map_entity_references(|id| self.projectile_references.resolve(id));
+            snapshot.resolve_entity_values(&resolve);
+            let delta = encoder
+                .queue_delta(stream, &snapshot, DeltaKind::Observer { resend: true }, 16)
+                .map_err(invalid)?;
+            if delta.is_none() && can_cache_clean {
+                stream.mark_observer_clean(revision, bot_dead, can_introduce);
+                self.observer_clean_identities
+                    .insert(entity, clean_identities.clone());
+            } else {
+                self.observer_clean_identities.remove(&entity);
+            }
+            delta
+        } else {
+            let mut snapshot = match selected {
+                Some(ids) => encoder.scene_instances(projection.snapshot, ids, None),
+                None => encoder.project(projection.snapshot, View::Observer),
+            }
+            .map_err(invalid)?;
+            if bot {
+                snapshot.stage_practice_nameplates(None, false);
+                snapshot.set_practice_nameplate_visible(nameplate_visible);
+            }
+            if let Some(hidden_ids) = hidden {
+                snapshot.remove_instances(hidden_ids);
+            }
+            self.observed_projectiles.retain_volleys(&mut snapshot);
+            snapshot.map_entity_references(|id| self.projectile_references.resolve(id));
+            snapshot.resolve_entity_values(&resolve);
+            self.observer_clean_identities.remove(&entity);
+            let is_late_join = self.initial_baseline_entities.remove(&entity);
+            let full = if is_late_join {
+                encoder.queue_full(stream, &snapshot)
+            } else {
+                encoder.queue_full_replaying_callouts(stream, &snapshot)
+            };
+            Some(full.map_err(invalid)?)
+        };
+        if let Some(chunk) = chunk {
+            ensure_script_chunk_fits(
+                &chunk.update,
+                "scene script chunk exceeds the datagram budget",
+            )?;
+            if bot && bot_dead {
+                self.retiring_nameplate_chunks.insert((entity, chunk.last));
+            }
+            #[cfg(feature = "inspector")]
+            if crate::owner_trace::playtest_enabled() {
+                let graphs: Vec<_> = projection
+                    .snapshot
+                    .instances
+                    .values()
+                    .take(32)
+                    .map(|v| v.graph)
+                    .collect();
+                crate::owner_trace::playtest(format_args!(
+                    "scene-script event=queued owner={:08x} entity={entity:08x} last={} revision={revision} graphs={graphs:?} selected={selected:?}",
+                    self.owner, chunk.last
+                ));
+            }
+            self.push(Record {
+                update: chunk.update,
+                delivery: Delivery::SceneScript { last: chunk.last },
+            });
+        }
+        Ok(())
+    }
+
+    pub fn queue_encounter_presentation(&mut self, scene: &PreparedScene) -> io::Result<()> {
+        if !self.mode_ready() || self.mode.data_in_flight() {
+            return Ok(());
+        }
+        let sim = scene.simulation();
+        // Phase/signal states on `0x0C8C` (including `0x06AF` which hides player
+        // ability/portrait HUD on match end, `0x06C4`, `0x06F9`, `0x069D`) must
+        // replicate promptly and NEVER be blocked by `encounter_outcome_queued`.
+        if self.encounter_notifications.is_some() || sim.encounter_ended() {
+            if let Some((next_phases, payload)) =
+                sim.encounter_phase_wire(&self.encounter_phases)?
+            {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.encounter_phases = next_phases;
+                return Ok(());
+            }
+        }
+        // Retail order: Outcome (`0x08F9`/`0x08FA` + Component 114 `winner`) and
+        // Result Summary (`0x0CC7`) arrive BEFORE Phase 5 (`0x0695`) starts the
+        // post-match screen sequence (`0x180A`).
+        if !self.encounter_outcome_queued {
+            if let Some(stamp) = self.mode.latest_data().checked_add(1) {
+                if let Some(payload) = sim.encounter_outcome_wire(stamp)? {
+                    let mut chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                    if let Some(result) = sim.encounter_match_result() {
+                        chunk.update.operation = Some(Operation::Update(vec![result]));
+                    }
+                    self.push(Record::script(chunk, false));
+                    self.encounter_outcome_queued = true;
+                    return Ok(());
+                }
+            }
+        }
+        if !self.encounter_result_queued {
+            if let Some(payload) = sim.encounter_result_wire()? {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.encounter_result_queued = true;
+                return Ok(());
+            }
+        }
+        if !self.encounter_post_match_queued {
+            if let Some(payload) = sim.encounter_post_match_wire()? {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.encounter_post_match_queued = true;
+                return Ok(());
+            }
+        }
+        if self.encounter_post_match_queued {
+            if let Some((snapshot, payload)) =
+                sim.encounter_screen_delta(self.encounter_screens.as_ref())?
+            {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.encounter_screens = Some(snapshot);
+                return Ok(());
+            }
+        }
+        if self.encounter_result_queued || self.encounter_outcome_queued {
+            return Ok(());
+        }
+        let countdown = sim
+            .encounter_countdown()
+            .filter(|value| self.countdown.as_ref() != Some(value));
+        // Both projections can change every tick because they read the clock.
+        // Alternate when both are pending so either leaves room for the other.
+        if !self.encounter_post_match_queued
+            && (self.encounter_notification_turn || countdown.is_none())
+        {
+            if let Some((snapshot, payload)) =
+                sim.encounter_notification_delta(self.encounter_notifications.as_ref())?
+            {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.encounter_notifications = Some(snapshot);
+                self.encounter_notification_turn = false;
+                return Ok(());
+            }
+        }
+        if let Some(countdown) = countdown {
+            if let Some(payload) = sim.encounter_countdown_wire(&countdown)? {
+                let chunk = self.mode.reliable_delta(&payload).map_err(invalid)?;
+                self.push(Record::script(chunk, false));
+                self.countdown = Some(countdown);
+                self.encounter_notification_turn = true;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn encounter_screens_delivered(&self) -> bool {
+        // After cleanup the manager is the only instance in this projection.
+        self.encounter_screens
+            .as_ref()
+            .is_some_and(|screens| screens.instance_count() == 1)
+            && !self.mode.data_in_flight()
+    }
+
+    pub(in crate::game_replication) fn can_handle_game_message(&self) -> bool {
+        self.started.is_some()
+            && self.controller.latest_data() != 0
+            && self.created.contains(&self.owner)
+            && !self.team_updates.contains_key(&self.owner)
+            && self.team_controller_refresh.is_none()
+    }
+
+    pub(in crate::game_replication) fn defer_hero_pick(
+        &mut self,
+        heroes: &crate::game_heroes::HeroCatalog,
+        received: Duration,
+        message: Message,
+    ) {
+        if !self.world_started() || self.viewer_team == crate::room_primitives::SPECTATOR_TEAM {
+            return;
+        }
+        let Some(request) =
+            ClientGameMessage::read(&message).filter(|msg| msg.entity == self.owner)
+        else {
+            return;
+        };
+        match request.hero_select(heroes) {
+            Some(HeroSelectRequest::Pick(Some(_))) => {
+                self.deferred_hero_pick = Some((received, message));
+            }
+            Some(HeroSelectRequest::ReopenAssembly) => self.deferred_hero_pick = None,
+            _ => {}
+        }
+    }
+
+    pub(in crate::game_replication) fn queue_deferred_hero_pick(&mut self, tick: u32) {
+        if let Some((received, message)) = self.deferred_hero_pick.take() {
+            self.input.push(InputWork::Message {
+                message,
+                tick,
+                received,
+            });
+        }
+    }
+
+    pub(in crate::game_replication) fn game_message(
+        &mut self,
+        scene: &mut PreparedScene,
+        viewer: &PlayerAppearance<'_>,
+        tick: u32,
+        now: Duration,
+        quanta: u32,
+        message: &Message,
+    ) -> io::Result<()> {
+        if !self.can_handle_game_message() {
+            self.defer_hero_pick(scene.heroes(), now, message.clone());
+            return Ok(());
+        }
+        if viewer.team == crate::room_primitives::SPECTATOR_TEAM {
+            return Ok(());
+        }
+        let Some(message) = ClientGameMessage::read(message) else {
+            return Ok(());
+        };
+        let is_target_console = scene.map().hero_target_console.is_some_and(|c| {
+            message.entity == (crate::room_primitives::MAP_ENTITY_BIT | c.placeable)
+        });
+        if message.entity != self.owner
+            && !is_target_console
+            && !self
+                .body
+                .is_some_and(|body| body.id.entity == message.entity)
+        {
+            return Ok(());
+        }
+        enum HeroSelectAction {
+            Pick(Hero),
+            ReopenAssembly,
+            OpenOrClose(Option<bool>),
+            TargetHero { hero: Option<Hero>, confirmed: bool },
+            OpenTargetHero,
+            CloseTargetHero,
+        }
+        let action = match message.hero_select(scene.heroes()) {
+            Some(HeroSelectRequest::Pick(Some(hero))) => Some(HeroSelectAction::Pick(hero.clone())),
+            Some(HeroSelectRequest::ReopenAssembly) => Some(HeroSelectAction::ReopenAssembly),
+            Some(HeroSelectRequest::OpenOrClose(wanted)) => {
+                Some(HeroSelectAction::OpenOrClose(wanted))
+            }
+            Some(HeroSelectRequest::TargetHero { hero, confirmed }) => {
+                Some(HeroSelectAction::TargetHero {
+                    hero: hero.cloned(),
+                    confirmed,
+                })
+            }
+            Some(HeroSelectRequest::OpenTargetHero) => Some(HeroSelectAction::OpenTargetHero),
+            Some(HeroSelectRequest::CloseTargetHero) => Some(HeroSelectAction::CloseTargetHero),
+            _ => None,
+        };
+        match action {
+            Some(HeroSelectAction::Pick(hero)) if message.entity == self.owner => {
+                if viewer
+                    .card
+                    .role
+                    .is_some_and(|role| role != 0 && hero.role_number() != u8::try_from(role).ok())
+                {
+                    return Ok(());
+                }
+                if !scene
+                    .simulation()
+                    .workshop_allows_hero(self.owner, hero.guid)
+                {
+                    return Ok(());
+                }
+                self.assembly_selection_reset = false;
+                let assembling = scene.selected_phase() == Some(MatchPhase::Assemble);
+                if scene.holds_assembly_spawn(viewer.team) {
+                    self.assembly_choice = Some(hero.guid);
+                    self.assembly_confirmed = assembling;
+                    return self.queue_controller(scene, tick, true, Some(hero.guid));
+                }
+                if !assembling && scene.hero_select_zoned() {
+                    if let Some(body) = self.body {
+                        let needs_membership = scene
+                            .simulation()
+                            .player_body(body.id)
+                            .is_some_and(|b| b.alive() && !scene.player_in_spawn_room(b.id.entity));
+                        if needs_membership {
+                            if let Err(e) = scene.simulation_mut().step_room_membership(tick) {
+                                self.record_diagnostic(format!("room membership: {e}"));
+                            }
+                        }
+                    }
+                    if self.body.is_some_and(|body| {
+                        scene
+                            .simulation()
+                            .player_body(body.id)
+                            .is_some_and(PlayerBodyState::alive)
+                            && !scene.player_in_spawn_room(body.id.entity)
+                    }) {
+                        return Ok(());
+                    }
+                }
+                if assembling && scene.has_objective_presenter() {
+                    self.assembly_choice = Some(hero.guid);
+                    self.assembly_confirmed = true;
+                } else {
+                    self.assembly_choice = None;
+                    self.assembly_confirmed = false;
+                }
+                let skin = viewer
+                    .card
+                    .skins
+                    .get(&hero.guid)
+                    .copied()
+                    .unwrap_or_default();
+                if self.body.is_some_and(|body| {
+                    (body.hero, body.skin) == (hero.guid, skin)
+                        && !scene
+                            .simulation()
+                            .player_body(body.id)
+                            .is_some_and(PlayerBodyState::needs_runtime_restart)
+                }) {
+                    self.queue_controller(scene, tick, self.assembly_confirmed, Some(hero.guid))?;
+                } else if let Some(entity) = self.next_body(now) {
+                    let transition = if self.body.is_some_and(|body| body.hero == hero.guid) {
+                        BodyTransition::SkinRefresh
+                    } else {
+                        BodyTransition::Create
+                    };
+                    self.switch_at(
+                        scene,
+                        viewer,
+                        tick,
+                        quanta,
+                        entity,
+                        (&hero, skin),
+                        None,
+                        transition,
+                    )?;
+                }
+            }
+            Some(HeroSelectAction::ReopenAssembly)
+                if self.assembly_confirmed
+                    && scene.selected_phase() == Some(MatchPhase::Assemble) =>
+            {
+                self.assembly_confirmed = false;
+                self.queue_controller(
+                    scene,
+                    tick,
+                    true,
+                    self.assembly_choice.or(self.body.map(|body| body.hero)),
+                )?;
+            }
+            Some(HeroSelectAction::OpenOrClose(wanted)) if message.entity == self.owner => {
+                if self.near_practice_console(scene) {
+                    // The console opens/closes the training-partner picker,
+                    // never the player's own hero picker.
+                    self.practice_target_picker_open =
+                        wanted.unwrap_or(!self.practice_target_picker_open);
+                    let hero = self.assembly_choice.or(self.body.map(|body| body.hero));
+                    self.queue_controller(scene, tick, false, hero)?;
+                    self.sync_target_console(scene, tick)?;
+                    return Ok(());
+                }
+                let in_spawn_room = self
+                    .body
+                    .is_some_and(|body| scene.player_in_spawn_room(body.id.entity));
+                let open = self.body.is_none()
+                    || self.assembly_confirmed
+                    || scene.holds_assembly_spawn(viewer.team)
+                    || if scene.hero_select_zoned() {
+                        in_spawn_room && wanted.unwrap_or(!self.select_open)
+                    } else {
+                        wanted.unwrap_or(!self.select_open)
+                    };
+                if self.select_lock_wanted(scene)
+                    && !open
+                    && !self.select_open
+                    && self.controller_select_locked
+                {
+                    return Ok(());
+                }
+                self.queue_controller(scene, tick, open, self.assembly_controller_hero())?;
+            }
+            Some(HeroSelectAction::OpenTargetHero) if self.near_practice_console(scene) => {
+                self.practice_target_picker_open = true;
+                self.sync_target_console(scene, tick)?;
+            }
+            Some(HeroSelectAction::CloseTargetHero) => {
+                self.practice_target_picker_open = false;
+                self.sync_target_console(scene, tick)?;
+            }
+            Some(HeroSelectAction::TargetHero { hero, confirmed }) => {
+                self.practice_target_picker_open = false;
+                if confirmed {
+                    if let Some(hero) = hero {
+                        scene
+                            .simulation_mut()
+                            .set_practice_target_hero(hero.guid, tick);
+                    }
+                }
+                self.sync_target_console(scene, tick)?;
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    pub fn advance_assembly_selection(
+        &mut self,
+        scene: &mut PreparedScene,
+        viewer: &PlayerAppearance<'_>,
+        tick: u32,
+        quanta: u32,
+        now: Duration,
+    ) -> io::Result<()> {
+        let Some(guid) = self.assembly_choice else {
+            return Ok(());
+        };
+        if scene.selected_phase() == Some(MatchPhase::Assemble)
+            || self.custom_mode_view.is_none_or(|(phase, _)| {
+                matches!(phase, MatchPhase::Waiting | MatchPhase::Assemble)
+            })
+            || self.mode.data_in_flight()
+        {
+            return Ok(());
+        }
+        if self.body.is_some_and(|body| body.hero == guid) {
+            self.assembly_choice = None;
+            self.assembly_confirmed = false;
+            return Ok(());
+        }
+        let Some(entity) = self.next_body(now) else {
+            return Ok(());
+        };
+        let Some(hero) = scene.heroes().get(guid).cloned() else {
+            return Ok(());
+        };
+        let skin = viewer.card.skins.get(&guid).copied().unwrap_or_default();
+        self.assembly_choice = None;
+        self.assembly_confirmed = false;
+        self.switch(scene, viewer, tick, quanta, entity, (&hero, skin))
+    }
+
+    pub fn command_ack(&self, tick: u32) -> u32 {
+        self.input.processed.unwrap_or_else(|| {
+            self.input
+                .first_admitted
+                .map_or(tick, |frame| tick.min(frame.saturating_sub(1)))
+        })
+    }
+
+    pub fn queue_game_message(&mut self, tick: u32, received: Duration, message: Message) {
+        self.last_input_received = Some(received);
+        if let Some(report) = ClientGameMessage::read(&message).and_then(ClientWheelUse::read) {
+            if let Some(body) = self
+                .active_body_id()
+                .filter(|&id| id.entity == report.entity && self.owner_body_ready(id))
+            {
+                self.input.push(InputWork::WheelUse { body, report });
+            }
+            return;
+        }
+        if self.can_handle_game_message() {
+            self.queue_deferred_hero_pick(tick);
+            self.input.push(InputWork::Message {
+                message,
+                tick,
+                received,
+            });
+        }
+    }
+
+    pub fn queue_game_message_with_heroes(
+        &mut self,
+        heroes: &crate::game_heroes::HeroCatalog,
+        tick: u32,
+        received: Duration,
+        message: Message,
+    ) {
+        if let Some(report) = ClientGameMessage::read(&message).and_then(ClientWheelUse::read) {
+            if let Some(body) = self
+                .active_body_id()
+                .filter(|&id| id.entity == report.entity && self.owner_body_ready(id))
+            {
+                self.input.push(InputWork::WheelUse { body, report });
+            }
+            return;
+        }
+        if self.can_handle_game_message() {
+            self.queue_deferred_hero_pick(tick);
+            self.input.push(InputWork::Message {
+                message,
+                tick,
+                received,
+            });
+        } else {
+            self.defer_hero_pick(heroes, received, message);
+        }
+    }
+
+    pub fn queue_wheel_action(
+        &mut self,
+        simulation: &RoomSimulation,
+        message: &Message,
+        command_frame: Option<u32>,
+    ) {
+        let Some(body) = self
+            .active_body_id()
+            .filter(|&id| self.owner_body_ready(id))
+        else {
+            return;
+        };
+        if !simulation
+            .player_body(body)
+            .filter(|state| state.owner == self.owner && state.alive())
+            .and_then(|state| state.runtime.as_deref())
+            .is_some_and(OwnerBodyRuntime::wheel_actions_available)
+        {
+            return;
+        }
+        if let Some(action) = ClientWheelAction::read(message) {
+            if let Some(target) = action.target() {
+                if target == body.entity || !simulation.tracks_living_actor(target) {
+                    return;
+                }
+            }
+            self.input.push(InputWork::WheelAction {
+                body,
+                action,
+                command_frame,
+            });
+        }
+    }
+
+    pub fn queue_skin(&mut self, hero: u64, tick: u32, received: Duration) {
+        self.last_input_received = Some(received);
+        if self.can_handle_game_message() {
+            self.input.push(InputWork::Skin {
+                hero,
+                tick,
+                received,
+            });
+        }
+    }
+
+    pub(in crate::game_replication) fn apply_skin(
+        &mut self,
+        scene: &mut PreparedScene,
+        viewer: &PlayerAppearance<'_>,
+        hero: u64,
+        tick: u32,
+        now: Duration,
+        quanta: u32,
+    ) -> io::Result<()> {
+        let Some(body) = self.body.filter(|body| body.hero == hero) else {
+            return Ok(());
+        };
+        let Some(&skin) = viewer
+            .card
+            .skins
+            .get(&hero)
+            .filter(|&&skin| skin != body.skin)
+        else {
+            return Ok(());
+        };
+        if let Some(entity) = self.next_body(now) {
+            let hero =
+                scene.heroes().get(hero).cloned().ok_or_else(|| {
+                    invalid("active player hero is absent from the scene catalog")
+                })?;
+            self.switch_at(
+                scene,
+                viewer,
+                tick,
+                quanta,
+                entity,
+                (&hero, skin),
+                None,
+                BodyTransition::SkinRefresh,
+            )?;
+        }
+        Ok(())
+    }
+
+    pub fn queue_commands(&mut self, tick: u32, commands: &[Command]) {
+        if self.started.is_some() {
+            self.input
+                .commands(tick, commands, self.body_script.as_ref().map(|s| s.frame));
+        }
+    }
+
+    pub fn has_input_work(&self) -> bool {
+        !self.input.work.is_empty()
+    }
+
+    pub fn combat_body_active(&self) -> bool {
+        self.body_script.is_some()
+    }
+
+    pub fn take_hitscan(
+        &self,
+        simulation: &mut RoomSimulation,
+    ) -> Vec<(PosedHitscan, crate::game_hitscan::HitTargetPolicy)> {
+        let Some(id) = self.active_body_id() else {
+            return Vec::new();
+        };
+        simulation.take_player_hitscan(id)
+    }
+
+    pub fn advance_fields(
+        &mut self,
+        simulation: &mut RoomSimulation,
+        tick: u32,
+    ) -> io::Result<Option<(BodyId, Vec<HealingPulse>)>> {
+        let Some(id) = self
+            .body_script
+            .as_ref()
+            .filter(|script| script.projectiles.is_some())
+            .map(|script| script.id)
+        else {
+            return Ok(None);
+        };
+        let Some((pulses, expired_tokens)) = simulation.advance_player_fields(id, tick) else {
+            return Ok(None);
+        };
+        let Some(body) = self.body else {
+            return Ok((!pulses.is_empty()).then_some((id, pulses)));
+        };
+        let mut confirmed_parents = Vec::new();
+        let mut deliveries = Vec::new();
+        if let Some(projectiles) = self
+            .body_script
+            .as_mut()
+            .and_then(|script| script.projectiles.as_mut())
+        {
+            if let Some(state) = simulation.player_body(id) {
+                for (token, _) in &state.fields {
+                    for parent in projectiles.confirmed_entities(*token) {
+                        confirmed_parents.push((*token, parent));
+                    }
+                }
+            }
+            for token in expired_tokens {
+                projectiles.cancel(token, &mut deliveries);
+            }
+        }
+        if !confirmed_parents.is_empty() {
+            simulation.sync_player_field_deployables(id, &confirmed_parents, body.skin.guid, tick);
+        }
+        self.queue_projectiles(id, deliveries)?;
+        Ok((!pulses.is_empty()).then_some((id, pulses)))
+    }
+
+    pub fn take_projectile_launches(
+        &self,
+        simulation: &mut RoomSimulation,
+    ) -> Option<(BodyId, Vec<AdmittedFlight>)> {
+        let script = self.body_script.as_ref()?;
+        let launches = simulation.take_player_projectile_launches(script.id)?;
+        Some((script.id, launches))
+    }
+
+    pub fn finish_projectiles(
+        &mut self,
+        id: BodyId,
+        tick: u32,
+        outcomes: Vec<FlightOutcome>,
+    ) -> io::Result<()> {
+        let Some(projectiles) = self
+            .body_script
+            .as_mut()
+            .filter(|script| script.id == id)
+            .and_then(|script| script.projectiles.as_mut())
+        else {
+            return Ok(());
+        };
+        let mut deliveries = Vec::new();
+        for outcome in outcomes {
+            match outcome {
+                FlightOutcome::Ended {
+                    token,
+                    travelled,
+                    impact,
+                    point,
+                    authoritative_explosion,
+                    impact_count,
+                } => {
+                    let travelled = (travelled / TICK_PERIOD.as_secs_f64()).ceil() as u32;
+                    projectiles.flight_ended_at_with_explosion_and_impacts(
+                        token,
+                        travelled,
+                        tick,
+                        impact,
+                        point.map(|point| point.map(|axis| axis as f32)),
+                        authoritative_explosion,
+                        impact_count,
+                    );
+                }
+                FlightOutcome::Failed(token) => projectiles.cancel(token, &mut deliveries),
+                FlightOutcome::Handoff(token, actor) => {
+                    // The predicted flight ends at the handoff: its wire is
+                    // about to re-enter the stream as the deployed actor.
+                    // Releasing the token here retires the volley delivery
+                    // immediately (the fallback bound would keep the flight
+                    // alive for the full volley range and starve the plate's
+                    // registration — and with it the idle baseline — until
+                    // the bound expires).
+                    projectiles.flight_ended_at_with_explosion(token, 0, tick, true, None, false);
+                    if let Some(wire) = projectiles.original_entity(token) {
+                        self.mine_owner_handoffs.insert(actor, (token, wire));
+                    }
+                }
+            }
+        }
+        deliveries.extend(projectiles.advance(tick));
+        self.queue_projectiles(id, deliveries)
+    }
+
+    pub(in crate::game_replication) fn queue_projectiles(
+        &mut self,
+        id: BodyId,
+        deliveries: Vec<ProjectileDelivery>,
+    ) -> io::Result<()> {
+        if deliveries.is_empty() {
+            return Ok(());
+        }
+        for delivery in deliveries {
+            let update = match delivery {
+                ProjectileDelivery::Confirm {
+                    entity, definition, ..
+                } => {
+                    let (has_26, has_72) = self
+                        .body_script
+                        .as_ref()
+                        .and_then(|s| s.projectile_components.get(&definition).copied())
+                        .unwrap_or((false, false));
+                    crate::projectile_wire::confirmation_with_team_at(
+                        entity,
+                        definition,
+                        has_26.then_some(self.viewer_team),
+                        has_72.then_some(id.entity),
+                        [0.0; 3],
+                    )
+                }
+                other => other.update().map_err(invalid)?,
+            };
+            let delivery = match delivery {
+                ProjectileDelivery::Confirm { token, .. } => {
+                    self.projectile_destroys.remove(&update.entity);
+                    Delivery::ProjectileConfirm { id, token }
+                }
+                ProjectileDelivery::Destroy { token, .. } => {
+                    self.projectile_destroys.insert(update.entity, (id, token));
+                    Delivery::ProjectileDestroy { id, token }
+                }
+            };
+            self.push(Record { update, delivery });
+        }
+        self.remove_stale();
+        Ok(())
+    }
+
+    /// One unit per physics pose, unposed VM frame, pre-body command, or queued game message.
+    /// A fresh frame is committed only after its final pose has completed.
+    pub fn advance_input(
+        &mut self,
+        scene: &mut PreparedScene,
+        viewer: &PlayerAppearance<'_>,
+        quanta: u32,
+        budget: usize,
+    ) -> io::Result<(usize, bool)> {
+        let mut remaining = budget;
+        while remaining != 0 {
+            let Some(work) = self.input.work.pop_front() else {
+                break;
+            };
+            // Let the room settle these shots before a selection despawns
+            // the body that owns them, even if its script has stopped.
+            if matches!(work, InputWork::Message { .. } | InputWork::Skin { .. })
+                && self
+                    .active_body_id()
+                    .and_then(|id| scene.simulation().player_body(id))
+                    .is_some_and(|body| !body.hitscan.is_empty())
+            {
+                self.input.work.push_front(work);
+                break;
+            }
+            match work {
+                InputWork::Message {
+                    message,
+                    tick,
+                    received,
+                } => {
+                    self.game_message(scene, viewer, tick, received, quanta, &message)?;
+                    remaining -= 1;
+                }
+                InputWork::WheelAction {
+                    body,
+                    action,
+                    command_frame,
+                } => {
+                    let command_frame = command_frame.filter(|&frame| {
+                        self.input
+                            .admitted
+                            .is_some_and(|admitted| frame <= admitted)
+                    });
+                    let runtime = self
+                        .active_body_id()
+                        .filter(|&active| active == body && self.owner_body_ready(active))
+                        .and_then(|id| scene.simulation_mut().player_body_mut(id))
+                        .filter(|state| state.owner == self.owner && state.alive())
+                        .and_then(|state| state.runtime.as_mut())
+                        .filter(|runtime| runtime.wheel_actions_available());
+                    if let Some(runtime) = runtime {
+                        // A full or halted VM queue rejects the request locally.
+                        if let Err(e) = runtime.queue_wheel_selection(action, command_frame) {
+                            self.record_diagnostic(format!("wheel select: {e}"));
+                        }
+                    }
+                    remaining -= 1;
+                }
+                InputWork::WheelUse { body, report } => {
+                    let sent_instance_start = self
+                        .body_script
+                        .as_ref()
+                        .filter(|script| script.id == body)
+                        .and_then(|script| script.sent_spray_origin(report));
+                    if self.active_body_id() == Some(body) && self.owner_body_ready(body) {
+                        if let Some(runtime) = scene
+                            .simulation_mut()
+                            .player_body_mut(body)
+                            .filter(|state| state.owner == self.owner && state.alive())
+                            .and_then(|state| state.runtime.as_mut())
+                        {
+                            if let Err(e) = runtime.queue_wheel_use(report, sent_instance_start) {
+                                self.record_diagnostic(format!("wheel use: {e}"));
+                            }
+                        }
+                    }
+                    remaining -= 1;
+                }
+                InputWork::Skin {
+                    hero,
+                    tick,
+                    received,
+                } => {
+                    self.apply_skin(scene, viewer, hero, tick, received, quanta)?;
+                    remaining -= 1;
+                }
+                InputWork::Command {
+                    command,
+                    mut pending,
+                } => {
+                    let (used, complete) =
+                        self.advance_command(scene, command, &mut pending, quanta, remaining)?;
+                    remaining -= used;
+                    if !complete {
+                        self.input
+                            .work
+                            .push_front(InputWork::Command { command, pending });
+                        break;
+                    }
+                    self.input.processed = Some(command.frame);
+                }
+                InputWork::Leave => return Ok((budget - remaining + 1, true)),
+            }
+        }
+        if scene.simulation_mut().take_workshop_hero_select(self.owner) && !self.select_open {
+            self.scripted_select = ScriptedSelect::RaisePicked;
+        }
+        Ok((budget - remaining, false))
+    }
+}

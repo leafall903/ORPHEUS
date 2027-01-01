@@ -1,0 +1,37 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-ray-receiver",
+  "target_build": 104319,
+  "source": "Synthetic entity component and receiver records with the authored build 104319 field layout",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "catalog": {
+      "profiles": {
+        "default": "0x06900000000000AA",
+        "empty": "0x06900000000000BB",
+        "external": "0x06900000000000CC"
+      },
+      "table": {
+        "bindings": {
+          "0x04000000000000AA": "0x0E900000000000DD"
+        },
+        "receivers": {
+          "0x0E900000000000DD": {
+            "default": [3, 13],
+            "overrides": {
+              "0x06900000000000BB": [0, 0],
+              "0x06900000000000CC": [0, 1]
+            }
+          }
+        }
+      }
+    }
+  },
+  "expected": {
+    "default": [3, 13],
+    "empty": [0, 0],
+    "external": [0, 1],
+    "unknown_definition": null
+  }
+}

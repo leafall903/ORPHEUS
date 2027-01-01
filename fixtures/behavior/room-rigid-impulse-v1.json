@@ -1,0 +1,210 @@
+{
+  "schema_version": 1,
+  "case_id": "room-rigid-impulse-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "input": {
+    "receiver": "0x040000000000F401",
+    "unbound": "0x040000000000F402",
+    "topic": "0x024000000000F101",
+    "now_ms": 112,
+    "contact_filter": {
+      "$": "STUConfigVarFilter",
+      "m_84065FD1": 262144,
+      "m_condition": {"$": "STUConfigVarBool", "m_value": true}
+    },
+    "actors": [
+      {"wire": 101, "controller": 9, "flags": 8, "expected": 262216},
+      {"wire": 102, "controller": 0, "flags": 8, "expected": 72},
+      {"wire": 103, "controller": null, "flags": 0, "expected": 64},
+      {"wire": 104, "controller": 9, "flags": null, "expected": null}
+    ],
+    "accepted": [
+      {
+        "definition": "0x040000000000F401",
+        "position": [
+          0,
+          0,
+          2.5
+        ],
+        "yaw_radians": 3.141592653589793
+      },
+      {
+        "definition": "0x040000000000F402",
+        "position": [
+          0,
+          0,
+          0
+        ],
+        "yaw_radians": 0
+      },
+      {
+        "definition": "0x040000000000F402",
+        "position": [
+          0,
+          0,
+          1.501
+        ],
+        "yaw_radians": 0
+      }
+    ],
+    "radial": {
+      "center": [
+        0,
+        0,
+        0
+      ],
+      "radius": 0.5,
+      "strength": 3,
+      "impulse": 1
+    }
+  },
+  "expected": {
+    "directed": [
+      0,
+      7,
+      0
+    ],
+    "accumulated": [
+      0,
+      7,
+      4
+    ],
+    "untouched": [
+      0,
+      0,
+      0
+    ]
+  },
+  "bundle": {
+    "version": 1,
+    "graphs": [
+      {
+        "index": 98,
+        "items": 2,
+        "header": {
+          "m_nodesBitCount": 4,
+          "m_statesBitCount": 4,
+          "m_remoteSyncNodesBitCount": 4,
+          "m_syncVarsBitCount": 5
+        },
+        "fields": {},
+        "containers": {},
+        "nodes": [
+          {
+            "pos": 0,
+            "uid": 0,
+            "rid": 0,
+            "remote": -1,
+            "state": null,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptEntryGameMessage",
+            "fields": {
+              "m_gameMessage": {
+                "$": "STUConfigVarGameMessage",
+                "m_gameMessage": "0x024000000000F101"
+              },
+              "m_outPlug": {
+                "$": "Plug",
+                "links": [
+                  [
+                    1,
+                    "m_beginPlug"
+                  ]
+                ],
+                "m_FF3DAF1E": []
+              }
+            }
+          },
+          {
+            "pos": 1,
+            "uid": 1,
+            "rid": 1,
+            "remote": -1,
+            "state": 0,
+            "client_only": false,
+            "server_only": false,
+            "class": "STUStatescriptStatePhysicsExplosion",
+            "fields": {
+              "m_2BBEEAB8": true,
+              "m_ADEB6E05": false,
+              "m_position": {
+                "$": "STUConfigVarVec3",
+                "m_value": {
+                  "X": 0.0,
+                  "Y": 0.0,
+                  "Z": 0.0
+                }
+              },
+              "m_direction": {
+                "$": "STUConfigVarVec3",
+                "m_value": {
+                  "X": 0.0,
+                  "Y": 1.0,
+                  "Z": 0.0
+                }
+              },
+              "m_radius": 0.5,
+              "m_6EFD110C": 5.0,
+              "m_65438EEB": 2.0
+            }
+          }
+        ],
+        "entries": [
+          0
+        ],
+        "states": [
+          1
+        ],
+        "remote": [],
+        "sync_vars": [],
+        "unknown_nodes": []
+      }
+    ],
+    "bodies": {},
+    "entities": {
+      "0x040000000000F401": {
+        "name": "synthetic receiver sphere",
+        "graphs": [
+          {
+            "graph": 98,
+            "m_1EB5A024": [],
+            "m_75408640": 0
+          }
+        ],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100751,
+          "collision_mask": 8,
+          "center": [
+            0,
+            0,
+            1
+          ],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {}
+        }
+      },
+      "0x040000000000F402": {
+        "name": "synthetic unbound sphere",
+        "graphs": [],
+        "weapons": [],
+        "rigid_sphere": {
+          "model": 936748722493100752,
+          "collision_mask": 8,
+          "center": [
+            0.0,
+            0.0,
+            0.0
+          ],
+          "radius": 1.0,
+          "holder": {},
+          "root_hardpoints": {}
+        }
+      }
+    },
+    "missing": []
+  }
+}

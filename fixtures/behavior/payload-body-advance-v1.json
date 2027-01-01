@@ -1,0 +1,19 @@
+{
+  "schema": 1,
+  "build": "1.74.0.0.104319",
+  "map": "0x08000000000002C3",
+  "mode": "0x0230000000000015",
+  "sender": {
+    "graph": "0x0580000000001225",
+    "rail_state": 4,
+    "message": "0x0240000000000118",
+    "eligible_attackers_variable": 573
+  },
+  "receiver": {
+    "graph": "0x0580000000000C8E",
+    "wait_state": 50,
+    "max_wait_ms": 300,
+    "criterion": "0x0D80000000000815"
+  },
+  "out_of_range_metres": 60.0
+}

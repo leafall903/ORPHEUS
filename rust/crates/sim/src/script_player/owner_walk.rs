@@ -1,0 +1,46 @@
+use crate::{
+    mover::Mover,
+    script_init::{InitFault, MoveToKey},
+};
+
+use super::PlayerBodyRuntime;
+
+impl PlayerBodyRuntime {
+    pub(super) fn live_move(&self) -> Option<(MoveToKey, [f64; 3], f64)> {
+        if self.vitals_comp().vitals.death().is_some() {
+            return None;
+        }
+        let requests = self
+            .component
+            .snapshot()?
+            .instances
+            .iter()
+            .flat_map(|(&id, instance)| {
+                instance.states.iter().filter_map(move |(&raw, state)| {
+                    if !matches!(state.kind, crate::script_init::StateKind::MoveTo { .. }) {
+                        return None;
+                    }
+                    let (destination, speed) = state.move_request()?;
+                    Some((
+                        MoveToKey {
+                            instance: id,
+                            raw,
+                            activation: state.activation,
+                            start_ms: state.start_ms,
+                        },
+                        destination,
+                        speed,
+                    ))
+                })
+            });
+        // Deterministically pick the most recently activated/started move request.
+        requests.max_by_key(|(key, ..)| (key.start_ms, key.activation, key.instance, key.raw))
+    }
+
+    pub(super) fn report_move(&mut self, frame: u32, mover: &Mover) -> Result<(), InitFault> {
+        if let Some((key, outcome)) = mover.owner_move_result(frame) {
+            self.component.queue_move_result(frame, key, outcome)?;
+        }
+        Ok(())
+    }
+}

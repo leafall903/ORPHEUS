@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-rail-speed",
+  "target_build": 104319,
+  "source": "Synthetic signed speed inputs for an admitted rail state with an authored parent",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "entity": 821,
+    "variable": 36,
+    "initial_speed": 1.75,
+    "changed_speeds": [0.0, -0.3, null, 1.25],
+    "withdraw_at_ms": 48
+  },
+  "expected": {
+    "commands": [[0, 1.75], [0, 0.0], [0, -0.3], [0, null], [0, 1.25], [48, null]],
+    "without_rail_binding": []
+  }
+}

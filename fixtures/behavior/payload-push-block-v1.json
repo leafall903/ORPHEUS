@@ -1,0 +1,27 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-push-block",
+  "target_build": 104319,
+  "source": "Synthetic occupancy samples for the authored payload block switch, stack, and release wait",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "return_after_ms": 480,
+    "sample_interval_ms": 16,
+    "overshoot_ms": 7
+  },
+  "expected": {
+    "release_after_ms": 1000,
+    "player_speed": 1.5,
+    "block_stack_state": 36,
+    "block_variable": 3033
+  },
+  "forward": {
+    "direction_stack": 11,
+    "animation": 17,
+    "mapping": 58,
+    "shared_direction": 435,
+    "start_counter": 1,
+    "restart_counter": 2
+  }
+}

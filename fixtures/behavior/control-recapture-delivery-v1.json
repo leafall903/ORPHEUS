@@ -1,0 +1,21 @@
+{
+  "contract": "control-recapture-delivery",
+  "version": 1,
+  "target_build": 104319,
+  "scope": "Mode and point presentation during the Control recapture timeline",
+  "map": "0x08000000000004B7",
+  "stage": 2,
+  "viewers": {"existing_team": 0, "late_team": 1},
+  "expected": {
+    "context_variable": 23004,
+    "outline": {"owner": 11972, "locked": 10156},
+    "late_first_frame": 0,
+    "checkpoints": [
+      {"time": 91.0, "owner": -1, "capturer": 1, "capturing": true, "contested": false, "partial_progress": true},
+      {"time": 94.0, "owner": 1, "capturer": -1, "capturing": false, "contested": false},
+      {"time": 116.9, "owner": 1, "capturer": 0, "capturing": false, "contested": true, "retry_mode": true, "late_join": true},
+      {"time": 122.0, "owner": 0, "capturer": -1, "capturing": false, "contested": false},
+      {"time": 150.0, "owner": 1, "capturer": -1, "capturing": false, "contested": false, "retry_point": true, "retry_mode": true, "late_join": true}
+    ]
+  }
+}

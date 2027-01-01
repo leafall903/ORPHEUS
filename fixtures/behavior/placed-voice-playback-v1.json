@@ -1,0 +1,19 @@
+{
+  "schema_version": 1,
+  "case_id": "placed-voice-playback-v1",
+  "target_build": 104319,
+  "source": "104319 Paris placement StateScript 1BEE and authored mode assembly publication, with the ClientInVoice speaker and reliable record contract. The movement samples are synthetic.",
+  "evidence": "synthetic-inputs-with-prepared-runtime-regression",
+  "client_acceptance": "pending",
+  "input": {
+    "outside_offset": 40.0,
+    "step_ms": 16,
+    "submit_window_ms": 30000
+  },
+  "expected": {
+    "intro_delay_ms": 5000,
+    "voices_during_assembly": 0,
+    "voices_outside_radius": 0,
+    "retransmit_same_ordinal": true
+  }
+}

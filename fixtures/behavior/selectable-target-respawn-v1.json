@@ -1,0 +1,7 @@
+{
+  "schema_version": 1,
+  "case_id": "selectable-target-respawn-v1",
+  "evidence": "synthetic-rust",
+  "input": {"health": 100.0, "armour": 50.0, "shields": 25.0},
+  "expected": {"active_targets": 1, "slot": 3}
+}

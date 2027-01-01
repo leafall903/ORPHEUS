@@ -1,0 +1,53 @@
+{
+  "schema_version": 1,
+  "case_id": "room-layer-support.synthetic.v1",
+  "source": {
+    "basis": "Synthetic pitched room platform over a static street."
+  },
+  "evidence": "synthetic",
+  "platform_height": 0.4,
+  "rotation_about_z": 0.3490658503988659,
+  "mover_x": 0.25,
+  "maximum_height_error": 0.002,
+  "carry_per_tick": 0.0063,
+  "carry_ticks": 400,
+  "hull_edge_witness": {
+    "planes": [
+      [
+        0,
+        1,
+        0,
+        1
+      ],
+      [
+        -1,
+        0,
+        0,
+        0
+      ]
+    ],
+    "point": [
+      0,
+      1,
+      0
+    ],
+    "cast_normals": [
+      [
+        0,
+        1,
+        0
+      ],
+      [
+        -0.28,
+        0.96,
+        0
+      ]
+    ],
+    "probe_x": -0.125
+  },
+  "prepared_room": {
+    "carry_ticks": 240,
+    "minimum_horizontal_travel": 5.0,
+    "maximum_anchor_error": 0.003
+  }
+}

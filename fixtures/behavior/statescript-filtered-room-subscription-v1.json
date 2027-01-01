@@ -1,0 +1,47 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-filtered-room-subscription-v1",
+  "target_build": 104319,
+  "source": "104319 condition-only StateScript subscription with a message parameter and a receiver instance variable. Topics, entities, parameters and bounds are synthetic.",
+  "evidence": "synthetic-rust",
+  "client_acceptance": "pending",
+  "input": {
+    "recipient": 602,
+    "default_value": 17,
+    "topic": "0x0240000000000041",
+    "minimum": 8,
+    "steps": [
+      {
+        "sources": [
+          {"entity": 500, "started": 2, "targets": [602], "value": 7},
+          {"entity": 501, "started": 7, "targets": [602], "value": 8}
+        ]
+      },
+      {
+        "sources": [
+          {"entity": 501, "started": 7, "targets": [602], "value": 8},
+          {"entity": 500, "started": 2, "targets": [602], "value": 9}
+        ]
+      },
+      {
+        "sources": [
+          {"entity": 500, "started": 2, "targets": [602], "value": 7},
+          {"entity": 501, "started": 7, "targets": [604], "value": 9}
+        ]
+      },
+      {
+        "sources": [
+          {"entity": 500, "started": 2, "targets": [602], "value": 8}
+        ]
+      },
+      {"sources": []}
+    ]
+  },
+  "expected": [
+    {"entity": 501, "value": 8, "present": true, "absent": false},
+    {"entity": 500, "value": 9, "present": true, "absent": false},
+    {"entity": null, "value": 17, "present": false, "absent": true},
+    {"entity": 500, "value": 8, "present": true, "absent": false},
+    {"entity": null, "value": 17, "present": false, "absent": true}
+  ]
+}

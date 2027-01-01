@@ -1,0 +1,763 @@
+// Aim trainer in the Workshop Chamber, inspired by Seita's VAXTA (written from scratch).
+// Bots rush and strafe from the far side. Look at an orb high on the far wall and press
+// Interact to change how the bots move, which boosts you have and whether damage is shown.
+// Press Crouch and Melee twice within three seconds to die at once.
+// Hold Reload to step through unlimited ammo, then unlimited ultimate and abilities as well,
+// then ammo off, then both off.
+// A short press always reloads, unless unlimited ammo is on.
+// Change hero with the game's own hero screen (H); it takes you back to the roof.
+// The roof is the start: pick warm up or challenge there. Changing hero or dying returns to it.
+// Challenge: defeat ten bots before the clock runs out. Miss it and you drop a level.
+// Launch with: ORPHEUS_PRACTICE_MAP="Workshop Chamber"
+//              orpheus play --workshop-script assets/workshop/VAXTA.ow
+
+settings
+{
+    main
+    {
+        Mode Name: "VAXTA (remake)"
+        Description: "Aim trainer inspired by Seita's VAXTA, rewritten for ORPHEUS. Look at a choice and press Interact. Hold Reload for unlimited ammo."
+    }
+}
+
+variables
+{
+    global:
+        0: Human
+        1: StartedAt
+        2: Orbs
+        3: Names
+        4: Strafe
+        5: Level
+        6: Toggles
+        7: Colors
+        8: MinTurn
+        9: Bonus
+        10: k
+        11: Heroes
+        12: Pick
+        13: MaxTurn
+        14: Phase
+        15: Safe
+        16: StartLevel
+        17: Stage
+        18: StageKills
+        19: StageEnds
+        20: Menu
+        21: MenuNames
+        22: EndedAt
+        23: Notes
+        24: Boosts
+        25: BotNames
+        26: Cheats
+        27: CheatNotes
+        28: Front
+        29: MenuFlat
+    player:
+        0: i
+        1: side
+        2: kills
+        3: ready
+        4: hits
+        5: crits
+        8: shots
+        9: landed
+        10: shots0
+        11: landed0
+        6: hero
+        7: hud
+        12: askedAt
+        13: cheat
+        14: shownDamage
+        15: damageText
+        16: lastHitAt
+        17: clip
+}
+
+subroutines
+{
+    0: PlaceBots
+    1: DrawOrbs
+    2: ApplyBoosts
+    3: DrawMenu
+    4: NextStage
+}
+
+rule("Setup")
+{
+    event
+    {
+        Ongoing - Global;
+    }
+    actions
+    {
+        Global.Safe = 0;
+        Global.BotNames = 1;
+        Global.Cheats = Array(Custom String("AMMO: NORMAL   ULT + ABILITIES: NORMAL"), Custom String("AMMO: UNLIMITED   ULT + ABILITIES: NORMAL"), Custom String("AMMO: UNLIMITED   ULT + ABILITIES: UNLIMITED"), Custom String("AMMO: NORMAL   ULT + ABILITIES: UNLIMITED"));
+        Global.CheatNotes = Array(Custom String("UNLIMITED ULT + ABILITIES OFF"), Custom String("UNLIMITED AMMO ON"), Custom String("UNLIMITED ULT + ABILITIES ON"), Custom String("UNLIMITED AMMO OFF"));
+        Global.Bonus = 0;
+        Global.Strafe = 3;
+        Global.Notes = Array(Custom String("BOTS DO NOT STRAFE FROM WALL TO WALL"), Custom String("50% OF BOTS MOVEMENT IS FULL STRAFING LEFT AND RIGHT"), Custom String("75% OF BOTS MOVEMENT IS FULL STRAFING LEFT AND RIGHT"), Custom String("100% OF BOTS MOVEMENT IS FULL STRAFING LEFT AND RIGHT"), Custom String("VERY EASY MOVEMENT PATTERN: BOTS CHANGE DIRECTION 1 - 2.5S"), Custom String("EASY MOVEMENT PATTERN: BOTS CHANGE DIRECTION 0.5 - 1.75S"), Custom String("NORMAL MOVEMENT PATTERN: BOTS CHANGE DIRECTION 0.25 - 1.25S"), Custom String("HARD MOVEMENT PATTERN: BOTS CHANGE DIRECTION 0.1 - 0.6S"));
+        Global.Boosts = Array(Custom String("BOUNCING BOTS"), Custom String("25% SPEED BOOST"), Custom String("MERCY DAMAGE BOOST"), Custom String("NANO BOOST"), Custom String("ALL HEROES"), Custom String("BOTS SPEED UP WITH EVERY KILL"), Custom String("DAMAGE NUMBERS"));
+        Global.Level = 2;
+        Global.MinTurn = Array(1, 0.5, 0.25, 0.1);
+        Global.MaxTurn = Array(2.5, 1.75, 1.25, 0.6);
+        Global.Heroes = Array(Hero(Tracer), Hero(Genji), Hero(Hanzo), Hero(Widowmaker), Hero(Ana), Hero(Soldier: 76), Hero(Ashe), Hero(Zenyatta));
+        Global.Orbs = Array(Vector(-17.8, 9.4, -1.5), Vector(-17.8, 9.4, -4.5), Vector(-17.8, 9.4, -7.5), Vector(-17.8, 9.4, -10.5), Vector(-17.8, 6.6, -1.5), Vector(-17.8, 6.6, -4.5), Vector(-17.8, 6.6, -7.5), Vector(-17.8, 6.6, -10.5), Vector(-17.8, 12.2, -6), Vector(-17.8, 9.4, 10.5), Vector(-17.8, 9.4, 7.5), Vector(-17.8, 9.4, 4.5), Vector(-17.8, 6.6, 10.5), Vector(-17.8, 6.6, 7.5), Vector(-17.8, 6.6, 4.5));
+        Global.Names = Array(Custom String("0%"), Custom String("50%"), Custom String("75%"), Custom String("100%"), Custom String("V.EASY"), Custom String("EASY"), Custom String("NORM"), Custom String("HARD"), Custom String("BOUNCE"), Custom String("SPEED"), Custom String("MERCY BOOST"), Custom String("NANO BOOST"), Custom String("ALL HEROES"), Custom String("SPEED UP"), Custom String("DAMAGE NUMBERS"));
+        Global.Colors = Array(Color(Lime Green), Color(Green), Color(Orange), Color(Red));
+        Global.Toggles = Array(0, 0, 0, 0, 1, 0, 1);
+        Global.StartLevel = 1;
+        Global.MenuFlat = Array(Vector(0, 47.6, -10), Vector(0, 50, -10), Vector(-6, 50.2, -10), Vector(-6, 48.8, -10), Vector(6, 51.6, -10), Vector(6, 50.2, -10), Vector(6, 48.8, -10), Vector(6, 47.4, -10), Vector(-6, 47.4, -10));
+        Global.MenuNames = Array(Custom String("START WARM UP"), Custom String("START CHALLENGE"), Custom String("YOU CAN DIE"), Custom String("YOU CAN'T DIE"), Custom String("1"), Custom String("5"), Custom String("10"), Custom String("20"), Custom String("BOT NAMES: ON"));
+    }
+}
+
+rule("Draw the roof menu: the current choices are green")
+{
+    event
+    {
+        Subroutine;
+        DrawMenu;
+    }
+    actions
+    {
+        Destroy All Effects;
+        Destroy All In-World Text;
+        Global.Menu = Mapped Array(Global.MenuFlat, Vector(X Component Of(Current Array Element) * (0 - Z Component Of(Global.Front)) + 10 * X Component Of(Global.Front), Y Component Of(Current Array Element), X Component Of(Current Array Element) * X Component Of(Global.Front) + 10 * Z Component Of(Global.Front)));
+        For Global Variable(k, 0, 9, 1);
+            Create In-World Text(All Players(All Teams), Value In Array(Global.MenuNames, Evaluate Once(Global.k)), Value In Array(Global.Menu, Evaluate Once(Global.k)), 1.5, Do Not Clip, Visible To Position String and Color, If-Then-Else(Or(Or(Compare(Evaluate Once(Global.k), ==, 0), Compare(Evaluate Once(Global.k), ==, Global.Safe + 2)), Compare(Value In Array(Array(0, 0, 0, 0, 1, 5, 10, 20), Evaluate Once(Global.k)), ==, Global.StartLevel)), Color(Green), If-Then-Else(Compare(Evaluate Once(Global.k), ==, 8), If-Then-Else(Compare(Global.BotNames, ==, 1), Color(Green), Color(Red)), If-Then-Else(Compare(Evaluate Once(Global.k), ==, 1), Color(Red), Color(White)))), Default Visibility);
+        End;
+        Create In-World Text(All Players(All Teams), Custom String("STARTING LEVEL"), Vector(6 * (0 - Z Component Of(Global.Front)) + 10 * X Component Of(Global.Front), 53.0, 6 * X Component Of(Global.Front) + 10 * Z Component Of(Global.Front)), 1.2, Do Not Clip, Visible To, Color(Red), Default Visibility);
+        Create In-World Text(All Players(All Teams), Custom String("LOOK AT A CHOICE AND PRESS F"), Vector(0 * (0 - Z Component Of(Global.Front)) + 10 * X Component Of(Global.Front), 53.0, 0 * X Component Of(Global.Front) + 10 * Z Component Of(Global.Front)), 1.2, Do Not Clip, Visible To, Color(White), Default Visibility);
+        Create In-World Text(All Players(All Teams), Custom String("PRESS LEFT CTRL + V TWICE TO DIE AND RESTART"), Vector(0 * (0 - Z Component Of(Global.Front)) + 10 * X Component Of(Global.Front), 52.2, 0 * X Component Of(Global.Front) + 10 * Z Component Of(Global.Front)), 1.2, Do Not Clip, Visible To, Color(White), Default Visibility);
+        Create In-World Text(All Players(All Teams), Custom String("HOLD R: UNLIMITED AMMO, THEN ULT + ABILITIES, THEN OFF"), Vector(0 * (0 - Z Component Of(Global.Front)) + 10 * X Component Of(Global.Front), 51.4, 0 * X Component Of(Global.Front) + 10 * Z Component Of(Global.Front)), 1.2, Do Not Clip, Visible To, Color(White), Default Visibility);
+    }
+}
+
+rule("Draw the orbs: a yellow label is the selected choice; switches are green when on, red when off")
+{
+    event
+    {
+        Subroutine;
+        DrawOrbs;
+    }
+    actions
+    {
+        Destroy All Effects;
+        Destroy All In-World Text;
+        For Global Variable(k, 0, 15, 1);
+            Create Effect(All Players(All Teams), Sphere, If-Then-Else(If-Then-Else(Compare(Evaluate Once(Global.k), <, 8), Or(Compare(Evaluate Once(Global.k), ==, Global.Strafe), Compare(Evaluate Once(Global.k), ==, Global.Level + 4)), Compare(Value In Array(Global.Toggles, Evaluate Once(Global.k) - 8), ==, 1)), Color(Green), Color(Red)), Value In Array(Global.Orbs, Evaluate Once(Global.k)), 0.85, Visible To Position Radius and Color);
+            Create In-World Text(All Players(All Teams), Value In Array(Global.Names, Evaluate Once(Global.k)), Value In Array(Global.Orbs, Evaluate Once(Global.k)) + Vector(0, 0.15, 0), 1, Do Not Clip, Visible To Position String and Color, If-Then-Else(If-Then-Else(Compare(Evaluate Once(Global.k), <, 8), Or(Compare(Evaluate Once(Global.k), ==, Global.Strafe), Compare(Evaluate Once(Global.k), ==, Global.Level + 4)), Compare(Value In Array(Global.Toggles, Evaluate Once(Global.k) - 8), ==, 1)), Color(Yellow), Color(White)), Default Visibility);
+        End;
+        Create In-World Text(All Players(All Teams), Custom String("BOT MOVEMENT"), Vector(-17.8, 14, -6), 1.2, Do Not Clip, Visible To, Color(White), Default Visibility);
+        Create In-World Text(All Players(All Teams), Custom String("F TO CHANGE SETTINGS"), Vector(-17.8, 11.2, 7.5), 1.2, Do Not Clip, Visible To, Color(White), Default Visibility);
+    }
+}
+
+rule("Apply the boosts to the player and the speed to the bots")
+{
+    event
+    {
+        Subroutine;
+        ApplyBoosts;
+    }
+    actions
+    {
+        Set Damage Dealt(Global.Human, 100 + 50 * Value In Array(Global.Toggles, 3) + 30 * Value In Array(Global.Toggles, 2));
+        Set Damage Received(Global.Human, (1 - Global.Safe) * (100 - 50 * Value In Array(Global.Toggles, 3)));
+        Set Move Speed(Global.Human, 100 + 25 * Value In Array(Global.Toggles, 1));
+        Set Move Speed(All Players(Team 2), 100 + Global.Bonus);
+    }
+}
+
+rule("Press Interact on a roof choice")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Event Player.ready == 1;
+        Global.Phase == 0;
+        Is Button Held(Event Player, Button(Interact)) == True;
+    }
+    actions
+    {
+        Event Player.side = -1;
+        For Player Variable(Event Player, i, 0, 9, 1);
+            If(Distance Between(Value In Array(Global.Menu, Event Player.i), Eye Position(Event Player) + Facing Direction Of(Event Player) * Distance Between(Eye Position(Event Player), Value In Array(Global.Menu, Event Player.i))) < 0.9);
+                Event Player.side = Event Player.i;
+            End;
+        End;
+        Abort If(Event Player.side < 0);
+        If(Event Player.side == 8);
+            Global.BotNames = 1 - Global.BotNames;
+            Global.MenuNames[8] = If-Then-Else(Compare(Global.BotNames, ==, 1), Custom String("BOT NAMES: ON"), Custom String("BOT NAMES: OFF"));
+            Small Message(Event Player, Value In Array(Global.MenuNames, 8));
+        Else If(Event Player.side >= 4);
+            Global.StartLevel = Value In Array(Array(1, 5, 10, 20), Event Player.side - 4);
+            Small Message(Event Player, Custom String("STARTING LEVEL SET TO {0}", Global.StartLevel));
+        Else If(Event Player.side >= 2);
+            Global.Safe = Event Player.side - 2;
+            Small Message(Event Player, If-Then-Else(Compare(Global.Safe, ==, 1), Custom String("BOTS CAN'T KILL YOU"), Custom String("BOTS CAN KILL YOU")));
+        Else;
+            Event Player.kills = 0;
+            Event Player.hits = 0;
+            Event Player.crits = 0;
+            Event Player.shots = 0;
+            Event Player.landed = 0;
+            Event Player.shots0 = Player Hero Stat(Event Player, Hero Of(Event Player), Shots Fired);
+            Event Player.landed0 = Player Hero Stat(Event Player, Hero Of(Event Player), Shots Hit);
+            Global.Bonus = 0;
+            Global.StartedAt = Total Time Elapsed;
+            Teleport(Event Player, Vector(8, 0.2, 0));
+            Global.Stage = Global.StartLevel;
+            Call Subroutine(NextStage);
+            Global.Phase = Event Player.side + 1;
+            If(Global.Phase == 2);
+                Destroy All Effects;
+                Destroy All In-World Text;
+                Call Subroutine(PlaceBots);
+                Call Subroutine(NextStage);
+            Else;
+                Call Subroutine(DrawOrbs);
+                Call Subroutine(PlaceBots);
+            End;
+        End;
+    }
+}
+
+rule("Hold Reload: ammo on, ultimate and abilities on, ammo off, ultimate and abilities off")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Button Held(Event Player, Button(Reload)) == True;
+    }
+    actions
+    {
+        Wait(0.6, Abort When False);
+        Event Player.cheat = (Event Player.cheat + 1) % 4;
+        Small Message(Event Player, Value In Array(Global.CheatNotes, Event Player.cheat));
+    }
+}
+
+rule("Press Crouch and Melee twice to die")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Is Button Held(Event Player, Button(Crouch)) == True;
+        Is Button Held(Event Player, Button(Melee)) == True;
+    }
+    actions
+    {
+        If(And(Event Player.askedAt > 0, Total Time Elapsed - Event Player.askedAt < 3));
+            Event Player.askedAt = 0;
+            Kill(Event Player, Null);
+        Else;
+            Event Player.askedAt = Total Time Elapsed;
+            Small Message(Event Player, Custom String("PRESS {0} + {1} AGAIN TO DIE", Input Binding String(Button(Crouch)), Input Binding String(Button(Melee))));
+        End;
+    }
+}
+
+rule("Press Interact on an orb to change it")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Event Player.ready == 1;
+        Global.Phase > 0;
+        Is Button Held(Event Player, Button(Interact)) == True;
+    }
+    actions
+    {
+        Event Player.side = -1;
+        Abort If(Global.Phase == 2);
+        For Player Variable(Event Player, i, 0, 15, 1);
+            If(Distance Between(Value In Array(Global.Orbs, Event Player.i), Eye Position(Event Player) + Facing Direction Of(Event Player) * Distance Between(Eye Position(Event Player), Value In Array(Global.Orbs, Event Player.i))) < 1.3);
+                Event Player.side = Event Player.i;
+            End;
+        End;
+        Abort If(Event Player.side < 0);
+        If(Event Player.side < 4);
+            Global.Strafe = Event Player.side;
+        Else If(Event Player.side < 8);
+            Global.Level = Event Player.side - 4;
+        Else;
+            Global.Toggles[Event Player.side - 8] = 1 - Value In Array(Global.Toggles, Event Player.side - 8);
+            Global.Bonus = 0;
+        End;
+        // TODO: the server cannot change a player's speed yet, so the SPEED orb only changes colour.
+        If(Event Player.side == 9);
+            Small Message(Event Player, Custom String("SPEED BOOST DOES NOT WORK YET"));
+        Else If(Event Player.side >= 8);
+            Small Message(Event Player, Custom String("{0} {1}", If-Then-Else(Compare(Value In Array(Global.Toggles, Event Player.side - 8), ==, 1), Custom String("ACTIVATING"), Custom String("DEACTIVATING")), Value In Array(Global.Boosts, Event Player.side - 8)));
+        Else;
+            Small Message(Event Player, Value In Array(Global.Notes, Event Player.side));
+        End;
+        Call Subroutine(ApplyBoosts);
+        If(Event Player.side == 12);
+            Call Subroutine(PlaceBots);
+        End;
+    }
+}
+
+rule("Challenge: start the clock of the current level")
+{
+    event
+    {
+        Subroutine;
+        NextStage;
+    }
+    actions
+    {
+        Global.StageKills = 0;
+        Global.StageEnds = Total Time Elapsed + Max(20, 30 - 0.5 * Max(0, Global.Stage - 10));
+        If(Array Contains(Array(1, 5, 10, 20, 30), Global.Stage));
+            Set Player Health(Global.Human, Max Health(Global.Human));
+        End;
+    }
+}
+
+rule("Challenge: ten kills in time go up, more than ten seconds left skip a level")
+{
+    event
+    {
+        Ongoing - Global;
+    }
+    conditions
+    {
+        Global.Phase == 2;
+        Global.StageKills >= 10;
+    }
+    actions
+    {
+        Global.Stage += If-Then-Else(Compare(Global.StageEnds - Total Time Elapsed, >, 10), 2, 1);
+        Call Subroutine(NextStage);
+    }
+}
+
+rule("Challenge: out of time, one level down")
+{
+    event
+    {
+        Ongoing - Global;
+    }
+    conditions
+    {
+        Global.Phase == 2;
+        Global.StageKills < 10;
+        Total Time Elapsed > Global.StageEnds;
+    }
+    actions
+    {
+        Global.Stage = Max(1, Global.Stage - 1);
+        Call Subroutine(NextStage);
+    }
+}
+
+rule("Challenge: bots throw at the player, more often on higher levels")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+        Global.Phase == 2;
+        Global.Safe == 0;
+    }
+    actions
+    {
+        Wait(Random Real(1, Max(2, 6 - 0.25 * Global.Stage)), Abort When False);
+        Start Holding Button(Event Player, Button(Primary Fire));
+        Wait(0.250, Ignore Condition);
+        Stop Holding Button(Event Player, Button(Primary Fire));
+        Loop If Condition Is True;
+    }
+}
+
+rule("Place six bots on the far side")
+{
+    event
+    {
+        Subroutine;
+        PlaceBots;
+    }
+    actions
+    {
+        Destroy All Dummy Bots;
+        Wait(0.5, Ignore Condition);
+        For Global Variable(Pick, 0, 6, 1);
+            Create Dummy Bot(Value In Array(Global.Heroes, If-Then-Else(Value In Array(Global.Toggles, 4), Random Integer(0, 7), 1)), Team 2, Global.Pick, Vector(Random Real(-14, -3), 0.2, Random Real(-8, 8)), Vector(1, 0, 0));
+            Wait(0.032, Ignore Condition);
+            If(Global.BotNames == 0);
+                Start Forcing Dummy Bot Name(Players In Slot(Global.Pick, Team 2), Custom String(" "));
+            End;
+            Wait(0.120, Ignore Condition);
+        End;
+        Call Subroutine(ApplyBoosts);
+    }
+}
+
+rule("Take the player to the roof at the start, after dying and after a hero change")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Event Player.ready == 0;
+    }
+    actions
+    {
+        Event Player.ready = 1;
+        If(Global.Phase > 0);
+            Global.EndedAt = Total Time Elapsed;
+        End;
+        Global.Phase = 0;
+        Set Respawn Max Time(Event Player, 2);
+        Global.Human = Event Player;
+        Event Player.hero = Hero Of(Event Player);
+        Destroy All Dummy Bots;
+        Wait(0.100, Ignore Condition);
+        Global.Front = Vector(X Component Of(Facing Direction Of(Event Player)), 0, Z Component Of(Facing Direction Of(Event Player)));
+        Global.Front = If-Then-Else(Distance Between(Global.Front, Vector(0, 0, 0)) > 0.05, Normalize(Global.Front), Vector(0, 0, -1));
+        Call Subroutine(DrawMenu);
+        If(Event Player.hud == 0);
+            Event Player.hud = 1;
+            Create HUD Text(Event Player, Null, Null, Custom String("TIMER: {0}", Round To Integer(If-Then-Else(Compare(Global.Phase, ==, 0), Global.EndedAt, Total Time Elapsed) - Global.StartedAt, Down)), Left, 0, Color(White), Color(White), Color(Orange), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("KILLS: {0}", Event Player.kills), Left, 1, Color(White), Color(White), Color(Aqua), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("KILLS PER MIN: {0}", Round To Integer(Event Player.kills * 60 / Max(1, If-Then-Else(Compare(Global.Phase, ==, 0), Global.EndedAt, Total Time Elapsed) - Global.StartedAt), Down)), Left, 2, Color(White), Color(White), Color(Sky Blue), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("ACCURACY: {0} %", Round To Integer(Event Player.landed * 100 / Max(1, Event Player.shots), Down)), Left, 3, Color(White), Color(White), Color(Lime Green), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("CRIT ACCURACY: {0} %", Round To Integer(Event Player.crits * 100 / Max(1, Event Player.hits), Down)), Left, 4, Color(White), Color(White), Color(Turquoise), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("PRESS H TO CHANGE HERO"), Left, 5, Color(White), Color(White), Color(White), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Custom String("HOLD R: UNLIMITED AMMO, THEN ULT + ABILITIES, THEN OFF"), Left, 6, Color(White), Color(White), Color(White), Visible To and String, Default Visibility);
+            Create HUD Text(Event Player, Null, Null, Value In Array(Global.Cheats, Event Player.cheat), Left, 7, Color(White), Color(White), Color(Yellow), Visible To and String, Default Visibility);
+            Create HUD Text(If-Then-Else(Compare(Global.Phase, ==, 2), Event Player, Null), Null, Null, Custom String("LEVEL {0}   KILLS {1}/10   TIME {2}", Global.Stage, Global.StageKills, Round To Integer(Max(0, Global.StageEnds - Total Time Elapsed), Up)), Left, 8, Color(White), Color(White), Value In Array(Array(Color(White), Color(White), Color(Red)), Global.Phase), Visible To and String, Default Visibility);
+        End;
+        Teleport(Event Player, Vector(0, 46.3, 0));
+    }
+}
+
+rule("Dying, falling off the roof or changing hero sends the player back")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Event Player.ready == 1;
+        Or(Is Dead(Event Player), Or(Compare(Y Component Of(Position Of(Event Player)), <, -5), And(Is Alive(Event Player), Compare(Hero Of(Event Player), !=, Event Player.hero)))) == True;
+    }
+    actions
+    {
+        Event Player.ready = 0;
+        Wait(1.5, Ignore Condition);
+        Loop If Condition Is True;
+    }
+}
+
+rule("Bot moves: the strafe share decides how often a bot goes fully left or right")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+    }
+    actions
+    {
+        Start Facing(Event Player, Direction Towards(Eye Position(Event Player), Eye Position(Global.Human)), 360, To World, Direction and Turn Rate);
+        Event Player.side = Random Value In Array(Array(-1, 1));
+        If(Random Real(0, 1) < If-Then-Else(Compare(Global.Phase, ==, 2), 0.5, Value In Array(Array(0, 0.5, 0.75, 1), Global.Strafe)));
+            Start Throttle In Direction(Event Player, Vector(Event Player.side, 0, 0), 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Else If(Distance Between(Event Player, Global.Human) < 7);
+            Start Throttle In Direction(Event Player, Vector(Event Player.side * 0.3, 0, -1), 1, To Player, Replace existing throttle, Direction and Magnitude);
+        Else;
+            Start Throttle In Direction(Event Player, Vector(Event Player.side * 0.3, 0, 1), 1, To Player, Replace existing throttle, Direction and Magnitude);
+        End;
+        If(Global.Phase == 2);
+            Wait(Random Real(Max(0.1, 1 - 0.075 * Global.Stage), Max(0.6, 2.5 - 0.15 * Global.Stage)), Abort When False);
+        Else;
+            Wait(Random Real(Value In Array(Global.MinTurn, Global.Level), Value In Array(Global.MaxTurn, Global.Level)), Abort When False);
+        End;
+        Loop If Condition Is True;
+    }
+}
+
+rule("Bounce: every bot is thrown up again as soon as it lands")
+{
+    event
+    {
+        Ongoing - Each Player;
+        Team 2;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Is Alive(Event Player) == True;
+        Value In Array(Global.Toggles, 0) == 1;
+        Is On Ground(Event Player) == True;
+    }
+    actions
+    {
+        Apply Impulse(Event Player, Up, 12, To World, Cancel Contrary Motion);
+        Wait(0.250, Abort When False);
+        Loop If Condition Is True;
+    }
+}
+
+rule("Follow the shots of this round")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Global.Phase > 0;
+        Player Hero Stat(Event Player, Hero Of(Event Player), Shots Fired) - Event Player.shots0 + Player Hero Stat(Event Player, Hero Of(Event Player), Shots Hit) - Event Player.landed0 != Event Player.shots + Event Player.landed;
+    }
+    actions
+    {
+        Event Player.shots = Player Hero Stat(Event Player, Hero Of(Event Player), Shots Fired) - Event Player.shots0;
+        Event Player.landed = Player Hero Stat(Event Player, Hero Of(Event Player), Shots Hit) - Event Player.landed0;
+        Wait(0.016, Ignore Condition);
+        Loop If Condition Is True;
+    }
+}
+
+rule("Damage numbers: add up the damage a bot takes in one burst")
+{
+    event
+    {
+        Player Dealt Damage;
+        All;
+        All;
+    }
+    conditions
+    {
+        Value In Array(Global.Toggles, 6) == 1;
+        Is Dummy Bot(Event Player) == False;
+        Is Dummy Bot(Victim) == True;
+    }
+    actions
+    {
+        Victim.shownDamage += Event Damage;
+        Victim.lastHitAt = Total Time Elapsed;
+    }
+}
+
+rule("Damage numbers: show the sum above the bot until a second passes without a hit")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == True;
+        Event Player.shownDamage > 0;
+    }
+    actions
+    {
+        Create In-World Text(All Players(All Teams), Round To Integer(Event Player.shownDamage, To Nearest), Position Of(Event Player) + Vector(0, 2.6, 0), 2, Do Not Clip, Visible To Position and String, Color(Yellow), Default Visibility);
+        Event Player.damageText = Last Text ID;
+        Wait Until(Total Time Elapsed - Event Player.lastHitAt > 1, 30);
+        Destroy In-World Text(Event Player.damageText);
+        Event Player.shownDamage = 0;
+    }
+}
+
+rule("Count hits and crits")
+{
+    event
+    {
+        Player Dealt Damage;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Dummy Bot(Victim) == True;
+    }
+    actions
+    {
+        Event Player.hits += 1;
+        If(Event Was Critical Hit);
+            Event Player.crits += 1;
+        End;
+    }
+}
+
+rule("Count kills; with SPEED UP on, bots get two percent faster each time")
+{
+    event
+    {
+        Player Dealt Final Blow;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Dummy Bot(Victim) == True;
+    }
+    actions
+    {
+        Event Player.kills += 1;
+        Global.StageKills += 1;
+        If(Value In Array(Global.Toggles, 5) == 1);
+            Global.Bonus = Min(100, Global.Bonus + 2);
+            Call Subroutine(ApplyBoosts);
+        End;
+    }
+}
+
+rule("Unlimited ammo: a clip of zero never runs dry")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Or(Compare(Event Player.cheat, ==, 1), Compare(Event Player.cheat, ==, 2)) == True;
+        Max Ammo(Event Player, 0) > 0;
+    }
+    actions
+    {
+        Event Player.clip = Max Ammo(Event Player, 0);
+        Set Max Ammo(Event Player, 0, 0);
+        Wait(0.100, Ignore Condition);
+        Loop If Condition Is True;
+    }
+}
+
+rule("Normal ammo: the clip gets its size back, full")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Or(Compare(Event Player.cheat, ==, 1), Compare(Event Player.cheat, ==, 2)) == False;
+        Event Player.clip > 0;
+    }
+    actions
+    {
+        Set Max Ammo(Event Player, 0, Event Player.clip);
+        Set Ammo(Event Player, 0, Event Player.clip);
+        Event Player.clip = 0;
+    }
+}
+
+rule("Unlimited ultimate")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Event Player.cheat >= 2;
+        Ultimate Charge Percent(Event Player) < 100;
+    }
+    actions
+    {
+        Set Ultimate Charge(Event Player, 100);
+        Wait(0.250, Ignore Condition);
+        Loop If Condition Is True;
+    }
+}
+
+rule("Unlimited abilities: no cooldowns")
+{
+    event
+    {
+        Ongoing - Each Player;
+        All;
+        All;
+    }
+    conditions
+    {
+        Is Dummy Bot(Event Player) == False;
+        Is Alive(Event Player) == True;
+        Event Player.cheat >= 2;
+    }
+    actions
+    {
+        Set Ability Cooldown(Event Player, Button(Ability 1), 0);
+        Set Ability Cooldown(Event Player, Button(Ability 2), 0);
+        Set Ability Cooldown(Event Player, Button(Secondary Fire), 0);
+        Wait(0.250, Ignore Condition);
+        Loop If Condition Is True;
+    }
+}

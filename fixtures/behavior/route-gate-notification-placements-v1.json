@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "input": {
+    "mode_identifier": 18,
+    "rail": [{"open_gate": 41}, {"close_gate": 42}, {"open_gate": 41}, {"open_gate": 0}, {}],
+    "placements": [
+      {"placeable": 8, "identifier": 0, "tags": [41, 42], "graph": 501, "subscribes": true},
+      {"placeable": 10, "identifier": 18, "tags": [42], "graph": 502, "subscribes": true},
+      {"placeable": 12, "identifier": 19, "tags": [42], "graph": 503, "subscribes": true},
+      {"placeable": 14, "identifier": 0, "tags": [41], "graph": 504, "subscribes": false},
+      {"placeable": 16, "identifier": 0, "tags": [0, 43], "graph": 505, "subscribes": true}
+    ]
+  },
+  "expected": {"placeables": [8, 10], "graph_roots": [501, 502]}
+}

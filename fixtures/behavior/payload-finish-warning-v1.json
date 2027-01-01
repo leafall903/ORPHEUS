@@ -1,0 +1,32 @@
+{
+  "schema_version": 1,
+  "case_id": "payload-finish-warning",
+  "target_build": 104319,
+  "source": "104319 cart distance watcher and announcer paths, exercised with a synthetic rail sample timeline",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "map": "0x08000000000002C3",
+    "mode": "0x0230000000000015",
+    "samples": [
+      [76000, 15.01, false, 0],
+      [76100, 14.99, true, 0],
+      [77100, 16.0, false, 0],
+      [77600, 12.0, true, 0],
+      [80100, 12.0, true, 0],
+      [81599, 12.0, true, 0],
+      [81600, 12.0, true, 1],
+      [82600, 12.0, true, 1],
+      [83600, 16.0, false, 1]
+    ]
+  },
+  "expected": {
+    "music_state": 75,
+    "music_remote": 34,
+    "music_message": "0x0240000000000665",
+    "callout_position": 202,
+    "callout_remote": 40,
+    "callout_message": "0x0240000000000933",
+    "retired_server_stimulus": 409
+  }
+}

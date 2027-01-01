@@ -1,0 +1,203 @@
+//! Import authored entity metadata from DataTool's local XML exports.
+
+use std::{
+    collections::BTreeSet,
+    fs::{self, File},
+    io::{self, Read},
+    path::Path,
+};
+
+use roxmltree::{Document, Node};
+use serde_json::Value;
+
+use super::{RuntimeError, at};
+use crate::format::{TARGET_TAG_TYPE, parse_guid};
+
+const DRAGONML: &str = "https://yretenai.com/dragonml/v1";
+const ENTITY_TYPE: u64 = 0x400;
+const RESOURCE_INDEX_MASK: u64 = (1 << 48) - 1;
+const MAX_XML_BYTES: u64 = 16 * 1024 * 1024;
+
+pub(super) fn apply(input: &Path, xml_dir: &Path, bundle: &mut Value) -> Result<(), RuntimeError> {
+    if !at(xml_dir, fs::metadata(xml_dir))?.is_dir() {
+        return at(
+            xml_dir,
+            Err(invalid("expected a DataTool .003 XML directory")),
+        );
+    }
+
+    let mut groups: Vec<String> = Vec::new();
+    if let Some(root) = bundle.as_object() {
+        for (key, val) in root {
+            if key == "bodies" || key == "entities" {
+                groups.push(format!("/{key}"));
+            } else if val.get("entities").is_some_and(Value::is_object) {
+                groups.push(format!("/{key}/entities"));
+            }
+        }
+    }
+    if !groups.iter().any(|g| g == "/bodies") {
+        return at(input, Err(invalid("state graph bundle has no bodies")));
+    }
+    for group in groups {
+        let Some(records) = bundle.pointer_mut(&group) else {
+            continue;
+        };
+        let records = at(
+            input,
+            records
+                .as_object_mut()
+                .ok_or_else(|| invalid("expected entity records")),
+        )?;
+        for (key, record) in records {
+            let index = at(
+                input,
+                parse_guid(key)
+                    .filter(|guid| (guid >> 48) & 0xfff == ENTITY_TYPE)
+                    .map(|guid| guid & RESOURCE_INDEX_MASK)
+                    .ok_or_else(|| invalid(format!("invalid .003 entity GUID {key}"))),
+            )?;
+            let path = xml_dir.join(format!("{index:012X}.003.xml"));
+            if let Some(metadata) = at(&path, read_metadata(&path))? {
+                let record = at(
+                    input,
+                    record
+                        .as_object_mut()
+                        .ok_or_else(|| invalid("expected an entity record")),
+                )?;
+                record.insert("target_tags".into(), Value::Array(metadata.tags));
+                record.insert(
+                    "component92_present".into(),
+                    Value::Bool(metadata.component92_present),
+                );
+            }
+        }
+    }
+
+    Ok(())
+}
+
+struct EntityMetadata {
+    tags: Vec<Value>,
+    component92_present: bool,
+}
+
+fn read_metadata(path: &Path) -> io::Result<Option<EntityMetadata>> {
+    let input = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
+    };
+    let mut xml = String::new();
+    input.take(MAX_XML_BYTES + 1).read_to_string(&mut xml)?;
+    if xml.len() as u64 > MAX_XML_BYTES {
+        return Err(invalid("entity XML exceeds the size limit"));
+    }
+    let document = Document::parse(&xml).map_err(invalid)?;
+    let root = document.root_element();
+    if !root.has_tag_name("STUEntityDefinition") {
+        return Err(invalid("expected a STUEntityDefinition root"));
+    }
+    let map = named_field(root, "m_componentMap")?;
+    if map.is_some_and(|map| !map.has_tag_name((DRAGONML, "map"))) {
+        return Err(invalid("expected a DragonML component map"));
+    }
+    let component92 = map
+        .map(|map| {
+            only_child(map, |node| {
+                node.has_tag_name(orpheus_stu::schema::classes::TARGET_TAG_MAP_ENTRY)
+            })
+        })
+        .transpose()?
+        .flatten();
+    let component92_present = if let Some(entry) = component92 {
+        named_field(entry, "dragon:value")?
+            .filter(|node| node.has_tag_name(orpheus_stu::schema::classes::TARGET_TAG_MAP_ENTRY))
+            .ok_or_else(|| invalid("expected a component 92 value"))?;
+        true
+    } else {
+        false
+    };
+    let tags = map.map(entity_tags).transpose()?.unwrap_or_default();
+    Ok(Some(EntityMetadata {
+        tags: tags
+            .into_iter()
+            .map(|tag| Value::String(format!("0x{tag:016X}")))
+            .collect(),
+        component92_present,
+    }))
+}
+
+fn entity_tags(map: Node<'_, '_>) -> io::Result<BTreeSet<u64>> {
+    let mut tags = BTreeSet::new();
+    let Some(entry) = only_child(map, |node| node.has_tag_name("STUTargetTagComponent"))? else {
+        return Ok(tags);
+    };
+    let component = named_field(entry, "dragon:value")?
+        .filter(|node| node.has_tag_name("STUTargetTagComponent"))
+        .ok_or_else(|| invalid("expected a target tag component value"))?;
+    let Some(array) = named_field(component, "m_targetTags")? else {
+        return Ok(tags);
+    };
+    if !array.has_tag_name((DRAGONML, "array")) {
+        return Err(invalid("expected a DragonML target tag array"));
+    }
+    for node in array.children().filter(Node::is_element) {
+        let guid = node
+            .attribute("GUID")
+            .filter(|_| {
+                node.has_tag_name((DRAGONML, "ref"))
+                    && node.attribute("Target") == Some("STUTargetTag")
+            })
+            .ok_or_else(|| invalid("expected a target tag resource reference"))?;
+        if guid == "000000000000.001" {
+            continue;
+        }
+        let (index, kind) = guid
+            .split_once('.')
+            .ok_or_else(|| invalid("invalid target tag GUID"))?;
+        if !(1..=12).contains(&index.len())
+            || !index.bytes().all(|byte| byte.is_ascii_hexdigit())
+            || !kind.eq_ignore_ascii_case("06C")
+        {
+            return Err(invalid(format!("invalid .06C target tag GUID {guid}")));
+        }
+        let index = u64::from_str_radix(index, 16).map_err(invalid)?;
+        tags.insert((TARGET_TAG_TYPE << 48) | index);
+    }
+    Ok(tags)
+}
+
+fn named_field<'a, 'input: 'a>(
+    parent: Node<'a, 'input>,
+    name: &str,
+) -> io::Result<Option<Node<'a, 'input>>> {
+    let child = only_child(parent, |node| {
+        node.attribute((DRAGONML, "name")) == Some(name)
+    })?;
+    if parent
+        .attribute(name)
+        .is_some_and(|value| value != "{null}" || child.is_some())
+    {
+        return Err(invalid(format!("invalid DragonML field {name}")));
+    }
+    Ok(child)
+}
+
+fn only_child<'a, 'input: 'a>(
+    parent: Node<'a, 'input>,
+    mut matches: impl FnMut(Node<'a, 'input>) -> bool,
+) -> io::Result<Option<Node<'a, 'input>>> {
+    let mut children = parent
+        .children()
+        .filter(|node| node.is_element() && matches(*node));
+    let result = children.next();
+    if children.next().is_some() {
+        return Err(invalid("duplicate DragonML field"));
+    }
+    Ok(result)
+}
+
+fn invalid(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> io::Error {
+    io::Error::new(io::ErrorKind::InvalidData, error)
+}

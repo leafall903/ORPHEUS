@@ -1,0 +1,15 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-cross-component.synthetic.v1",
+  "source": "Synthetic local sender and ordered receivers from script-local-message-v1.json, with a second component on the same entity.",
+  "evidence": "synthetic-rust",
+  "entity": 4242,
+  "now_ms": 17,
+  "topic": "0xF00000000000008A",
+  "recipient": 2,
+  "expected_value": 17,
+  "cases": [
+    {"accept": true, "local_variables": {}, "directed_entries": 1},
+    {"accept": false, "local_variables": {"20": 17, "21": 17, "22": 17}, "directed_entries": 0}
+  ]
+}

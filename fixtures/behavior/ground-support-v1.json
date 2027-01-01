@@ -1,0 +1,63 @@
+{
+  "schema_version": 1,
+  "case_id": "ground-support.synthetic.v1",
+  "source": {
+    "basis": "Synthetic sloped mesh and capsule landing cases from the shared movement contract."
+  },
+  "evidence": "synthetic",
+  "sloped_edge": {
+    "vertices": [
+      [
+        0.0,
+        1.0,
+        0.0
+      ],
+      [
+        0.0,
+        1.0,
+        3.0
+      ],
+      [
+        3.0,
+        2.2,
+        0.0
+      ]
+    ],
+    "centre_x": 0.125,
+    "edge_x": -0.125,
+    "z": 1.0,
+    "initial_feet_y": 0.95,
+    "slope": 0.4,
+    "ticks": 120,
+    "maximum_height_error": 0.002,
+    "raised_panel_gap": 0.25,
+    "landing_penetration": 0.03,
+    "landing_velocity": -3.0
+  },
+  "capsule_landing": {
+    "vertices": [
+      [
+        -4,
+        0,
+        -4
+      ],
+      [
+        -4,
+        0,
+        4
+      ],
+      [
+        4,
+        0,
+        -4
+      ]
+    ],
+    "initial_position": [
+      -1,
+      -0.5,
+      -1
+    ],
+    "descending_speed": -1.0,
+    "settle_ticks": 120
+  }
+}

@@ -1,0 +1,25 @@
+{
+  "schema_version": 1,
+  "case_id": "custom-assembly-controller-v1",
+  "target_build": "104319",
+  "source": "104319 mode assembly switch broadcasts 0669 to the team controller; 0C90 writes shared hero selection 940. The loaded roster and picks are synthetic.",
+  "evidence": "synthetic-reference",
+  "client_acceptance": "pending",
+  "input": {
+    "team_sizes": [1, 1],
+    "preselected_hero": "0x02E000000000006E",
+    "cases": [
+      {"map": "0x0800000000000165", "mode": "0x0230000000000014", "name": "Assault", "start": 9675, "initial_loaded_players": 2},
+      {"map": "0x08000000000002C3", "mode": "0x0230000000000015", "name": "Escort", "start": 9674, "initial_loaded_players": 1},
+      {"map": "0x08000000000000D4", "mode": "0x0230000000000016", "name": "Hybrid", "start": 9675, "initial_loaded_players": 2},
+      {"map": "0x08000000000004B7", "mode": "0x0230000000000017", "name": "Control", "start": 9673, "initial_loaded_players": 0}
+    ]
+  },
+  "expected": {
+    "waiting_before_start": true,
+    "selection_variable": 940,
+    "selection_in_assembly": "0x0",
+    "controller_deltas_with_selection": 1,
+    "retry_preserves_bytes": true
+  }
+}

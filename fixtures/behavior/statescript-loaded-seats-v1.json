@@ -1,0 +1,42 @@
+{
+  "schema_version": 1,
+  "case_id": "statescript-loaded-seats-v1",
+  "target_build": 104319,
+  "evidence": "synthetic-rust",
+  "transition_poll": {
+    "event_ms": 17,
+    "steps": [
+      {"loaded": false, "instance": 1, "waiting": [true, true]},
+      {"loaded": true, "instance": 3, "waiting": [true, true]},
+      {"loaded": true, "instance": 2, "waiting": [true, false]},
+      {"loaded": true, "instance": 2, "waiting": [true, false]},
+      {"loaded": true, "instance": 1, "waiting": [false, false]}
+    ]
+  },
+  "loaded": {"$": "STU_81A9AB10", "m_EE729DCB": 0},
+  "full": {"$": "STU_A5B9EAAD", "m_EE729DCB": 0, "m_team": {"$": "STU_BD6CC023", "m_EE729DCB": 0, "m_6CE7A900": 4}},
+  "cases": [
+    {"loaded": false, "slots": [0, 3], "full": false},
+    {"loaded": true, "slots": [2, 3], "full": false},
+    {"loaded": true, "slots": [3, 3], "full": true},
+    {"loaded": true, "slots": [4, 3], "full": true},
+    {"loaded": false, "slots": [0, 0], "full": true},
+    {"loaded": null, "slots": null, "full": null}
+  ],
+  "invalid": [
+    {"$": "STU_81A9AB10", "m_team": null},
+    {"$": "STU_81A9AB10", "m_EE729DCB": 1},
+    {"$": "STU_A5B9EAAD"},
+    {"$": "STU_A5B9EAAD", "m_team": null},
+    {"$": "STU_A5B9EAAD", "m_team": 0},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023"}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STUConfigVarInt", "m_value": 0}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": true}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": 0.1}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": -1}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": 6}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": 256}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": 0, "m_EE729DCB": 1}},
+    {"$": "STU_A5B9EAAD", "m_team": {"$": "STU_BD6CC023", "m_6CE7A900": 0}, "m_extra": 1}
+  ]
+}
