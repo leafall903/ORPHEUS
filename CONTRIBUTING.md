@@ -7,6 +7,16 @@ Contributors are welcome across Rust implementation, behavior contracts, collisi
 
 ---
 
+## Contributor License Agreement (CLA)
+
+**Submitting a pull request or having code merged into ORPHEUS constitutes your
+agreement to [CLA.md](CLA.md).** By contributing, you grant the maintainers
+copyright, patent, and relicensing rights under the [MIT License](LICENSE) and
+the CLA terms, confirm your contribution is original or properly attributed, and
+confirm it contains no proprietary game files, keys, or captures.
+
+---
+
 ## Development Setup
 
 Install **Git**, **stable Rust** (`>= 1.85.0`) with `rustfmt` and `clippy`. On Windows, install **x64 MSVC Build Tools** and the **Windows SDK** for Rust's MSVC toolchain:

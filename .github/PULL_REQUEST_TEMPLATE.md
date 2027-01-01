@@ -27,3 +27,4 @@
 - [ ] For Rust server changes, I followed the [architecture rules](https://github.com/leafall903/ORPHEUS/blob/main/docs/NATIVE_SERVER_ARCHITECTURE.md#rust-contribution-rules) and documented any behavior changes with reference evidence.
 - [ ] I updated `CHANGELOG.md` and the relevant verification record when applicable.
 - [ ] I removed credentials, keys, account identifiers, IP addresses, and personal paths from any shared evidence. Game files, runtime data, and complete captures stay in local storage.
+- [ ] By submitting or merging this pull request, I agree to the [Contributor License Agreement (CLA)](https://github.com/leafall903/ORPHEUS/blob/main/CLA.md), confirm my contribution is original or properly attributed, and confirm it contains no proprietary game files.
