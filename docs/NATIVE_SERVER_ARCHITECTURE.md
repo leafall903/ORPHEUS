@@ -1,6 +1,6 @@
 # Native Server Architecture & Migration Guide
 
-Target build: **retail 1.74.0.0.104319**.
+Target build: **retail client**.
 This document defines the Rust workspace boundaries, simulation authorities, scripting host, optional 3D inspector, and Python-to-Rust migration rules. Track current parity and test coverage in [STATE.md](STATE.md) and open milestones in [ROADMAP.md](ROADMAP.md).
 
 ---
@@ -9,7 +9,7 @@ This document defines the Rust workspace boundaries, simulation authorities, scr
 
 1. **Dedicated server authority:** Rust owns sockets, encryption, protocol codecs, tick scheduling, lifetimes, collision queries, and command validation.
 2. **One room authority & single StateScript host:** Keep bots (`BotState`), player bodies (`PlayerBodyState`), autonomous pets (`RoomPet`), deployables (`RoomDeployable`), physical projectiles, and Junkenstein gate/encounter state (`GateComponent`, `EncounterComponent`) natively inside `orpheus-sim`'s room-local `bevy_ecs::world::World` indexed by generation-safe `EntityRegistry` handles, driven through the workspace's sole production `impl World` host `RoomScriptWorld` (`rust/crates/sim/src/room_script_world/`) ([#65](https://github.com/leafall903/ORPHEUS/issues/65)).
-3. **Data & script-driven gameplay:** Use authored StateScript graphs (`orpheus-statescript` under `rust/crates/statescript/`) and pure-Rust 104319 CASC derivations (`orpheus-assets`) for hero, NPC, voice, and mode logic. The server-owned patrol policy graph chooses the next route slot and wait duration. Rust owns pathfinding, steering, collision, and per-tick movement. The optional `lua-debug` feature enables local patrol overrides (`assets/ai/patrol.lua`).
+3. **Data & script-driven gameplay:** Use authored StateScript graphs (`orpheus-statescript` under `rust/crates/statescript/`) and pure-Rust client CASC derivations (`orpheus-assets`) for hero, NPC, voice, and mode logic. The server-owned patrol policy graph chooses the next route slot and wait duration. Rust owns pathfinding, steering, collision, and per-tick movement. The optional `lua-debug` feature enables local patrol overrides (`assets/ai/patrol.lua`).
 4. **Fault isolation & dedicated per-room threads:** Each live match room owns a full-lifecycle OS thread (`orpheus-room-<id>` in `game_service/room_thread.rs`) with an independent 16 ms grid clock while the main UDP thread handles light routing, cipher ops, and immediate bare ACK. Errors and panics in one room retire only that room and revoke its links, leaving sibling rooms running (`fixtures/behavior/room-isolation-v1.json`).
 5. **Non-intrusive diagnostics & structured logging:** The optional loopback web inspector crate (`orpheus-inspector`, enabled via `--features inspector`) reads bounded, tick-stamped projections off the simulation thread without mutating match state. Zero-dependency structured logging (`orpheus_core::log`, controlled via `ORPHEUS_LOG` or `--log-level`) governs server/room diagnostics.
 6. **MSRV, portability, safety & quality gates:** Keep the workspace compiling cleanly on Rust **1.85.0**, enforce `#![forbid(unsafe_code)]` everywhere except `orpheus-launcher` and `orpheus-relay`, keep zero production `.unwrap()` calls and `< 1,500` lines per non-test `.rs` file with zero `*partN.rs` files (`rust/tests/code_quality_gates.rs`), and verify shared semantics via `fixtures/behavior/*.json` ([BEHAVIOR_CONTRACTS.md](BEHAVIOR_CONTRACTS.md)).
@@ -25,10 +25,10 @@ The Cargo workspace separates 18 focused crates plus the root `orpheus` server/C
 | `orpheus-core` | `rust/crates/core/` | Shared primitives, TCP framing helpers, zero-dependency structured logger (`ORPHEUS_LOG` / `--log-level`) |
 | `orpheus-wire` | `rust/crates/wire/` | Bits, JAM cipher/framing/codecs, commands, game UDP framing |
 | `orpheus-casc` | `rust/crates/casc/` | Pure-Rust CASC/TACT archive reader |
-| `orpheus-stu` | `rust/crates/stu/` | Pure-Rust `104319` STU/TE binary deserializer |
+| `orpheus-stu` | `rust/crates/stu/` | Pure-Rust the client STU/TE binary deserializer |
 | `orpheus-collision` | `rust/crates/collision/` | `.col`/`.rays.col` cache decoding, spatial triangle grid, static rays, GJK/EPA solver, navigation queries |
 | `orpheus-runtime` | `rust/crates/runtime/` | Pack manifest validation, `--check-runtime`, `prepare_server_runtime` binary |
-| `orpheus-assets` | `rust/crates/assets/` | Automatic pure-Rust 104319 CASC runtime pack deriver (381 derived files + `manifest.json`) |
+| `orpheus-assets` | `rust/crates/assets/` | Automatic pure-Rust client CASC runtime pack deriver (381 derived files + `manifest.json`) |
 | `orpheus-statescript` | `rust/crates/statescript/` | Portable StateScript graph loader, expression evaluator, codec tables, and decoupled VM core |
 | `orpheus-physics` | `rust/crates/physics/` | Character mover, contact solver, and projectile flight physics |
 | `orpheus-sim` | `rust/crates/sim/` | Pure-data Bevy ECS simulation core, 7-stage command-frame pipeline, combat/bots/PvE/PvP/replication runtime, `scene_assets`, `script_player`/`script_enemy`, and unified `RoomScriptWorld` (acyclic from lobby/bnet/casc/inspector/assets) |
@@ -121,5 +121,5 @@ cargo test --locked --release --lib prepared_worker_timing_two_solo_rooms -- --i
 
 ## Cutover & Provenance Rules
 
-1. **Reference pinning:** Use the maintained Python server on `main` as a behavioral reference. Rust gameplay parity requires matching or exceeding the verified Python hero and mode coverage plus original-client validation on the audited public checkout. Compare both using identical prepared `104319` packs, collision caches, commands, and packet-loss schedules.
+1. **Reference pinning:** Use the maintained Python server on `main` as a behavioral reference. Rust gameplay parity requires matching or exceeding the verified Python hero and mode coverage plus original-client validation on the audited public checkout. Compare both using identical prepared the client packs, collision caches, commands, and packet-loss schedules.
 2. **Legacy path comments:** Older Rust modules occasionally cite `ow174/...` paths from Python `74f36cd`, which predate `main`'s reorganization into `src/ow174/`, `tests/public/`, and `tests/runtime/`. Inspect a separate `main` checkout (or `git show 74f36cd:<path>`) when cross-checking those notes.

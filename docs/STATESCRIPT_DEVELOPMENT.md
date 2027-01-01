@@ -39,7 +39,7 @@ A prepared graph bundle may include `runtime_state_metadata`. The
 `plain_classes` list names ordinary runtime state classes. It applies to
 nodes with a reciprocal state slot and no explicit behavior override.
 VM handlers and their existing guards run before the plain fallback.
-For legacy bundles, the loader also records the 104319 inherited base
+For legacy bundles, the loader also records the client inherited base
 factory classification for `STU_F08E1453` through the same path.
 [Pinned factory research](https://github.com/leafall903/ORPHEUS/blob/c73e5a499ec73d499c97eaae46357af30c9e4b39/docs/ENTITY_CONTROL_STATE.txt#L109-L117)
 
@@ -181,7 +181,7 @@ exercises this interface with synthetic settings and geometry.
 
 The prepared `prepared_wheel_packet_bindings_reach_both_authored_handlers`
 probe compares the same selection with a missing room snapshot and with a
-frozen single-player snapshot. It uses a local 104319 graph bundle with
+frozen single-player snapshot. It uses a local client graph bundle with
 synthetic room geometry. With the asset categories supplied, the solo
 case passes the view query and evaluates the selected action's localized
 parameter row. `STU_7757D403` evaluates each pair's value and key in authored
@@ -193,7 +193,7 @@ An unacknowledged action keeps its initial stamp and values when a later
 selection arrives. A networked `STUStatescriptActionEffect` with a literal
 effect and an authored owner selector uses the same short-action stream.
 The client graph supplies the effect asset and evaluates its authored
-DataFlow bindings using the synchronized variables. The prepared 104319
+DataFlow bindings using the synchronized variables. The prepared client
 shared combat graph declares remote slots and synchronized parameters for
 its hit effects. Original-client playback of these actions remains to be
 verified. Full baselines omit prior callouts. The client retains
@@ -201,7 +201,7 @@ its existing text rendering and audience checks. `STU_1ECB66A0` looks up
 the complete communication action GUID in the optional `asset_textures`
 catalog. A missing key in a supplied catalog returns a zero texture
 reference. If the catalog is absent, the VM reports the lookup as
-unavailable. The 104319 PC registration list has 1,735 entries.
+unavailable. The client PC registration list has 1,735 entries.
 `STU_631D36C3` (typeinfo `2DF7B50`), `STU_71FE9852` (`2DE36F8`)
 and `STU_94771561` (`2DF3C18`) first match the same parent Action
 `2DD5430` at record 165, with constructor `1B72650`. The shared path
@@ -212,7 +212,7 @@ and [expression maps](https://github.com/leafall903/ORPHEUS/blob/cedec602c41ee14
 The synchronized variable capture follows the [pinned Python frame-action reference](https://github.com/leafall903/ORPHEUS/blob/cedec602c41ee14f158ea9fdd9f16d60e4f51f3d/src/ow174/game/script/driver.py#L781-L811).
 
 Use `scripts/build_runtime_state_metadata.py --asset-categories` with a
-local JSON catalog containing `version: 1`, `build: 104319`, and the asset
+local JSON catalog containing `version: 1`, `build: client`, and the asset
 map under `assets`. Supply the resulting bundle through
 `prepare_server_runtime --game-graphs`.
 
@@ -232,7 +232,7 @@ remains.
 
 The earlier [wheel research](https://github.com/leafall903/ORPHEUS/blob/cedec602c41ee14f158ea9fdd9f16d60e4f51f3d/docs/COMMUNICATION_WHEEL.txt#L261-L265)
 associated the preload with the exit action by comparing two numeric
-values. The build 104319 schema declares the exit operand of
+values. The target client schema declares the exit operand of
 `STU_3D419B63` as a reference to `STUVoiceCategory`. Handler `CB9C70`
 sends it and each resolved entity to the voice service. The other value,
 `m_7E0BC920`, belongs to the nested editor `STUGraph` and tracks above
@@ -1192,7 +1192,7 @@ it. Healing and VM-local changes without a sampled room frame leave
 it unavailable. Cue resources are supplied by authored content.
 [Synthetic timed elimination contract](../fixtures/behavior/script-timed-elimination-cues-v1.json)
 
-The 104319 map-script archive's shared graph `0215` sets its
+The client map-script archive's shared graph `0215` sets its
 multi-elimination interval to two seconds. An eligible message increments
 the count, selects the cue, and starts a restartable wait. The wait clears
 the count when it finishes. On the expiry frame, the VM processes the
@@ -1209,13 +1209,13 @@ graph retain the catalog's affiliation check. The other authored filter
 fields and announcer-suppression conditions still need room bindings.
 
 The cue gate in `0215` follows the count increment and wait rearm. One
-input is set while the `069C` message provider is present. The 104319 archive
+input is set while the `069C` message provider is present. The client archive
 lists providers for Junkenstein's Revenge, King's Row Archives, and
 Rialto Archives. The Practice Range lists the shared receiver and has no
 matching publisher in its map index. The other input checks membership
 in selection `21925`; its room interpretation remains unresolved.
 
-The 104319 hit-marker message updates the shooter's HUD. The damage
+The client hit-marker message updates the shooter's HUD. The damage
 feedback path uses the struck body's combat event for victim effects
 and audio. Keep speaker and recipient selection tied to the settled
 source or victim for each cue. A severe victim cue does not establish
@@ -1238,7 +1238,7 @@ credit and the additional elimination audio layers still need verification.
 
 For a received-damage client comparison, set
 `ORPHEUS_PLAYTEST_RECEIVED_DAMAGE=1` on an Inspector server using the prepared
-104319 runtime. Only positive, nonlethal loss from a distinct room actor queues
+client runtime. Only positive, nonlethal loss from a distinct room actor queues
 the local damage event. The victim's active body and the source generation must
 still match when delivered. The client copies the position at offset
 `0x9c` to its combat event and subtracts its view origin before projecting
@@ -1269,7 +1269,7 @@ It passes the position through when the transform cannot be resolved.
 The headless room has the world contact point. The exact local transform
 and its sampling frame need to be established before filling that field.
 
-The 104319 victim event also has a compact contact-set operand (`@0xca`). The
+The client victim event also has a compact contact-set operand (`@0xca`). The
 client expands it to a `.049` asset and carries it into its contact effect
 request. The shared contact-set graph (`67`) declares `0x0D800000000002A3`
 schema entries per body (`STUConfigVarContactSet.m_contactSet`, e.g. `0x01200000000005EE`
@@ -1310,7 +1310,7 @@ pattern parser for player hitscan and NPC weapons. Each ray goes through the
 shared combat query and settlement, while the VM still owns the single shot
 event and its ammunition. Uniform-cone hitscan uses the authored pellet
 count and a per-pellet seed offset. An explicit launch vector
-(`m_E2FD6F04`) still requires its own direction semantics. The 104319 Tracer
+(`m_E2FD6F04`) still requires its own direction semantics. The client Tracer
 startup probe stops before firing with four initialization diagnostics
 (`0024:63`, `0024:9`, `0034:51`, `001A:5`), so its two-ray volley is
 covered by a separate synthetic weapon graph. Feedback cadence for pellet
@@ -1471,7 +1471,7 @@ mount layouts. Original stock admission and rollout still require
 validation. [Synthetic compatibility fixture](../fixtures/behavior/script-charge-compatibility-v1.json)
 
 To check the stock timing and bonus receiver, point
-`ORPHEUS_RUNTIME_DIR` at the private 104319 graph bundle and run:
+`ORPHEUS_RUNTIME_DIR` at the private client graph bundle and run:
 
 ```text
 cargo test --locked -p orpheus-statescript --test stock_charge -- --ignored --exact prepared_stock_charge_uses_authored_passive_clock_and_bonus_entry
@@ -1930,7 +1930,7 @@ of rejected graph and node locations.
 
 ## Compare pseudocode with VM diagnostics
 
-In the 104319 pseudocode listings, use the numeric suffix of a State label
+In the client pseudocode listings, use the numeric suffix of a State label
 to look up the decoded node's `rid`. The number after `state` in the header is
 the state slot, and Inspector registration rejections report `pos`. Join on
 graph ID and `rid`, confirm the class and state slot, then read `pos` to locate

@@ -2,9 +2,9 @@
 
 ### Latest T4 Live Acceptance & Pre-Merge State (`feat/conformance-summons-forms-amps`, 2026-12-29)
 
-Verified locally on build `104319` (`runtime-104319-fresh`, client executable `TimeDateStamp=0x63090299`, `SizeOfImage=0x03799000`):
+Verified locally on target client` (`runtime-104319-fresh`, client executable `TimeDateStamp=0x63090299`, `SizeOfImage=0x03799000`):
 
-- **`HybridLiveRig (1+N)` live smoke**: `live_hybrid_rig_smoke_test` **1/1 PASS** (`10.32s`, 1 hidden `104319` client + 5 pure-Rust Wire peers, zero VM kills). Fixed `pre_launch_logs` cursor in `live_harness.rs` so auto-join strictly waits for the `104319` client instead of matching Wire peer logins; added missing canonical heroes (`widowmaker`, `bastion`, `zenyatta`, `lucio`) to `roster.rs`.
+- **`HybridLiveRig (1+N)` live smoke**: `live_hybrid_rig_smoke_test` **1/1 PASS** (`10.32s`, 1 hidden the client + 5 pure-Rust Wire peers, zero VM kills). Fixed `pre_launch_logs` cursor in `live_harness.rs` so auto-join strictly waits for the client instead of matching Wire peer logins; added missing canonical heroes (`widowmaker`, `bastion`, `zenyatta`, `lucio`) to `roster.rs`.
 - **Golden Traces**: **`22` real client-recorded traces** in `fixtures/conformance/golden_traces/` (added `b1_junk_frag_01`, `b1_junk_mine_01`, `b1_junk_trap_01`, `b2_genji_deflect_01`); `golden_trace_offline_client_prediction_regression` **PASS** (`0.02s`).
 - **Physics improvement (`server_motion_in_flight`)**: Added `server_motion_in_flight` to `Mover::has_active_server_displacement()` (`rust/crates/physics/src/mover/mod.rs`) so 62.5 Hz high-rate streaming stays active across the full ballistic knockback/dash arc instead of dropping after 2 frames (`32ms`). Result: `B1-REIN-PIN-01` duel victim dropped **`mean=852.1cm -> 26.4cm`** (`cli=0.00m -> 14.47m`, 32× better), `B1-DF-PUNCH-KB-01` duel victim dropped **`mean=23.4cm -> 16.0cm`** (`max=100.8cm`), `B4-ASHE-KIT-01` improved `mean=79.3cm -> 62.7cm`.
 - **5 T4 Live Suites (`--export-trace`, strict 20cm/50cm & 30cm/100cm thresholds untouched)**:
@@ -17,7 +17,7 @@ Verified locally on build `104319` (`runtime-104319-fresh`, client executable `T
 
 ### Previous Pre-Merge Health Check (`feat/conformance-summons-forms-amps`, 2026-12-28)
 
-Verified locally on build `104319` (`runtime-104319-fresh`), **without** launching the live `104319` client (`T4` remains opt-in and deferred until explicitly run):
+Verified locally on target client` (`runtime-104319-fresh`), **without** launching the live the client (`T4` remains opt-in and deferred until explicitly run):
 
 - **`cargo xtask test pre-merge`** (`625.28s`, exit `0`):
   - `T0`: `cargo fmt --all -- --check`, `code_quality_gates` **24/24** (including Gate 20 standard tier tags and Gate 21 anti-fake-green checks), default & `--features inspector,lua-mods` `clippy --workspace --all-targets -- -D warnings`.
@@ -28,13 +28,13 @@ Verified locally on build `104319` (`runtime-104319-fresh`), **without** launchi
 - **`cargo run --release --example nightly_stress`** (`15.95s`, exit `0`): `soak` 112,500 ticks in `0.18s` (`actors=12`, `dump=3245B`), `6v6 SLA` 300 ticks (`P95=0.103ms < 8ms`, `Max=0.154ms < 16ms`, `max_dgram=918B <= 1264B`), `fuzz` 50,000 deterministic seeds in `0.10s`.
 - **`cargo xtask fuzz-spatial`** (`257.25s`, exit `0`): 6 maps × 32 heroes, **5,080 runs / 146,624 ticks / 0 clusters / 0 alarms** (with independent 2.5m–6.0m mid-range breakable railing checks and playable-space BFS wall validation).
 - **MSRV `1.85.0`**: `cargo +1.85.0 check --locked --workspace --all-targets --features "inspector,lua-mods"` exit `0` after replacing a single `let`-chain in `player_projectiles.rs`.
-- **Live T4 (`104319` client hidden-window acceptance)**: **Not run** in this pass (deferred by user request). `HybridLiveRig (1+N)` is implemented and compiled cleanly with zero `#[allow(dead_code)]`, ready for live T4 execution when approved.
+- **Live T4 (the client hidden-window acceptance)**: **Not run** in this pass (deferred by user request). `HybridLiveRig (1+N)` is implemented and compiled cleanly with zero `#[allow(dead_code)]`, ready for live T4 execution when approved.
 
 ### Selectable Practice Range targets
 
-On build 104319, the prepared room test puts Doomfist 1.5 m and 4 m in front of a selectable Doomfist target and holds Rocket Punch for 50 commands. The target takes damage and moves forward in both cases. In a separate catalog test, a 10-point hit leaves observer HUD health equal to the settled total on all 32 targets, including armoured heroes. The script retains its projection after lethal damage. The [respawn fixture](../fixtures/behavior/selectable-target-respawn-v1.json) covers identity, pool composition and reselection with synthetic data.
+On target client, the prepared room test puts Doomfist 1.5 m and 4 m in front of a selectable Doomfist target and holds Rocket Punch for 50 commands. The target takes damage and moves forward in both cases. In a separate catalog test, a 10-point hit leaves observer HUD health equal to the settled total on all 32 targets, including armoured heroes. The script retains its projection after lethal damage. The [respawn fixture](../fixtures/behavior/selectable-target-respawn-v1.json) covers identity, pool composition and reselection with synthetic data.
 
-Run `cargo test --locked -p orpheus-sim --lib -- --ignored prepared_selectable_target` with a local 104319 runtime. These checks cover simulation and observer data. Visible nameplates, impact animations and first-person motion still need client verification.
+Run `cargo test --locked -p orpheus-sim --lib -- --ignored prepared_selectable_target` with a local client runtime. These checks cover simulation and observer data. Visible nameplates, impact animations and first-person motion still need client verification.
 
 - The [overtime HUD](../fixtures/behavior/objective-overtime-v1.json) uses the current fuse capacity and remaining time. The compatibility round still drives the clock.
 
@@ -60,7 +60,7 @@ Run `cargo test --locked -p orpheus-sim --lib -- --ignored prepared_selectable_t
 
 - Control recapture uses the mounted mode switches for overtime eligibility at handoff. Occupancy, capture, score integration, fuse timing and settlement still use the compatibility round. Client presentation remains unverified.
 
-Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **retail 1.74.0.0.104319**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
+Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **retail client**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
 
 The [pinned Python → Rust parity matrix](https://github.com/leafall903/ORPHEUS/blob/232486a430b11cb105585ec5c0bfa6c47ee2a6d7/docs/PARITY.md) records 24 behaviors, their evidence and the next acceptance check for each. Use that revision to reproduce a comparison. For later results record the implementation, commit, runtime and kind of evidence, as Python on `main` and Rust on `rust` can both advance. Earlier Python observations remain available at revision `9f8f3bcb`.
 
@@ -68,7 +68,7 @@ The [pinned Python → Rust parity matrix](https://github.com/leafall903/ORPHEUS
 
 ## Local integration playtest: Practice Range
 
-A local original-client playtest on build 104319 used source revision
+A local original-client playtest on target client used source revision
 `31f49c37` plus uncommitted generic state-completion and pet-owner changes
 (`v0.1.4+r1150.31f49c37.dev.320f0e95`), a prepared runtime and a legacy C++
 relay. This is not acceptance of the current branch or of other setups.
@@ -105,7 +105,7 @@ A body that receives the respawn reset through StateScript owns the timing and c
 
 Original-client acceptance on `309406165445a7805687fe98ae975e22eeaddfd7`
 confirmed ordinary Venom Mine throws on walls, stairs, ceilings and floors
-in 104319 Practice Range. The follow-up for late-viewer identities, source
+in client Practice Range. The follow-up for late-viewer identities, source
 feedback and target-filter admission is headless only; it has not been
 accepted on the original client. Prepared tests cover owner and observer
 creates, flight retirement, replacement, cooldown and poison. The deployed
@@ -119,13 +119,13 @@ resolution, startup relay fault reporting, and the observer clean-frame
 fast path restored with an explicit actor-identity invalidation) changed
 input-error handling and the reprojection guard only, and the rebuilt
 binary carrying them (server build `0.1.1+r1051.790635fa.dev.fcd753bb`,
-based on `790635fa`) was accepted on the original 104319 client in
+based on `790635fa`) was accepted on the original the client in
 Practice Range for exactly a Widowmaker ordinary wall throw — in-flight
 throw, landed wall orientation, deployed idle animation and the ability
 readiness arrow. Other scenarios — observer-side retirement, replacement
 and late-viewer joins — remain covered by prepared and headless tests
 only. A later runtime carrying the same acceptance then lost the throw
-itself: on the original 104319 client the thrown mine flew briefly and
+itself: on the original the client the thrown mine flew briefly and
 vanished without a deployed actor or the readiness arrow, reproduced five
 times in five throws. The cause is generic: the throw definition's record
 in the current extracted runtime pack binds no root graphs, and a native
@@ -146,7 +146,7 @@ terminal state on a short-lived owner-only helper instead of the model. The
 synthetic contract `deployable-terminal-v1` and the prepared Venom Mine
 lanes pin all of this; the lifecycle (immediate removal, single explosion,
 notice without extra objects or flicker) was accepted on the original
-104319 client.
+the client.
 Enemy direct
 and splash damage to deployed mines are not implemented, a dedicated mine
 HUD is unconfirmed, and poison settlement is verified offline only. Mounted
@@ -160,7 +160,7 @@ Practice Range, Junkenstein, and custom rooms use the bound UDP endpoint.
 The inspector stays on loopback. Headless checks cover CLI validation,
 default and alternate loopback binds, and synthetic referral fields.
 Manual acceptance on source tree `d21297a9ed565e0f7f0ac50d3de09054a7264e6b`:
-the original 104319 client on a second machine loaded the lobby and entered
+the original the client on a second machine loaded the lobby and entered
 Practice Range over the private LAN. Junkenstein and custom-room referrals,
 the optional second RPC listener, and LAN startup with the inspector enabled
 were not exercised in this acceptance run.
@@ -180,16 +180,16 @@ were not exercised in this acceptance run.
 
 ## Custom-game lobby and match start
 
-Rust serves 104319 public rooms through the Game Browser. Both clients can create, browse, and join, and room members receive the same roster. The host can edit names and multipart settings, move any player, and start the selected map and preset. Players can move their own seat. The lobby reserves each member a distinct UDP ticket into one match. Live team moves update both connections through the acknowledged entity stream. Authored mode rules drive the waiting phase and assembly, and the host can return both members to the saved room or restart after the old links close.
+Rust serves client public rooms through the Game Browser. Both clients can create, browse, and join, and room members receive the same roster. The host can edit names and multipart settings, move any player, and start the selected map and preset. Players can move their own seat. The lobby reserves each member a distinct UDP ticket into one match. Live team moves update both connections through the acknowledged entity stream. Authored mode rules drive the waiting phase and assembly, and the host can return both members to the saved room or restart after the old links close.
 
-The candidate lobby advertises the 104319 celebration required by seasonal custom presets. The login keeps any matching configured event and uses an availability record when the event is absent. Prepared Playtest and original-client preset-menu acceptance are pending.
+The candidate lobby advertises the client celebration required by seasonal custom presets. The login keeps any matching configured event and uses an availability record when the event is absent. Prepared Playtest and original-client preset-menu acceptance are pending.
 
 On King's Row, the prepared PvP regression verifies that both players acknowledge new owner StateScript frames after nonlethal hits in both directions. Retail action playback remains open for verification.
 
 The candidate Hybrid room hands point A completion to the mode's authored feedback wait. The graph checks that battle is active at expiry and sends the effect and announcer actions through the mode stream. Prepared Playtest and original-client audio checks are pending.
 
 The Rust runtime deriver includes the subtitle visibility switch in the lobby's
-104319 login config. The fresh-pack regression and encrypted login confirmed that
+client login config. The fresh-pack regression and encrypted login confirmed that
 the switch appears once as text `true`. Default custom-room creation and match
 referral passed on the same pack. Original-client acceptance remains pending.
 
@@ -201,11 +201,11 @@ original-client Arcade acceptance are pending.
 
 ## Escort in custom games
 
-The six 104319 Escort maps use the prepared cubic route, checkpoint time awards, gate actions, and stage-specific spawn data. Per-viewer StateScript streams deliver the mode, objective, cart, and room visuals through the common acknowledgement path. Cart and door models share a room contact layer with native movement.
+The six client Escort maps use the prepared cubic route, checkpoint time awards, gate actions, and stage-specific spawn data. Per-viewer StateScript streams deliver the mode, objective, cart, and room visuals through the common acknowledgement path. Cart and door models share a room contact layer with native movement.
 
 The candidate graph bundle derives static sight masks from the server trackers'
 authored profiles and resolves dynamic receiver overrides. The catalog checks
-passed against a freshly derived 104319 pack. `RoomScriptWorld` can now
+passed against a freshly derived client pack. `RoomScriptWorld` can now
 sample neutral placement trackers from one room frame, using the static
 collision scene, captured breakage and living dynamic receivers. The cart VM
 uses the room's attacking team and authored tracking radii to select its
@@ -213,7 +213,7 @@ attacker and defender rosters during payload play. These rosters feed
 occupancy, contest, and overtime. The graph's separate eligibility output
 limits the attackers counted for player-driven rail motion. The existing
 cart stream publishes both sets of instance values. Prepared Playtest with
-a fresh 104319 pack passed the room visibility, eligibility, reliable retry
+a fresh client pack passed the room visibility, eligibility, reliable retry
 and late-join checks. Original-client acceptance is pending.
 
 Prepared Playtest passed for route notification target tracking, including Junkertown's actor masks, room-frame visibility and sample boundaries, and the Paris placement and voice regressions. The candidate now mounts the authored Junkertown tracking branches in a prepared room and routes the checkpoint section and addressed gate notification to them. Playtest for that ingress, placement voice, subsequent effects, and original-client verification are pending.
@@ -222,7 +222,7 @@ The candidate cart VM runs the authored continuous healing state with its ordina
 
 The candidate StateScript VM supports targeted persistent publications with
 subscriber notification and condition-only receiver filters on message
-parameters. The scoped 104319 cart activation probe and the synthetic
+parameters. The scoped client cart activation probe and the synthetic
 subscription regressions are queued for Playtest. Room lifecycle and rail
 command integration are pending.
 
@@ -238,7 +238,7 @@ The same cart VM runs the authored near-goal music publisher and delayed announc
 
 The timed mode VM publishes the final music signal from the authored clock stack in Escort, Hybrid, and Assault. The room supplies the battle clock sample. The mode stream carries the rounded value and active publication. The prepared room regression and original-client audio acceptance are pending.
 
-The six 104319 Assault maps use authored capture volumes, timings, outlines, and stage-specific rooms. The shared objective streams deliver the setup waypoint, segmented HUD, point transitions, and results after per-viewer acknowledgement.
+The six client Assault maps use authored capture volumes, timings, outlines, and stage-specific rooms. The shared objective streams deliver the setup waypoint, segmented HUD, point transitions, and results after per-viewer acknowledgement.
 
 Escort, Hybrid, and Assault mount the authored respawn candidate selector under the timed objective mode VM. The selected objective supplies the team tags. The reliable mode stream waits for each viewer to acknowledge the referenced placements. Prepared Playtest covered four map variants, including first frames, section changes, retries, and late join. Original-client verification is pending.
 
@@ -262,7 +262,7 @@ The candidate Hybrid room delivers the authored waypoint section broadcast to th
 
 Timed capture rooms resolve the outline presenter from its placement attachments. During setup, the room runs the authored mode publisher, the selected point's tagged target query, and the receiving outline subscription. Prepared Assault and Hybrid Playtest passed provider withdrawal, placement acknowledgement, first-frame retry, and late join. Original-client rendering is pending.
 
-Six 104319 Control map variants use authored point and room areas, independent setup and unlock clocks, 99-percent overtime, and per-connection round and match presentation.
+Six client Control map variants use authored point and room areas, independent setup and unlock clocks, 99-percent overtime, and per-connection round and match presentation.
 
 The candidate Control room runs the authored progress stack and ForCode publishers against the room's current owner and scores. The mode stream projects whole-percent progress and a constant goal of one. Prepared Playtest covers both owners, overtime retries and late join, and round transitions on all six variants. Original-client HUD acceptance remains pending.
 
@@ -294,7 +294,7 @@ The mounted cart graph now contributes the first automatic segment's overtime ho
 
 The same graph runs the two Hybrid unlock waits and their hold stacks. The room supplies the configured delay and duration and continues to enforce the physical unlock boundary. Prepared coverage includes overtime starting during the wait and continuing as automatic movement begins.
 
-Ten 104319 Hybrid map variants combine the shared capture and escort systems in one custom round. The connection confirms A's completed point state and outline removal before the capture sound, cart activation, and payload HUD handoff.
+Ten client Hybrid map variants combine the shared capture and escort systems in one custom round. The connection confirms A's completed point state and outline removal before the capture sound, cart activation, and payload HUD handoff.
 
 The candidate timed-mode room retains the VM that receives placement registrations. Its current objective stack consumes the registered list and the room's current section. The acknowledged mode stream carries that stack and its selected reference to active viewers and late joiners. The prepared Playtest passed an out-of-order registration contract and three room replays across 22 Escort, Hybrid, and Assault variants. These replays cover the initial target, checkpoint and point changes, reliable retries, and late join. Original-client HUD and waypoint acceptance remains pending.
 
@@ -312,13 +312,13 @@ The candidate mounts the standard timed-mode live score publisher from its autho
 
 The standard timed round selects the authored HUD goal expression when battle opens or the registered objective changes. The mode VM registers the ForCode value from its original entry. Queue 1 projects the resulting instance value. Prepared-room and original-client validation are pending.
 
-The candidate derives cart attachments and their overrides from the same 104319 objective placement as the rail and pose. The scoped cart VM applies the placement overrides when mounting, and its observer stream uses the mounted graph. The placement contract passed fresh runtime and prepared room validation.
+The candidate derives cart attachments and their overrides from the same client objective placement as the rail and pose. The scoped cart VM applies the placement overrides when mounting, and its observer stream uses the mounted graph. The placement contract passed fresh runtime and prepared room validation.
 
 The timed mode VM samples its authored directed cart publication during the cart's battle phase. The placement VM uses its own section filter and activation stack to start or stop target tracking. The acknowledged cart stream carries the resulting activation flag and stack. Prepared room Playtest passed in Escort and Hybrid. Original-client acceptance is pending.
 
 The candidate cart VM also runs the defender block switch, stack, and release wait. The switch follows the authored defender roster, and the room integrates player-driven motion from the VM's release boundary. The cart stream projects the active block stack and its output. The prepared Dorado replay passed the defender's return, wait restart, and sub-frame release checks. Original-client acceptance is pending.
 
-The shared VM's signed rail speed passed the 104319 player-drive probe. Normal prepared rooms mount the authored player branch and ruleset multiplier stack. The track mover consumes the command from that cart's VM, including after a defender release. Prepared room Playtest passed in Dorado and King's Row. Original-client acceptance is pending.
+The shared VM's signed rail speed passed the client player-drive probe. Normal prepared rooms mount the authored player branch and ruleset multiplier stack. The track mover consumes the command from that cart's VM, including after a defender release. Prepared room Playtest passed in Dorado and King's Row. Original-client acceptance is pending.
 
 The VM accepts physical rail-target feedback at the active command site. It writes the graph's progress and target outputs, traverses the arrival plug, and finishes the drive on terminal feedback. The candidate feeds arrivals from the room's authored player command to the cart VM and delivers the resulting message to the attached waypoint VM. The prepared Dorado replay passed with both a scoring waypoint and a non-scoring override at the same physical position. The scoring section commits the checkpoint and its rollback limit once. The adjacent Escort reliable-delivery and Hybrid handoff replays also passed.
 
@@ -340,7 +340,7 @@ The candidate mounts single-attachment route doors from the selected room's exis
 
 The candidate mounts the direction stack, animation, and mapping beneath each forward rail command. Queue 1 reads active states and the animation's start counter from the mounted cart. Prepared Playtest and original-client animation acceptance are pending.
 
-The full objective flows require a separately prepared 104319 PvP map catalog, StateScript graphs, and collision caches. The one-command runtime installer currently prepares Practice Range geometry.
+The full objective flows require a separately prepared client PvP map catalog, StateScript graphs, and collision caches. The one-command runtime installer currently prepares Practice Range geometry.
 
 The cart receives its pose after placement acknowledgement during map entry. The candidate cart VM supplies the initial locked clip and the unlock clip from the authored switch and wait. The cart stream samples the active clips, start counters, and playback offset. Prepared room regression and original-client acceptance are pending. Restricted signs use their own positive team flags in the stage room presenter. Hero picker changes across modes update the existing owner script instances and keep the original map entry as the sole controller initialization.
 
@@ -348,7 +348,7 @@ Escort attackers can confirm or reopen hero selection during assembly and spawn 
 
 ## Spawn-room membership data
 
-The 104319 runtime derives membership placements from authored AREA links,
+The client runtime derives membership placements from authored AREA links,
 definition and instance script bindings, target tags and mode identifiers.
 Room preparation selects the current mode's records, resolves their graphs
 and registers the authored boxes for the shared placement AREA operand.
@@ -357,11 +357,11 @@ Their target filters select the bodies that receive membership, and the
 player-body subscription owns healing and picker eligibility. Leaving
 a volume or rotating the active submap withdraws the contribution.
 Practice Range, Control, Assault, Hybrid and Escort are covered by prepared
-104319 room regressions. Original-client acceptance remains open.
+client room regressions. Original-client acceptance remains open.
 
 ## Ordinary health-pack placement data
 
-The 104319 runtime derives the coordinates and startup bindings on the mirrored
+The client runtime derives the coordinates and startup bindings on the mirrored
 placement records. Room preparation resolves their graphs and uses the same
 placement identity for contact and script delivery. The candidate mounts the
 pickup receiver through `RoomScriptWorld`. The placement submits healing to
@@ -377,7 +377,7 @@ samples to authored radius tracking. The VM keeps its authored radius, sight
 flag, entity filter and target outputs. The synthetic and prepared Paris
 geometry regressions passed in Playtest. The runtime derives mode-scoped voice
 placements, and room preparation validates the voice set and graph before
-creating the speaker in the initial world. A fresh 104319 runtime passed graph
+creating the speaker in the initial world. A fresh client runtime passed graph
 preflight and the Paris speaker create check. In Paris Assault, the mode's scoped
 assembly publisher supplies its authored topic and countdown. After withdrawal,
 the placed VM owns proximity triggers and voice stimulus timing. The room host
@@ -386,7 +386,7 @@ Playback and original-client acceptance are pending for this candidate.
 
 ## Fixed scenery collision
 
-The 104319 runtime derives fixed server-spawned props from each mode's authored
+The client runtime derives fixed server-spawned props from each mode's authored
 room placements. The room uses the same model geometry for movement, hitscan,
 and projectile sweeps. Prepared Paris Assault checks cover player approaches
 from four directions and shots into an authored parked car. Original-client
@@ -398,10 +398,10 @@ The room initializes checkpoint baselines with the placed objective's
 StateScript startup writes and binds the live cart as a room input. The
 checkpoint time and the casual round clock use their respective authored values.
 This changes baseline publication. Mode target registration still uses the
-compatibility round. Fresh 104319 Playtest and original-client acceptance are
+compatibility round. Fresh client Playtest and original-client acceptance are
 pending for the checkpoint baseline.
 
-The candidate initializes capture points and checkpoints through their authored placement scripts. Their registration messages run the mode receiver, and its indexed list feeds the mode snapshots. Prepared Playtest covered the registered order, selected objective, reliable delivery, and late join in Escort, Hybrid, and Assault using a fresh 104319 runtime.
+The candidate initializes capture points and checkpoints through their authored placement scripts. Their registration messages run the mode receiver, and its indexed list feeds the mode snapshots. Prepared Playtest covered the registered order, selected objective, reliable delivery, and late join in Escort, Hybrid, and Assault using a fresh client runtime.
 
 The same mode VM now runs the cart stack, HUD publisher, and cart presence switch. The switch emits the authored short action when the cart first becomes current. The reliable mode stream carries that output with the cart reference and seeds its action cursor on full frames. Playtest for these HUD changes and original-client verification are pending.
 
@@ -410,7 +410,7 @@ The same mode VM now runs the cart stack, HUD publisher, and cart presence switc
 The candidate ground probe resolves room-layer faces alongside static
 terrain and identifies the shape supporting a player. The Escort and
 Hybrid room host moves riders with the cart pose while sweeping against
-map geometry and room barriers. On the freshly derived 104319 runtime,
+map geometry and room barriers. On the freshly derived client runtime,
 the supporting-face and rider Playtest checks passed. Both Dorado riders
 stayed grounded for 240 frames as the cart moved 6.313 m horizontally.
 Their maximum distance from the expected cart-local anchor was 0.793 mm.
@@ -418,7 +418,7 @@ Original-client acceptance is open.
 
 ## Breakable scenery
 
-The native 104319 collision deriver records client placement ordinals and
+The native client collision deriver records client placement ordinals and
 authored fracture zones. Weapon rays, projectile sweeps, body contacts and
 ground probes share the room's broken-placement state. Live world frames
 project that state into absolute channel 5 masks. Per-peer delivery tracks
@@ -438,7 +438,7 @@ Practice Range, spawned, and walked, scoped, took hits and cancelled the hook in
 the air without rollback on the accepted candidate.
 
 The native deriver now indexes movement and expanded-ray static roots
-independently from 104319 entity definitions and model shapes. Both views keep
+independently from client entity definitions and model shapes. Both views keep
 the original client placement ordinals. The fresh-pack audit verified
 382 manifest entries and 95 cache pairs. The expanded view gained 2,528
 placements across 64 variants, while all 95 movement cache hashes matched
@@ -449,13 +449,13 @@ identity checks passed.
 
 The candidate mover derivation includes additional stored entity definitions
 with authored character mover components. The combat catalog consumes those
-profiles and resolves the bodies' model hit volumes. A freshly derived 104319
+profiles and resolves the bodies' model hit volumes. A freshly derived client
 pack restored 31 movement profiles and 12 hit-volume profiles. Prepared tests
 passed for acknowledged alternate-body possession and tutorial model ray
 contacts. Original-client acceptance remains pending.
 
 The shared static grapple trace reads the firing body's model attachment and
-uses the mover's collision category. In a prepared 104319 Practice Range
+uses the mover's collision category. In a prepared client Practice Range
 replay, Wrecking Ball's anchor stayed fixed as the owner turned 90 degrees.
 On release the tip returned to the rotated model reference point within
 1 mm per axis, with less than 2 cm of horizontal drift from rest. The
@@ -472,17 +472,17 @@ These results cover the simulated room and its outputs. First-person HUD and
 deployable visibility still require original-client observation.
 
 The separate full-kit diagnostic-count test expects seven initialization
-entries. The enriched 104319 pack produced the same six entries on the
+entries. The enriched client pack produced the same six entries on the
 unchanged upstream server and in the integration checkout. This assertion
 still fails for that pack; keep it separate from the hook-input checks.
 
-The prepared 104319 regression reproduced a public StateScript diagnostic
+The prepared client regression reproduced a public StateScript diagnostic
 several frames after a training bot died. The room now keeps projecting the
 corpse through those frames and admits the replacement on schedule. A
 synthetic regression also checks that a bot with a blocking diagnostic
 cannot interrupt a healthy peer bot's projection.
 
-The original 104319 client completed the 2026-11-21 follow-up session
+The original the client completed the 2026-11-21 follow-up session
 without returning to the lobby on a training bot kill. The session
 lasted about 331 seconds and exited without a room fault or crash dialog.
 
@@ -519,7 +519,7 @@ earlier `0xB41104` fault were not established by the retest report.
 
 For profiles without saved gameplay options, the lobby now sends the default
 kill feed and tips flags from the [client-tested settings research](https://github.com/leafall903/ORPHEUS/blob/5d86bcb2/docs/research/kill-feed.md).
-The Rust wire check covers saved options as well. The prepared 104319
+The Rust wire check covers saved options as well. The prepared client
 Practice Range regression also projects the stock player death state with a
 bot killer's identity and encodes both owner and observer snapshots.
 Original-client kill feed rendering remains open.
@@ -529,14 +529,14 @@ prepared scene and distinguished head hits, body hits and a miss. The
 calibration is a measured standing proxy. Animated volumes, live visual
 alignment and other bodies still require their own evidence.
 
-The 104319 owner replay exposed a due rifle round that spent ammunition
+The client owner replay exposed a due rifle round that spent ammunition
 at a synthetic gap boundary without producing a posed shot. The owner
 clock now skips such rounds and preserves ordinary ammunition cost when a
 posed command resumes. The follow-up [owner volley trace](OWNER_DELIVERY_TEST.md#observe-a-short-weapon-volley)
 recorded no unposed boundary and no lost owner reports. It did not
 establish what the client rendered for every shot.
 
-Prepared 104319 encrypted loopback now exercises stock Helix against scripted
+Prepared client encrypted loopback now exercises stock Helix against scripted
 training bots. It drops the first projectile acknowledgment and verifies
 impact, target health, and retirement. A ground shot verifies owner health
 on the wire and upward movement in the room simulation. A prepared stock
@@ -589,7 +589,7 @@ can distinguish the player's input from server activation and delivery.
 At `55c6f6fb`, the shared branch validated actor-scoped child retirement, held
 button rebinding, and observation capture for queued state starts and committed
 input branches. The coverage-enabled server and StateScript libraries passed
-666 tests, strict Clippy passed, and both prepared 104319 reports matched
+666 tests, strict Clippy passed, and both prepared client reports matched
 `e2123b35` after excluding their source revision. The earlier `e2123b35`
 candidate passed 663 tests across the libraries and message/health integration
 tests, including the prepared owner trace and actor input matrix. That
@@ -606,7 +606,7 @@ probes passed in the same handoff cycle with the annotated prepared graph pack.
 
 The local `work/statescript-integration` checkpoint `79e8a5b9` combines
 Phase 2 `90702e42`, Phase 3A `055adca3`, and native Practice Range
-admission. The prepared 104319 matrix completed independent startup and
+admission. The prepared client matrix completed independent startup and
 ordinary room attachment for **12 of 32** actors. Moira was the only
 addition in each column and no previously passing actor was lost. The
 transactional room admission test passed. The locked workspace tests and
@@ -639,7 +639,7 @@ workspace formatting, and both Clippy configurations passed.
 
 The locked all-target suites passed **768** default tests and **775**
 Inspector tests, with 137 opt-in cases skipped per suite. Two separate
-104319 actor matrices matched each other byte for byte and matched
+client actor matrices matched each other byte for byte and matched
 `79e8a5b9` apart from the source revision. Both independent startup and
 ordinary admission passed for **12 of 32** actors, with **46** blocking
 sites. The transactional admission test also passed at 12 of 32. The #72
@@ -692,7 +692,7 @@ Python `45044d0d` and Rust share 24 startup graph paths on this pack. Two storag
 
 Follow-up (2026-11-18): on the same prepared runtime, the long test passes using unique graph and parent/attachment identities; a separate test pins the ordered live startup tree and the absent IDs 9 and 26. The additional `01CB` child at `004B` attachment 2 precedes `0BA4` and `05AD`. A test reader decodes descriptor sections of the actual owner/observer baseline and deltas and checks live parent attachments against VM snapshots; synthetic tests exercise removal, lost introductions, cumulative descriptor repetition and rejection of deltas that skip an unacknowledged chunk. The long test does not inspect queue retransmissions. The reader does not decode state links, variables, or the remaining payload, and it does not establish startup creation/retirement events or original-client compatibility. The earlier fixed-ID failure remains a historical observation, not a current test result.
 
-The 2026-11-20 headless actor matrix passed independent startup for **10 of 32** actors at `f506d762`. Two runs on the same 104319 pack produced identical reports. Hanzo was the newly passing actor. The ordinary Practice Range factory attached a player script for one actor. Body creation is a separate operation. The remaining 22 independent probes reported 55 blocking sites, including 16 unsupported config expressions, 14 registration rejections, 11 unsupported states, and eight persistent message registration failures. Client acceptance and ability coverage have separate gates.
+The 2026-11-20 headless actor matrix passed independent startup for **10 of 32** actors at `f506d762`. Two runs on the same client pack produced identical reports. Hanzo was the newly passing actor. The ordinary Practice Range factory attached a player script for one actor. Body creation is a separate operation. The remaining 22 independent probes reported 55 blocking sites, including 16 unsupported config expressions, 14 registration rejections, 11 unsupported states, and eight persistent message registration failures. Client acceptance and ability coverage have separate gates.
 
 The [prepared Python comparison](STATESCRIPT_DEVELOPMENT.md#compare-a-prepared-startup-matrix-with-python) ran Python `c73e5a49` against the same eight input digests. The ordinary Python path decoded the initial tree and first owner frame for **32 of 32** actors with its default compatibility policy. All 32 recorded a config fallback notice. Three recorded an unmodeled action and one recorded an omitted active state. A separate method-entry trace reached the same eight sender sites reported by Rust. All eight used Python's ordinary one-shot sender branch. The Rust count uses its own factory and projection requirements.
 
@@ -716,7 +716,7 @@ The Windows idle and single-shot reload checks at `60b2b955` matched the prior W
 
 At `8fbc2fa3`, the authored projected-message contract passed loader,
 lifecycle, dispatch exclusion, and owner and observer wire tests. Two
-runs on the existing 104319 pack matched each other byte for byte.
+runs on the existing client pack matched each other byte for byte.
 All 32 actor results and 49 blocking sites matched the preceding run,
 with 10 independent passes and one ordinary Practice Range attachment.
 The eight persistent registration diagnostics remain open. The #72
@@ -734,7 +734,7 @@ Range attachment. The #72 capture matched all 476 observed sites.
 At `ad2d1b42`, synthetic startup tests verified that a one-shot player
 query can read the frozen room frame before body attachment, and that
 replacing a body twice in one frame keeps the old body out of both startup
-views. The existing 104319 Practice Range pack reported no startup spatial
+views. The existing client Practice Range pack reported no startup spatial
 frame. Two same-pack reports matched byte for byte. Apart from the revision
 and the added spatial-context field, the reports retained the previous
 32 actor results and 49 blocking sites, with 10 independent passes and
@@ -761,7 +761,7 @@ Ability coverage and original-client acceptance require separate
 verification.
 
 At `9f6114ae` and `763b8e56`, two reports per revision from the same
-prepared 104319 runtime matched byte for byte. All 32 actor rows matched
+prepared client runtime matched byte for byte. All 32 actor rows matched
 the preceding reports, with 11 independent passes, one ordinary room
 attachment, and 47 blocking sites. The Phase 2 changes cover the shared
 direction evaluator, scene placement collection, and parent-owned states
@@ -849,7 +849,7 @@ At `0d3716e4`, a player body gained an explicit private charge-root
 selection. Synthetic tests cover mount validation after the room adds
 its roots, settled health delivery, and owner and observer projection.
 The existing bridge takes damage eligibility from the room phase and
-retains its startup projection. The local 104319 catalog gives each of
+retains its startup projection. The local client catalog gives each of
 32 player bodies an authored cost binding read by the shared startup
 graph. The selected charge route was exercised by the synthetic
 fixture.
@@ -867,7 +867,7 @@ RNG setup differences.
 
 At `3dbfd5e4`, the native voice state keeps its lifecycle when the local
 host explicitly has no voice context. Its verified empty state codec
-preserves owner and observer projection. Two same-pack 104319 reports
+preserves owner and observer projection. Two same-pack client reports
 matched byte for byte. Moira raised independent actor startup to
 **12 of 32** and the blocking-site count fell to **46**. Ordinary Practice
 Range admission still attached one actor. The #72 Soldier owner trace
@@ -878,7 +878,7 @@ in strict comparison.
 At `f031b4c1`, the linked state, periodic self shield recharge and
 mode script entity query use the shared VM and host paths. The locked
 workspace tests and Clippy passed with script coverage. Two same-pack
-104319 startup reports matched byte for byte, with all 32 rows
+client startup reports matched byte for byte, with all 32 rows
 unchanged from `3dbfd5e4`. They retained **12 independent starts**,
 one ordinary room attachment, and **46 blocking sites**. The #72 Soldier
 owner trace kept all 476 observations. The local pack lacks the
@@ -892,7 +892,7 @@ charge test binds these tags on the next VM frame. The stock synchronous
 charge route still has its own target snapshot and damage message.
 The locked workspace suite and Clippy passed with script coverage.
 
-Two same-pack 104319 startup reports matched with all 32 rows
+Two same-pack client startup reports matched with all 32 rows
 unchanged from `f031b4c1`. They retained **12 independent starts**,
 one ordinary room attachment, and **46 blocking sites**. The #72 trace
 retained 476 observations. Both #131 schedules reproduced their earlier
@@ -907,7 +907,7 @@ also carries the target's original flags, tags, and script state
 through the host event. Tests verify event scope and generation checks.
 The locked workspace suite and Clippy passed with script coverage.
 
-Two same-pack 104319 startup reports matched and retained **12
+Two same-pack client startup reports matched and retained **12
 independent starts**, one ordinary room attachment, and **46 blocking
 sites**. All actor rows and the 476 observations in the #72 capture
 matched the previous run. Both #131 schedules reproduced 339 ticks
@@ -927,7 +927,7 @@ one-second passive deadline, admission cancellation and re-arm, and
 bonus capping. Admission and attribution for a running room remain
 separate from this graph execution.
 
-Two same-pack 104319 startup reports matched with all 32 actor rows
+Two same-pack client startup reports matched with all 32 actor rows
 unchanged, including **12 independent starts**, one ordinary room
 attachment, and **46 blocking sites**. The #72 trace retained its
 476 observations. Both #131 schedules reproduced the previous 339
@@ -1038,7 +1038,7 @@ The following Phase 3A results were measured on its standalone revisions.
 
 At `339b05d8`, the Phase 3A authored static ray query passed synthetic
 expression, observer lifecycle, and native room collision tests. Two
-startup runs with the default build and the same 104319 pack produced
+startup runs with the default build and the same client pack produced
 byte-identical reports. The script-coverage report matched the preceding capture
 apart from its source revision, with **11 of 32** independent passes,
 **one** ordinary Practice Range attachment, and **47** blocking sites.
@@ -1049,7 +1049,7 @@ At `7510ba31`, the authored actor ray query passed the shared filter
 contract and the native frozen-frame collision test. The native test
 checks wall occlusion, equal-distance hits, crouch dimensions, and
 exclusion of retired bodies from replacement startup views. The default
-and script-coverage 104319 startup reports matched their respective
+and script-coverage client startup reports matched their respective
 baselines apart from the source revision. The matrix recorded **11 of 32**
 independent passes, **one** ordinary Practice Range attachment, and
 **47** blocking sites. All 476 #72 observation sites matched.
@@ -1060,7 +1060,7 @@ lifecycle contract and native player movement regressions. The tests
 cover priority ties, refresh and release on the following pose,
 vertical directions, runtime removal and failure, and replacement
 bodies. The legacy NPC-facing regression passed with two existing
-prepared packs containing its boss graph. The prepared 104319 startup
+prepared packs containing its boss graph. The prepared client startup
 matrix matched the preceding capture at **11 of 32** independent passes,
 **one** ordinary Practice Range attachment, and **47** blocking sites.
 All 476 #72 observation sites matched. Client zoom presentation and
@@ -1073,7 +1073,7 @@ data, target replacement before effect settlement, and runtime removal.
 StateScript tests also verified callback order and cancellation on
 retirement or reactivation. Formatting, Clippy, and all public workspace
 tests passed in both the default and Inspector configurations. The two
-prepared 104319 startup reports were byte-identical. After normalizing
+prepared client startup reports were byte-identical. After normalizing
 only the source revision, both the startup report and the #72 replay
 matched the preceding captures. The startup matrix recorded **11 of 32**
 independent passes, **one** ordinary Practice Range attachment, and
@@ -1097,7 +1097,7 @@ and explicit public copies retained their visibility.
 Formatting, Clippy, and all public workspace tests passed for both
 configurations. The default build passed 368 native server tests and
 217 StateScript tests. Inspector passed 374 native server tests and
-218 StateScript tests. The repeated 104319 startup reports were
+218 StateScript tests. The repeated client startup reports were
 byte-identical and matched the preceding report apart from source
 revision at **11 of 32** independent passes, **one** ordinary Practice
 Range attachment, and **47** blocking sites. The #72 replay matched all
@@ -1123,7 +1123,7 @@ Formatting, Clippy, and all public workspace tests passed for default
 and Inspector builds. Default passed 369 native server tests and 221
 StateScript tests. Inspector passed 375 native server tests and 222
 StateScript tests. The two prepared startup reports were byte-identical
-and matched the preceding 104319 baseline apart from source revision.
+and matched the preceding client baseline apart from source revision.
 The matrix recorded **11 of 32** independent passes, **one** ordinary
 Practice Range attachment, and **47** blocking sites. The #72 replay
 matched all 476 observation sites across 900 frames. Original ability
@@ -1139,7 +1139,7 @@ owner-only status, observer bytes, movement cleanup, and body replacement.
 Formatting and both Clippy lanes passed. The locked all-target workspace
 suites passed **729** default tests and **736** Inspector tests, with
 135 opt-in tests skipped per lane. Two separately selected prepared
-startup runs produced identical reports. Against the same 104319 inputs,
+startup runs produced identical reports. Against the same client inputs,
 the matrix matched the preceding baseline apart from the source revision
 at **11 of 32** independent starts, **one** ordinary attachment, and **47**
 blocking sites. The #72 replay matched all 476 sites across 900 frames.
@@ -1172,7 +1172,7 @@ now reaches the shared host interface and reports unavailable
 active-model membership.
 Symmetra still reports an unsupported state.
 
-The prepared 104319 bundle supplies voice stimulus references and gallery
+The prepared client bundle supplies voice stimulus references and gallery
 unlock metadata. It lacks an authored stimulus-to-line mapping and playback
 durations for the player voice service. The room already routes resolved
 cues to listeners by body generation. A player voice provider still needs
@@ -1183,7 +1183,7 @@ after a factory error at `3e778d08`. The fix preserved the current body,
 controller counters, and room events when the factory failed, when the
 runtime had the wrong entity, and when its owner snapshot could not
 be encoded. Input continued and the retry committed one generation.
-The prepared input-gap and replacement test passed. Two 104319 reports
+The prepared input-gap and replacement test passed. Two client reports
 matched each other byte for byte and matched the preceding 32 actor
 results after removing the revision field. The #72 capture matched
 all 476 observations.
@@ -1194,7 +1194,7 @@ invalid remote state link. The preceding revision replaced the body.
 The fixed revision rejected the candidate, preserved the current body
 and its delivery state, and accepted the retry. Both startup views use
 the existing full-frame encoder and datagram check. The prepared
-input-gap replacement passed. Two 104319 startup reports matched each
+input-gap replacement passed. Two client startup reports matched each
 other byte for byte and retained the preceding 11 independent passes,
 one ordinary Practice Range attachment, and 47 blocking sites. The #72
 capture matched all 476 observations.
@@ -1203,7 +1203,7 @@ At `9d5b9644`, ordinary Practice Range admission uses the prepared actor
 catalog. Static graph layouts are shared across rooms. The selected
 body starts with the current spawn, admitted roster, and spatial
 snapshot. The scene validates both full baselines before room insertion.
-On the same 104319 inputs, the ordinary startup matrix rose from
+On the same client inputs, the ordinary startup matrix rose from
 **1 of 32** to **11 of 32**. An independent test through queued selection
 and room insertion also admitted **11 of 32**. The ten new passes in the
 ordinary matrix were Reaper, Hanzo, Pharah, Winston, Roadhog, Cassidy,
@@ -1215,7 +1215,7 @@ across the other 21 actors. The two startup reports were byte-identical,
 and all 476 #72 observations matched. Ability coverage and client
 playability still require separate validation.
 
-The prepared 104319 input probe starts a fresh room for each of the 32
+The prepared client input probe starts a fresh room for each of the 32
 catalog actors. All 11 admitted bodies acknowledged possession, an initial
 owner script frame, and a subsequent update. Ten retained their runtime
 through 100 frames of idle, forward movement, primary, and secondary input.
@@ -1265,7 +1265,7 @@ their weapon graphs visited a matching assignment during startup.
 The remaining two routes use separate entity inputs. Runtime assignment
 results and their effective values are the next comparison.
 
-The tagged 104319 encrypted loopback also covered an attempted Tracer
+The tagged client encrypted loopback also covered an attempted Tracer
 selection followed by a Reaper selection. The rejected selection retained
 the current body and generation. The next selection published the controller
 update, replacement body, and old body retirement, and the ensuing reskin
@@ -1276,7 +1276,7 @@ published a third generation.
 | **Login, Profiles & Lobby** | RPC/JAM auth, profiles, settings (`22200`–`22204`), queues, Windows launcher + TLS relay. | Native BNet/JAM lobby, `profile-settings-v1` (CI verified), encrypted UDP seat handoff, Python save import, and two distinct local RPC logins through the Windows workspace launcher. | Original-client dual login and public client connection flow open. |
 | **Hero Gallery** | Loadouts, skins, equipped voice & emotes. | Loadout equip/persist, live skin body replacement, 23 NPC previews (C++ policy verified in CI). | Client Hero Gallery NPC framing & animation retest pending. |
 | **Practice Range & Soldier: 76** | Full body/weapon VM, rifle, Sprint, Helix, Biotic Field, bots, format-5 collision. | Stock Soldier startup tree + rifle/Sprint/Helix/Biotic Field VM regressions; bots/projectiles in Bevy ECS with default StateScript patrol decisions and an optional Lua debug override; all 43 movers match Python trajectories. | Client 60s stock-weapon mount, HUD/ammo sync, upstairs patrol, bot HUD/SFX (#3, #7–#9, #13), and original-client acceptance of the `08B6` / `004B -> 01CB` startup tree differences vs. Python pending. |
-| **Movement & Collision** | GJK/contact solver, static ray queries, `0688` + 95 map caches. | `orpheus-collision` matches 10,148 Python movement records & 8,256 velocity cases; shared map-agnostic static navigation queries (`walkable_ground`, `capsule_clearance`, `walk_edge`, `find_path`, `valid_spawns`, `snap_spawn_points`) verified on synthetic fixtures and prepared `104319` Practice Range (`0688`), King's Row (`00D4`), Temple of Anubis (`005B`), Hanamura (`0165`), and Kanezaka (`0CD3`) collision caches ([#63](https://github.com/leafall903/ORPHEUS/issues/63), manifest SHA-256 `dad26628515e60e45e6128effd0c6408092dee8c8fc674ce00850b3463f8a90b`); player bodies live in `RoomSimulation` ECS ([#65](https://github.com/leafall903/ORPHEUS/issues/65)) and safe-boundary Lua AI hot reload with rollback landed in [#120](https://github.com/leafall903/ORPHEUS/pull/120). | Dynamic player-vs-player / player-vs-bot character collision blocking and live client checks (#7, #13) remain open. |
+| **Movement & Collision** | GJK/contact solver, static ray queries, `0688` + 95 map caches. | `orpheus-collision` matches 10,148 Python movement records & 8,256 velocity cases; shared map-agnostic static navigation queries (`walkable_ground`, `capsule_clearance`, `walk_edge`, `find_path`, `valid_spawns`, `snap_spawn_points`) verified on synthetic fixtures and prepared the client Practice Range (`0688`), King's Row (`00D4`), Temple of Anubis (`005B`), Hanamura (`0165`), and Kanezaka (`0CD3`) collision caches ([#63](https://github.com/leafall903/ORPHEUS/issues/63), manifest SHA-256 `dad26628515e60e45e6128effd0c6408092dee8c8fc674ce00850b3463f8a90b`); player bodies live in `RoomSimulation` ECS ([#65](https://github.com/leafall903/ORPHEUS/issues/65)) and safe-boundary Lua AI hot reload with rollback landed in [#120](https://github.com/leafall903/ORPHEUS/pull/120). | Dynamic player-vs-player / player-vs-bot character collision blocking and live client checks (#7, #13) remain open. |
 | **Doomfist & Wrecking Ball** | `leafall` merged into `main`: Slam, Rocket Punch dash/slow, Uppercut, Shield, Grapple, Quad Cannons, Piledriver, Minefield. | Rust has movement, short-action retry, Slam placement and shockwave fixture consumers. Synthetic player MoveTo coverage drives the capsule and runs authored finish/abort plugs; the isolated Widowmaker hook press runs the authored trace→movement chain on real data under the normal policy (the state-group boxes are membership-only in this build — pinned by the runtime state-group tests). | The full-kit body's eight support-graph config/state classes must initialize clean before original-client acceptance. |
 | **Fault Isolation & Inspector** | Single-process dashboard & replay journals. | Room-owned errors & `catch_unwind` recovery (`room-isolation-v1`), `--features inspector` 3D viewer with bounded read-only physics, AI route/spawn, and StateScript VM overlays ([#62](https://github.com/leafall903/ORPHEUS/issues/62)), opt-in `--debug-control` local room pause/resume/single-step controls ([#84](https://github.com/leafall903/ORPHEUS/issues/84)), two-room worker timing benchmark. | Multi-player live room retest open. |
 
@@ -1287,21 +1287,21 @@ published a third generation.
 Custom room preparation resolves the saved preset against the derived mode
 variables and ruleset defaults. The room steps the existing gate and encounter
 once per tick and supplies the selected heroes and admitted roster size to the
-encounter VM. Candidate Playtest with a newly derived 104319 bundle passed the
+encounter VM. Candidate Playtest with a newly derived client bundle passed the
 two-player worker and Arcade retry tests. Encrypted loopbacks covered ordinary
 solo return, Endless two-player restart, and a saved Expert difficulty.
 Original-client audiovisual acceptance is pending.
 
-Headless offline regressions against pinned Python `e1128509` and prepared 104319 packs pass across the core encounter loop:
+Headless offline regressions against pinned Python `e1128509` and prepared client packs pass across the core encounter loop:
 
-| Component / Mechanics | Rust Headless Coverage (`--ignored` with 104319 Packs) | Remaining Live / Client Gaps |
+| Component / Mechanics | Rust Headless Coverage (`--ignored` with client Packs) | Remaining Live / Client Gaps |
 | --- | --- | --- |
 | **All 14 Mode Cards & Gate** | Revenge/Endless/Challenge cards initialize; placed gate runs `0CA7`, health stages (`3` damage poses + destroyed), and team outcome projection (`MECGameMode` fields 7 & 9). Gate health/damage stages, encounter phases, and registration/rollback live in `RoomSimulation` ECS (`GateComponent`, `EncounterComponent`), verified by `9` self-contained unconditional unit tests (`game_combat::tests::encounter_ecs`); local base-pack runs lack Junkenstein graphs. | Gate visual state & post-match recap elapsed-time HUD binding remain open. |
 | **Cassidy Primary & Fan (`0B8B`)** | Primary (`70`/`140` crit), Fan (`50` non-crit), ammo & passive/damage ultimate charge (`0.5`/`0.75` target-tag reductions): `scene_assets::tests::normal_cassidy_primary_and_fan_damage_all_boss_bodies`, `scene_assets::tests::normal_cassidy_common_npc_damage_charge_and_retirement`. | Live client attack feedback & HUD charge sync await client acceptance. |
 | **Combat Roll (`01F0`)** | Collision-aware ~6.15 m Roll displacement across 5 directions, spawn-wall contact, and 5-to-6 ammo refill (`7b13651b` / `74d6ff78`). | Live directional/actor contacts & full hero matrix open. |
 | **Flashbang (`224E`)** | Gravity/range flight blast (`800`-frame E-input replay), press-window gating, priority/excluded-tag checks, Reaper Wraith immunity rejection, velocity cap (`224E/31`), captured aim lock (`224E/34`), and targeted defender notices across all 5 Bosses. | Dynamic Boss spawn category bits & native hit-reaction animations await verification. |
 | **Deadeye (`06AB` / `0CA5`)** | LOS target rays, lock progression, shot resolution, and natural two-cast 9-Boss Victory replay (`--junkenstein-validation` overrides tested separately). | Full live-client Deadeye lock visuals, SFX & natural Victory acceptance open. |
-| **Bosses, NPCs & Score** | All 5 Boss body/controller pairs, common Zomnic/Zombardier/Shock Tire corpses (`8s` timer), Witch healing, Boss speech (`40E05F6B` / `junkenstein-boss-speech-v1`), `game_combat::tests::normal_encounter_first_reaper_finishes_intro_and_pursues_live_defender`, `game_combat::tests::normal_common_enemy_death_updates_authored_team_score`. | All 5 Boss intro cameras, Witch pistol swap, Zombardier combat, Reinhardt narration & Gallery client rendering await live 104319 client pass. |
+| **Bosses, NPCs & Score** | All 5 Boss body/controller pairs, common Zomnic/Zombardier/Shock Tire corpses (`8s` timer), Witch healing, Boss speech (`40E05F6B` / `junkenstein-boss-speech-v1`), `game_combat::tests::normal_encounter_first_reaper_finishes_intro_and_pursues_live_defender`, `game_combat::tests::normal_common_enemy_death_updates_authored_team_score`. | All 5 Boss intro cameras, Witch pistol swap, Zombardier combat, Reinhardt narration & Gallery client rendering await live the client pass. |
 
 *(Reference pack digests used for the original `2026-11-12` `13acf15` prepared-runtime baseline — Base `0688` SHA-256: `b11115f3201ebd0765cc8f0cf2ec0e72de6620b9913f8d17962c71649b528d58`; Enriched `0B92` SHA-256: `db7a7bdbddfb8b40e5e4c9a392d498ac36b13aed5144108311a985ea98e6d8f8`.)*
 

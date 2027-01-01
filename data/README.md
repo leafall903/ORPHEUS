@@ -1,16 +1,16 @@
 # Runtime Data Guide (`rust`)
 
-Public Rust tests use synthetic fixtures. The native server and its prepared-runtime tests use a private build **1.74.0.0.104319** pack generated locally from your own local 1.74 client installation — **no separately downloaded protocol tables, descriptors, templates, or signing keys are required**.
+Public Rust tests use synthetic fixtures. The native server and its prepared-runtime tests use a private build **the target client** pack generated locally from your own local client installation — **no separately downloaded protocol tables, descriptors, templates, or signing keys are required**.
 
 ## Automatic pure-Rust runtime derivation from a local installation
 
-ORPHEUS derives the entire **1.74.0.0.104319** runtime pack directly from your local 1.74 client installation in pure Rust (`orpheus-casc` + `orpheus-stu` + `orpheus-assets`) — **no `.NET 8 SDK`, C# tools, or Python packing scripts are required**:
+ORPHEUS derives the entire **the target client** runtime pack directly from your local client installation in pure Rust (`orpheus-casc` + `orpheus-stu` + `orpheus-assets`) — **no `.NET 8 SDK`, C# tools, or Python packing scripts are required**:
 
 ```powershell
-cargo run --release --locked --bin orpheus -- check-runtime --graphs --game "C:\Games\Client104319"
+cargo run --release --locked --bin orpheus -- check-runtime --graphs --game "C:\Games\Client"
 ```
 
-Or simply pass `--game "C:\Games\Client104319"` when starting the server (or launch via `scripts\PLAY_ORPHEUS.cmd`).
+Or simply pass `--game "C:\Games\Client"` when starting the server (or launch via `scripts\PLAY_ORPHEUS.cmd`).
 
 | Default directory | Purpose |
 | --- | --- |
@@ -83,7 +83,7 @@ The packer also preserves optional enriched files present in `--source` and hash
 
 ## Input Provenance (Three Categories)
 
-### 1. Tool Outputs from Local 104319 Game Files / XML (Generated via tools on [`python`](https://github.com/leafall903/ORPHEUS/tree/python/tools))
+### 1. Tool Outputs from Local client Game Files / XML (Generated via tools on [`python`](https://github.com/leafall903/ORPHEUS/tree/python/tools))
 
 | Runtime File | Generator (`python` branch) |
 | --- | --- |
@@ -150,7 +150,7 @@ See the [synthetic schema example](../fixtures/behavior/combat-hurt-volumes-v1.j
 ### Model attachment and bone coordinates
 
 The graph bundle can carry model-space hardpoint positions for each body and skin.
-For a local 104319 model export, resolve each hardpoint's local translation through its
+For a local client model export, resolve each hardpoint's local translation through its
 parent bone's world matrix in the model's reference pose. Include the complete hardpoint
 inventory for that model. Omit a coordinate if its parent bone cannot be resolved.
 Use the stock skin key only for the stock model. A model-space reference position
@@ -158,7 +158,7 @@ describes a static pose. Animated attachments require a bone pose for the sample
 
 The exporter writes two local files. `stock-model-anchors.json` contains hardpoint membership and positions by body and skin. `stock-skeletons.json` contains the bone indices and model-space reference transforms. The importer records each bone once under its exact body and skin. The runtime uses the 32-bit skeleton index of a typed bone GUID and applies the row-vector transform to a local offset in metres. A missing skin, bone or transform returns unknown. [Synthetic skin record](../fixtures/behavior/owner-model-hardpoints-v1.json)
 
-The unified installer imports both files. To enrich a graph bundle manually, use the exports from the same 104319 installation.
+The unified installer imports both files. To enrich a graph bundle manually, use the exports from the same client installation.
 
 ```powershell
 python -B scripts/build_runtime_state_metadata.py --graph-bundle .\game_graphs_174.json.gz --model-hardpoints .\stock-model-anchors.json --model-skeletons .\stock-skeletons.json --output .\game_graphs_with_models.json.gz

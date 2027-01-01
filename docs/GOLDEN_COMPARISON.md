@@ -43,7 +43,7 @@ runtime and a private schedule. The Rust wire reader checks have their own
 
 ## Record the same session twice on each server
 
-Use a prepared 104319 runtime and a private canonical input schedule. The Python reference checkout must match the revision pinned by the adapter. Select a Python interpreter with the reference project's dependencies installed. Both adapter checkouts must contain the replay observers.
+Use a prepared client runtime and a private canonical input schedule. The Python reference checkout must match the revision pinned by the adapter. Select a Python interpreter with the reference project's dependencies installed. Both adapter checkouts must contain the replay observers.
 
 ```sh
 python scripts/capture_room_pair.py --python-source /path/to/python-reference --python-adapter /path/to/rust-checkout --rust-source /path/to/rust-checkout --runtime /private/runtime-data --schedule /private/schedule.jsonl --bot-slot 2 --out /private/new-session --python /path/to/reference-venv/python
@@ -110,7 +110,7 @@ Every line contains one compact UTF-8 JSON object with sorted ASCII keys and a f
 
 | Record | Required content |
 | --- | --- |
-| Header | Use schema `orpheus.golden.v1`, profile `soldier-range-v1`, scenario `soldier-range` and build `104319`. Pin `reference_rev`, `source_rev` and `adapter_rev` to 40 lowercase hex digits. Specify the role, platform, toolchain, seed, tick duration and the three SHA-256 fingerprints shown in the example. The reference records its source revision in both `source_rev` and `reference_rev`. |
+| Header | Use schema `orpheus.golden.v1`, profile `soldier-range-v1`, scenario `soldier-range` and target client`. Pin `reference_rev`, `source_rev` and `adapter_rev` to 40 lowercase hex digits. Specify the role, platform, toolchain, seed, tick duration and the three SHA-256 fingerprints shown in the example. The reference records its source revision in both `source_rev` and `reference_rev`. |
 | Tick | Record contiguous ticks starting at zero. `elapsed_us` equals the tick index times `quanta_us`. This revision uses zero missed ticks and at most one offered command per tick. Store the input, post-tick state, ordered owner effects and projection digest. |
 | End | Store the tick count, final tick index and SHA-256 of every preceding canonical line including its LF. The end row closes the file. |
 

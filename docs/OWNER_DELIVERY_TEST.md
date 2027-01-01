@@ -35,7 +35,7 @@ provides the playback evidence.
 
 ## Owner loss and arrival
 
-Run the opt-in test with a prepared target-tagged 104319 Practice Range runtime
+Run the opt-in test with a prepared target-tagged client Practice Range runtime
 that does not contain bot VM graphs:
 
 ```sh
@@ -194,7 +194,7 @@ traffic in a tight packet budget. Each peer resumes after the last remote
 movement it sent, so later bots still get their velocity and throttle updates.
 The original client still needs to render the return stride in a playtest.
 
-For the prepared 104319 Practice Range cache, the main mesh has 51,276
+For the prepared client Practice Range cache, the main mesh has 51,276
 triangles in the movement cache and 312,867 in the expanded cache. The
 current weapon query category (`0x18`) selects the same 51,276 main-mesh
 triangles in both, with identical vertices and masks. Expanded cache

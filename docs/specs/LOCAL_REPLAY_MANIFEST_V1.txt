@@ -120,7 +120,7 @@ caller-injected schemas/providers.
 
 Runtime and configuration coverage
 
-Target build: 1.74.0.0.104319.
+Target build: the target client.
 Python identity: sys.implementation.name, full Python version tuple, implementation
 version tuple, cache_tag, pointer width, machine architecture label, byte order and
 OS family. No executable path, hostname, environment dump, process id or timestamp

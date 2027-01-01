@@ -7,7 +7,7 @@ This document covers readability and design conventions that automated tools (`r
 Before adding or changing behavior:
 
 - **Reuse ORPHEUS's existing systems:** Prefer ORPHEUS's generic, data-driven Rust systems (`Bevy ECS`, `orpheus-statescript`, `orpheus-assets`) rather than adding one-off hero/map branches or duplicated helpers.
-- **Keep contributions MIT-compatible:** Derive behavior from `104319` protocol facts, authored STU/StateScript data, and live-client observations under the repository's MIT license.
+- **Keep contributions MIT-compatible:** Derive behavior from the client protocol facts, authored STU/StateScript data, and live-client observations under the repository's MIT license.
 
 ## 2. Named Schema & Protocol Constants
 
@@ -21,7 +21,7 @@ Prefer named constants over raw literals in gameplay, VM, and simulation code:
 Write short comments (1–2 sentences) only where intent or external constraints are not obvious from the code:
 
 - Non-obvious protocol bit offsets, wire endianness, and packet ordering invariants.
-- StateScript slot indices, lifecycle transitions, and `104319` client timing/prediction assumptions.
+- StateScript slot indices, lifecycle transitions, and the client timing/prediction assumptions.
 - Skip comments that simply restate the line of code below them.
 
 ## 4. Focused Functions & Adjacent Tests

@@ -46,7 +46,7 @@ the original delivery/stream callbacks. No network callback is contacted on repl
 Protocol
 
 Header fields are schema=ow174.controlled-server-journal.v1,
-build=1.74.0.0.104319, scope=controlled-roots-and-wire-only, manifest,
+build=the target client, scope=controlled-roots-and-wire-only, manifest,
 initial, environment, collision, roots and end. end must equal
 {seq: len(roots), status: complete}. Roots have contiguous integer seq from zero.
 Each row contains operation, arguments, before, after, result and ordered effects.

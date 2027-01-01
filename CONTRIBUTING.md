@@ -1,6 +1,6 @@
 # Contributing to ORPHEUS (`main`)
 
-Contributors are welcome across Rust implementation, behavior contracts, collision and navigation research, and 104319 client testing. Check [open issues](https://github.com/leafall903/ORPHEUS/issues?q=is%3Aissue+is%3Aopen) for tasks and the [roadmap](docs/ROADMAP.md) for behaviors that still need verification.
+Contributors are welcome across Rust implementation, behavior contracts, collision and navigation research, and the client testing. Check [open issues](https://github.com/leafall903/ORPHEUS/issues?q=is%3Aissue+is%3Aopen) for tasks and the [roadmap](docs/ROADMAP.md) for behaviors that still need verification.
 
 - **`main`:** Default branch and target for native Rust contributions.
 
@@ -68,7 +68,7 @@ To compare local cross-language gameplay evidence, see [the trace format, comman
 Conformance tests (`rust/tests/conformance.rs`) are split into two tiers (see [docs/CONFORMANCE_SUITE.md](docs/CONFORMANCE_SUITE.md) and [docs/GOLDEN_TRACE.md](docs/GOLDEN_TRACE.md)):
 
 1. **GitHub CI headless (default):** L1/L2 protocol & physics contracts, V2 32-hero case coverage, and offline pure-data Golden Trace replay (`golden_trace_offline_client_prediction_regression`). Run with `cargo test --locked --test conformance`.
-2. **Local live-client L3 (`#[ignore]`):** Requires a retail `104319` client (local 104319 client) and prepared runtime. Live suites live by hero/mechanism under `rust/tests/conformance/suites/` (`ui_and_mobility`, `barriers_and_absorbs`, `cc_cleanse_and_sustain`) and share reusable session/calibration/Golden-Trace helpers in `rust/tests/conformance/live_harness.rs`.
+2. **Local live-client L3 (`#[ignore]`):** Requires a retail client (local client) and prepared runtime. Live suites live by hero/mechanism under `rust/tests/conformance/suites/` (`ui_and_mobility`, `barriers_and_absorbs`, `cc_cleanse_and_sustain`) and share reusable session/calibration/Golden-Trace helpers in `rust/tests/conformance/live_harness.rs`.
    - Always compile-check ignored targets with `cargo test --locked --workspace --all-targets --no-run` (also enforced in CI).
    - Filter live runs with `ORPHEUS_CONFORMANCE_ONLY=<substring>` and optionally export pure-data Golden Traces with `ORPHEUS_EXPORT_GOLDEN_TRACE_DIR=<dir>`.
    - Never commit copyright assets, raw captures, or binaries; only pure-data Golden Trace JSONs (inputs + client prediction coordinates) belong under `fixtures/conformance/golden_traces/`.
@@ -77,7 +77,7 @@ Conformance tests (`rust/tests/conformance.rs`) are split into two tiers (see [d
 
 ## Prepared-Runtime Tests (`--ignored`)
 
-Regressions that require a real 104319 runtime pack are marked `#[ignore]`. Pass your local pack path and run specific tests by name:
+Regressions that require a real client runtime pack are marked `#[ignore]`. Pass your local pack path and run specific tests by name:
 
 ```powershell
 $env:ORPHEUS_RUNTIME_DIR = 'C:\path\to\authorized-base-runtime'
@@ -97,5 +97,5 @@ For a focused VM walkthrough, the pinned action regression and synthetic perform
 - **Code style & MIT independence:** Follow [CODE_STYLE.md](CODE_STYLE.md) — evaluate ORPHEUS's existing architecture first, keep contributions strictly MIT clean-room, prefer named schema constants, and comment "why" for protocol/timing invariants.
 - **Respect workspace boundaries:** Keep `orpheus-wire`, `orpheus-collision`, and `orpheus-runtime` free of server/ECS/socket dependencies (`cargo tree --locked -p <crate>`).
 - **Shared contracts:** Keep protocol, World-query, profile-settings, and VM semantics aligned with Python via `fixtures/behavior/*.json` ([docs/BEHAVIOR_CONTRACTS.md](docs/BEHAVIOR_CONTRACTS.md)).
-- **Original-client observations:** Keep fixture/headless results clearly separate from live 1.74.0.0.104319 client testing ([gameplay report form](https://github.com/leafall903/ORPHEUS/issues/new?template=gameplay-verification.yml)).
+- **Original-client observations:** Keep fixture/headless results clearly separate from live the target client testing ([gameplay report form](https://github.com/leafall903/ORPHEUS/issues/new?template=gameplay-verification.yml)).
 - **Pull requests & security:** Open PRs from a topic branch against `main`, use [Conventional Commits](https://www.conventionalcommits.org/en/v1.0.0/), disclose AI assistance (`Assisted-by:`), and never commit game binaries, keys, dumps, or private logs.

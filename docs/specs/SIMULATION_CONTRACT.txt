@@ -1,5 +1,5 @@
 M0 decoded-command simulation and replay contract, version 1
-Target build: 1.74.0.0.104319
+Target build: the target client
 
 Purpose and boundary
 This is an OFFLINE recording/replay contract. It does not change CommandQueue, the UDP server,
@@ -61,7 +61,7 @@ states, no endpoints and zero spans. This distinction prevents apparently smooth
 Fixed JSON schema (all shown fields required; unknown fields rejected)
 {
   "schema": "ow174.command-replay.v1",
-  "build": "1.74.0.0.104319",
+  "build": "the target client",
   "quanta_us": 16000,
   "players": {"p1": {"position": [0, 1, 0], "yaw": 0}},
   "packets": [{"player": "p1", "epoch": 0, "server_tick": 40, "commands": [
@@ -84,7 +84,7 @@ places with zero sign normalized before hashing. Players and epochs are sorted, 
 state_hash is SHA256 of canonical UTF-8 JSON states (sorted keys, no spaces). Arrival metadata and
 duplicate counts are excluded; equivalent accepted commands yield the same state hash within this
 model. recording_hash covers the canonical complete input, including arrival order and duplicates.
-Repeatability is for this model/runtime; hashes are not proof of agreement with retail 104319 client,
+Repeatability is for this model/runtime; hashes are not proof of agreement with retail client,
 nor a claim of bit-identical trigonometry across all Python platforms or future model changes.
 
 Usage

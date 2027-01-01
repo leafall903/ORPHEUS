@@ -11,7 +11,7 @@ This is a single-shot developer CLI, not a background daemon or one-click launch
 | Rust toolchain | `>= 1.85.0` | `rustc --version` |
 | MinGW-w64 (Linux) | x86_64 cross-linker for `owwfd_inject.exe` and `owwfd_relay.dll` | `x86_64-w64-mingw32-gcc --version` |
 | Steam + Proton | Verified to main-menu login on Proton 10.0, 11.0, Experimental, Hotfix | Steam compatibility settings |
-| Retail client & relay DLL | Build `1.74.0.0.104319` + local x64 `owwfd_relay.dll` built from `orpheus-relay` (`rust/crates/relay`) | Local runtime directory |
+| Retail client & relay DLL | target client` + local x64 `owwfd_relay.dll` built from `orpheus-relay` (`rust/crates/relay`) | Local runtime directory |
 
 ## Build
 
@@ -38,7 +38,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
 
 ## Step-by-step usage
 
-1. Start the native Rust server (`orpheus serve`) and launch the `1.74.0.0.104319` client under Steam/Proton with `--BNetServer=127.0.0.1:1119` until the login screen appears.
+1. Start the native Rust server (`orpheus serve`) and launch the the target client under Steam/Proton with `--BNetServer=127.0.0.1:1119` until the login screen appears.
 
 2. List matching Windows processes in the active Proton session:
 
@@ -49,7 +49,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
    Expect one line per matching process:
 
    ```text
-   win_pid=316	creation_time=134398083798092920	path=Z:\path\to\Client104319\_retail_\<client.exe>
+   win_pid=316	creation_time=134398083798092920	path=Z:\path\to\Client\_retail_\<client.exe>
    ```
 
    If multiple Linux client processes exist, pass `--runtime-pid <linux-pid>` to choose which process supplies `WINEPREFIX`, Proton tool, and Wine sync flags.
@@ -60,7 +60,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
    cargo run --locked --bin orpheus -- proton \
      --win-pid 316 \
      --creation-time 134398083798092920 \
-     --game-exe 'Z:\path\to\Client104319\_retail_\<client.exe>'
+     --game-exe 'Z:\path\to\Client\_retail_\<client.exe>'
    ```
 
    Confirm that stdout reports:
@@ -121,7 +121,7 @@ Confirm exit code `0` and output containing `win_pid=`, `creation_time=`, and `p
 
 - **Manual selection only:** `--runtime-pid` resolves the Wine environment only and does not assert Linux-to-Windows PID identity.
 - **Verified in an isolated Wine prefix (Rust `owwfd_inject.exe`, `Proton 11.0`, stand-in process instead of the game):** listing, loading `owwfd_relay.dll`, a repeated run on a loaded DLL, refusal of a wrong creation time or image path, a DLL that refuses to load (exit `1`), and a loader timeout (exit `3`).
-- **Verified live with the Rust injector and relay (`Proton 11.0`, `1.74.0.0.104319`):** `orpheus proton` loaded the relay on the first attempt, the client logged in to the main menu, and a short play session worked. The relay log shows `guard-primary` and the `gallery_preview` patches installed. The Hero Gallery was not checked on screen.
+- **Verified live with the Rust injector and relay (`Proton 11.0`, the target client):** `orpheus proton` loaded the relay on the first attempt, the client logged in to the main menu, and a short play session worked. The relay log shows `guard-primary` and the `gallery_preview` patches installed. The Hero Gallery was not checked on screen.
 - **Verified live with the retired C++ injector and relay (PR #209):** manual login to the main menu on `Proton 10.0`, `Proton 11.0`, `Proton Experimental`, and `Proton Hotfix`.
 - **Retired C++ relay only:** `gallery_preview` failed with `error=87` on all four Proton versions above.
 - **Open residual risks (not resolved):**

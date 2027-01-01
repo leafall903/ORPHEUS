@@ -90,14 +90,14 @@ return {
 
 ## Button Names (`on_button`)
 
-Mapped directly to 1.74 wire input masks (`pressed` is `true` on press, `false` on release):
+Mapped directly to wire input masks (`pressed` is `true` on press, `false` on release):
 `"primary"`, `"secondary"`, `"weapon_swap"`, `"ability1"`, `"ability2"`, `"ultimate"`, `"jump"`, `"crouch"`, `"reload"`, `"melee"`, `"interact"`.
 
 ## Supported Actions
 
 | Category | `kind` | Fields |
 |---|---|---|
-| Emotes / Comms | `play_emote` | `entity`, `slot` (`0..3`, triggers native 1.74 emote on players or dance routine on bots) |
+| Emotes / Comms | `play_emote` | `entity`, `slot` (`0..3`, triggers native emote on players or dance routine on bots) |
 | Emotes / Comms | `play_voiceline` | `entity`, `slot` (`0..3`) |
 | Emotes / Comms | `place_spray` | `entity`, `slot` (`0..3`) |
 | Emotes / Comms | `communication` | `entity`, `message` (`"hello"`, `"need_healing"`, `"thanks"`) |

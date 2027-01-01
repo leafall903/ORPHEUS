@@ -1,4 +1,4 @@
-Strict raw statescript payload tools (1.74)
+Strict raw statescript payload tools (target)
 
 ow174.game.script.raw_payloads encodes/decodes only the VERIFIED table layouts for
 STU_9935FBC8 (linked_target) and STU_861D9015. It supplies wire-format tools, not VM

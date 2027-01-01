@@ -70,7 +70,7 @@ Format
 The tape is an in-memory Python value with exactly these top-level fields:
 
   schema: "ow174.environment-read-tape.v1"
-  build: "1.74.0.0.104319"
+  build: "the target client"
   scope: "environment-reads-only"
   reads: list of read rows in actual invocation order
   end: {"seq": number_of_reads, "status": "complete"}

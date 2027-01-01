@@ -48,7 +48,7 @@ Tape format
 The detached Python value has exactly these fields:
 
   schema: "ow174.collision-read-tape.v2"
-  build: "1.74.0.0.104319"
+  build: "the target client"
   scope: "collision-provider-reads-only"
   reads: list of rows in actual poll invocation order
   end: {"seq": read_count, "status": "complete"}
