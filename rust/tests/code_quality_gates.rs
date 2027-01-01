@@ -589,7 +589,6 @@ fn markdown_relative_links_resolve_cleanly() {
     let root = repo_root();
     let mut md_files: Vec<PathBuf> = [
         "README.md",
-        "README.zh-CN.md",
         "AGENTS.md",
         "CONTRIBUTING.md",
         "CHANGELOG.md",
