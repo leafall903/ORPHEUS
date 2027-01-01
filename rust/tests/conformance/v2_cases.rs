@@ -453,7 +453,7 @@ pub fn render_v2_catalog_markdown(
     summary: &CoverageSummary,
 ) -> String {
     let mut out = String::new();
-    out.push_str("# ORPHEUS 104319 Conformance V2 Catalog (Generated)\n\n");
+    out.push_str("# ORPHEUS Conformance V2 Catalog (Generated)\n\n");
     out.push_str(
         "> Generated deterministically from `fixtures/conformance/v2/cases/*.json` and `fixtures/conformance/v2/anchors_practice_range.json`.\n\n",
     );

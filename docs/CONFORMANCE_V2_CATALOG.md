@@ -1,4 +1,4 @@
-# ORPHEUS client Conformance V2 Catalog (Generated)
+# ORPHEUS Conformance V2 Catalog (Generated)
 
 > Generated deterministically from `fixtures/conformance/v2/cases/*.json` and `fixtures/conformance/v2/anchors_practice_range.json`.
 
@@ -10,7 +10,7 @@
 
 | Wave | Cases | Description |
 | --- | ---: | --- |
-| `HEROES_32` | 290 | All 32 `target` heroes x every declared ability slot (positive + counter-proof pairs). |
+| `HEROES_32` | 290 | All 32 heroes x every declared ability slot (positive + counter-proof pairs). |
 | `W1` | 7 | Core spawn, movement, hero selection inside/outside spawn, health packs, bot HUD names, and leave cleanup. |
 | `W2` | 6 | Terrain interaction, placement collision, steep slopes, low ceilings, corner pillars, cliffs, high/low ground, and jump pads. |
 | `W3` | 4 | Hitbox critical/body metamophic ratio, armor mitigation, and breakable railing ray occlusion. |

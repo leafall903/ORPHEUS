@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "wave": "HEROES_32",
-  "description": "All 32 Overwatch 1.74 heroes x every declared ability slot (positive + counter-proof pairs).",
+  "description": "All 32 heroes x every declared ability slot (positive + counter-proof pairs).",
   "cases": [
     {
       "id": "H32-REAPER-PRIMARY-POS",
