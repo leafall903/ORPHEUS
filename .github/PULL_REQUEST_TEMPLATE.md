@@ -19,6 +19,7 @@
 
 ## Review
 
+- [ ] I followed [CODE_STYLE.md](https://github.com/leafall903/ORPHEUS/blob/main/CODE_STYLE.md) (named schema constants, concise "why" comments, clean-room MIT independence).
 - [ ] Zero hardcoded GUIDs, zero display-name branches, and zero manual static JSON fallbacks (verified identical under `zhCN` and pseudo-localized names).
 - [ ] Zero new `#[allow(dead_code)]`, `SmokeOnly`, `let _ =` error swallowing, or loosened assertion thresholds.
 - [ ] Added or fixed ability/physics tests genuinely execute the target mechanism and production code, and clearly distinguish cloud CI results from local L3 live-client results.
