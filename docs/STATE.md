@@ -2,10 +2,10 @@
 
 ### Latest T4 Live Acceptance & Pre-Merge State (`feat/conformance-summons-forms-amps`, 2026-12-29)
 
-Verified locally on build `104319` (`runtime-104319-fresh`, `Overwatch.exe` `TimeDateStamp=0x63090299`, `SizeOfImage=0x03799000`):
+Verified locally on build `104319` (`runtime-104319-fresh`, client executable `TimeDateStamp=0x63090299`, `SizeOfImage=0x03799000`):
 
-- **`HybridLiveRig (1+N)` live smoke**: `live_hybrid_rig_smoke_test` **1/1 PASS** (`10.32s`, 1 hidden `Overwatch.exe` + 5 pure-Rust Wire peers, zero VM kills). Fixed `pre_launch_logs` cursor in `live_harness.rs` so auto-join strictly waits for `Overwatch.exe` instead of matching Wire peer logins; added missing canonical heroes (`widowmaker`, `bastion`, `zenyatta`, `lucio`) to `roster.rs`.
-- **Golden Traces**: **`22` real `Overwatch.exe`-recorded traces** in `fixtures/conformance/golden_traces/` (added `b1_junk_frag_01`, `b1_junk_mine_01`, `b1_junk_trap_01`, `b2_genji_deflect_01`); `golden_trace_offline_client_prediction_regression` **PASS** (`0.02s`).
+- **`HybridLiveRig (1+N)` live smoke**: `live_hybrid_rig_smoke_test` **1/1 PASS** (`10.32s`, 1 hidden `104319` client + 5 pure-Rust Wire peers, zero VM kills). Fixed `pre_launch_logs` cursor in `live_harness.rs` so auto-join strictly waits for the `104319` client instead of matching Wire peer logins; added missing canonical heroes (`widowmaker`, `bastion`, `zenyatta`, `lucio`) to `roster.rs`.
+- **Golden Traces**: **`22` real client-recorded traces** in `fixtures/conformance/golden_traces/` (added `b1_junk_frag_01`, `b1_junk_mine_01`, `b1_junk_trap_01`, `b2_genji_deflect_01`); `golden_trace_offline_client_prediction_regression` **PASS** (`0.02s`).
 - **Physics improvement (`server_motion_in_flight`)**: Added `server_motion_in_flight` to `Mover::has_active_server_displacement()` (`rust/crates/physics/src/mover/mod.rs`) so 62.5 Hz high-rate streaming stays active across the full ballistic knockback/dash arc instead of dropping after 2 frames (`32ms`). Result: `B1-REIN-PIN-01` duel victim dropped **`mean=852.1cm -> 26.4cm`** (`cli=0.00m -> 14.47m`, 32× better), `B1-DF-PUNCH-KB-01` duel victim dropped **`mean=23.4cm -> 16.0cm`** (`max=100.8cm`), `B4-ASHE-KIT-01` improved `mean=79.3cm -> 62.7cm`.
 - **5 T4 Live Suites (`--export-trace`, strict 20cm/50cm & 30cm/100cm thresholds untouched)**:
   - `live_suite_ui_and_mobility`: **10/12 PASS** (`B1-DF-SLAM-GND-01` PASS `mean=4.8cm max=43.9cm`; remaining open: `B1-DF-PUNCH-KB-01`, `B1-REIN-PIN-01`).
@@ -17,7 +17,7 @@ Verified locally on build `104319` (`runtime-104319-fresh`, `Overwatch.exe` `Tim
 
 ### Previous Pre-Merge Health Check (`feat/conformance-summons-forms-amps`, 2026-12-28)
 
-Verified locally on build `104319` (`runtime-104319-fresh`), **without** launching live `Overwatch.exe` (`T4` remains opt-in and deferred until explicitly run):
+Verified locally on build `104319` (`runtime-104319-fresh`), **without** launching the live `104319` client (`T4` remains opt-in and deferred until explicitly run):
 
 - **`cargo xtask test pre-merge`** (`625.28s`, exit `0`):
   - `T0`: `cargo fmt --all -- --check`, `code_quality_gates` **24/24** (including Gate 20 standard tier tags and Gate 21 anti-fake-green checks), default & `--features inspector,lua-mods` `clippy --workspace --all-targets -- -D warnings`.
@@ -28,7 +28,7 @@ Verified locally on build `104319` (`runtime-104319-fresh`), **without** launchi
 - **`cargo run --release --example nightly_stress`** (`15.95s`, exit `0`): `soak` 112,500 ticks in `0.18s` (`actors=12`, `dump=3245B`), `6v6 SLA` 300 ticks (`P95=0.103ms < 8ms`, `Max=0.154ms < 16ms`, `max_dgram=918B <= 1264B`), `fuzz` 50,000 deterministic seeds in `0.10s`.
 - **`cargo xtask fuzz-spatial`** (`257.25s`, exit `0`): 6 maps × 32 heroes, **5,080 runs / 146,624 ticks / 0 clusters / 0 alarms** (with independent 2.5m–6.0m mid-range breakable railing checks and playable-space BFS wall validation).
 - **MSRV `1.85.0`**: `cargo +1.85.0 check --locked --workspace --all-targets --features "inspector,lua-mods"` exit `0` after replacing a single `let`-chain in `player_projectiles.rs`.
-- **Live T4 (`Overwatch.exe` hidden-window acceptance)**: **Not run** in this pass (deferred by user request). `HybridLiveRig (1+N)` is implemented and compiled cleanly with zero `#[allow(dead_code)]`, ready for live T4 execution when approved.
+- **Live T4 (`104319` client hidden-window acceptance)**: **Not run** in this pass (deferred by user request). `HybridLiveRig (1+N)` is implemented and compiled cleanly with zero `#[allow(dead_code)]`, ready for live T4 execution when approved.
 
 ### Selectable Practice Range targets
 
@@ -60,7 +60,7 @@ Run `cargo test --locked -p orpheus-sim --lib -- --ignored prepared_selectable_t
 
 - Control recapture uses the mounted mode switches for overtime eligibility at handoff. Occupancy, capture, score integration, fuse timing and settlement still use the compatibility round. Client presentation remains unverified.
 
-Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **Overwatch 1.74.0.0.104319**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
+Tracks implemented capabilities, Python-vs-Rust parity, verified baselines, and remaining gaps on `rust` targeting **retail 1.74.0.0.104319**. For crate boundaries and contribution rules, see [NATIVE_SERVER_ARCHITECTURE.md](NATIVE_SERVER_ARCHITECTURE.md); for open milestones, see [ROADMAP.md](ROADMAP.md).
 
 The [pinned Python → Rust parity matrix](https://github.com/leafall903/ORPHEUS/blob/232486a430b11cb105585ec5c0bfa6c47ee2a6d7/docs/PARITY.md) records 24 behaviors, their evidence and the next acceptance check for each. Use that revision to reproduce a comparison. For later results record the implementation, commit, runtime and kind of evidence, as Python on `main` and Rust on `rust` can both advance. Earlier Python observations remain available at revision `9f8f3bcb`.
 
@@ -507,7 +507,7 @@ acknowledged possession and expire if their shooter is replaced before
 reliable admission.
 
 A second original-client session hit the previously documented
-`Overwatch.exe+0xD697D0` access violation. It occurred without an observed
+`client+0xD697D0` access violation. It occurred without an observed
 body change, after a hitscan kill. The Rust game channel now preserves the
 exact end bit of its final JAM message so the receiver resumes at the
 correct world header. Synthetic regressions cover the packet boundary and

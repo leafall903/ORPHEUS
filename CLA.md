@@ -51,7 +51,7 @@ You represent that:
    identified in commit/PR metadata, [LICENSE](LICENSE), or
    [CREDITS.md](CREDITS.md) as derived from a compatible third-party
    open-source upstream;
-3. Your Contribution contains no proprietary Blizzard game executables, assets,
+3. Your Contribution contains no proprietary third-party game executables, assets,
    audio, maps, keys, credentials, or raw session captures; and
 4. You disclose AI-assisted contributions via the `Assisted-by:` commit trailer
    and review all generated code before submitting.
