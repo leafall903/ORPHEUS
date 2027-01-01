@@ -38,7 +38,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
 
 ## Step-by-step usage
 
-1. Start the native Rust server (`orpheus serve`) and launch Overwatch `1.74.0.0.104319` under Steam/Proton with `--BNetServer=127.0.0.1:1119` until the login screen appears.
+1. Start the native Rust server (`orpheus serve`) and launch the `1.74.0.0.104319` client under Steam/Proton with `--BNetServer=127.0.0.1:1119` until the login screen appears.
 
 2. List matching Windows processes in the active Proton session:
 
@@ -49,10 +49,10 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
    Expect one line per matching process:
 
    ```text
-   win_pid=316	creation_time=134398083798092920	path=Z:\path\to\Overwatch\_retail_\Overwatch.exe
+   win_pid=316	creation_time=134398083798092920	path=Z:\path\to\Client104319\_retail_\<client.exe>
    ```
 
-   If multiple Linux `Overwatch.exe` processes exist, pass `--runtime-pid <linux-pid>` to choose which process supplies `WINEPREFIX`, Proton tool, and Wine sync flags.
+   If multiple Linux client processes exist, pass `--runtime-pid <linux-pid>` to choose which process supplies `WINEPREFIX`, Proton tool, and Wine sync flags.
 
 3. Inject explicitly using the exact `win_pid`, `creation_time`, and `path` printed by `--list`:
 
@@ -60,7 +60,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
    cargo run --locked --bin orpheus -- proton \
      --win-pid 316 \
      --creation-time 134398083798092920 \
-     --game-exe 'Z:\path\to\Overwatch\_retail_\Overwatch.exe'
+     --game-exe 'Z:\path\to\Client104319\_retail_\<client.exe>'
    ```
 
    Confirm that stdout reports:
@@ -82,7 +82,7 @@ cargo build --locked --release -p orpheus-launcher -p orpheus-relay --target x86
 | `--win-pid <pid>` | Inject mode | Explicit Windows PID from `--list`. |
 | `--creation-time <u64>` | Inject mode | Exact Windows `FILETIME` creation timestamp from `--list`. |
 | `--game-exe <win-path>` | Inject mode | Expected full Windows executable path from `--list`. |
-| `--exe-name <name>` | Optional (default `Overwatch.exe`) | Process name filter for `--list` and Linux PID scan. |
+| `--exe-name <name>` | Optional (default client executable) | Process name filter for `--list` and Linux PID scan. |
 | `--timeout <secs>` | Optional (default `30.0`) | Positive decimal loader wait in seconds, rounded up to milliseconds (maximum `4294967.294`); scientific notation exponents must fit a signed 32-bit integer. The Wine subprocess wait deadline includes a two-second grace period. The wait deadline also applies to `--list`, but does not bound output collection if a descendant inherits a pipe. |
 
 ### Exit codes
@@ -112,7 +112,7 @@ Confirm exit code `0` and output containing `win_pid=`, `creation_time=`, and `p
 
 | Symptom | Cause | Action |
 | --- | --- | --- |
-| `none of the STEAM_COMPAT_TOOL_PATHS candidates are mapped` | Target PID is not running under any listed Proton tool or `/proc/<pid>/maps` is unreadable | Verify `--runtime-pid` points to the live `Overwatch.exe` process. |
+| `none of the STEAM_COMPAT_TOOL_PATHS candidates are mapped` | Target PID is not running under any listed Proton tool or `/proc/<pid>/maps` is unreadable | Verify `--runtime-pid` points to the live client process. |
 | `creation time ... does not match expected` | Original process exited and Windows/Wine reused its PID | Re-run `--list` and pass the new process identity. |
 | `gallery_preview` logs `error=87` in `wfd.log` | Seen with the retired C++ relay (PR #209), whose `VirtualProtect` call failed with `ERROR_INVALID_PARAMETER` | Use the Rust relay. On `Proton 11.0` it falls back to `PAGE_EXECUTE_WRITECOPY` and logs `NPC preview resources installed`. |
 | `timed out; outcome unknown` (exit `3`) | Loader thread did not finish before deadline | Do not retry automatically; check `wfd.log` or restart the game client cleanly. |

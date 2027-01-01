@@ -307,7 +307,7 @@ exports storage; it is not a restore API or proof of arbitrary-point resumabilit
 
 Fail-closed storage coverage and deterministic hashes establish what this adapter
 observed under its supported model. They do not prove agreement with the original
-Overwatch client or completeness of an eventual battle-state/replay system.
+retail 104319 client or completeness of an eventual battle-state/replay system.
 
 Verification
 

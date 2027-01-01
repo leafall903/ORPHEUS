@@ -56,7 +56,7 @@ Before using a Soldier trace as a migration gate, require two identical independ
 
 ## Pure-Data Client Prediction Golden Traces (Implemented)
 
-To protect live `104319` client-prediction parity in headless GitHub Actions CI without committing copyrighted game assets or running `Overwatch.exe` in the cloud, `fixtures/conformance/golden_traces/*.json` stores compact pure-data traces:
+To protect live `104319` client-prediction parity in headless GitHub Actions CI without committing copyrighted game assets or running the `104319` client in the cloud, `fixtures/conformance/golden_traces/*.json` stores compact pure-data traces:
 
 - **Contents:** Case ID, hero name, input timeline, expected displacement/thresholds, and recorded client-prediction trajectory coordinates (`tick`, `x`, `y`, `z`, `flags`). No binaries, dumps, keys, account IDs, or copyrighted assets.
 - **Export:** Set `ORPHEUS_EXPORT_GOLDEN_TRACE_DIR=<dir>` when running a local `#[ignore]` live conformance suite via `rust/tests/conformance/live_harness.rs`.

@@ -1,6 +1,6 @@
 # Native Server Architecture & Migration Guide
 
-Target build: **Overwatch 1 retail 1.74.0.0.104319**.
+Target build: **retail 1.74.0.0.104319**.
 This document defines the Rust workspace boundaries, simulation authorities, scripting host, optional 3D inspector, and Python-to-Rust migration rules. Track current parity and test coverage in [STATE.md](STATE.md) and open milestones in [ROADMAP.md](ROADMAP.md).
 
 ---
@@ -25,7 +25,7 @@ The Cargo workspace separates 18 focused crates plus the root `orpheus` server/C
 | `orpheus-core` | `rust/crates/core/` | Shared primitives, TCP framing helpers, zero-dependency structured logger (`ORPHEUS_LOG` / `--log-level`) |
 | `orpheus-wire` | `rust/crates/wire/` | Bits, JAM cipher/framing/codecs, commands, game UDP framing |
 | `orpheus-casc` | `rust/crates/casc/` | Pure-Rust Battle.net CASC/TACT archive reader |
-| `orpheus-stu` | `rust/crates/stu/` | Pure-Rust Overwatch `104319` STU/TE binary deserializer |
+| `orpheus-stu` | `rust/crates/stu/` | Pure-Rust `104319` STU/TE binary deserializer |
 | `orpheus-collision` | `rust/crates/collision/` | `.col`/`.rays.col` cache decoding, spatial triangle grid, static rays, GJK/EPA solver, navigation queries |
 | `orpheus-runtime` | `rust/crates/runtime/` | Pack manifest validation, `--check-runtime`, `prepare_server_runtime` binary |
 | `orpheus-assets` | `rust/crates/assets/` | Automatic pure-Rust 104319 CASC runtime pack deriver (381 derived files + `manifest.json`) |
@@ -35,7 +35,7 @@ The Cargo workspace separates 18 focused crates plus the root `orpheus` server/C
 | `orpheus-content` | `rust/crates/content/` | Retail catalog, hero/map/queue metadata, and asset lookup |
 | `orpheus-bnet` | `rust/crates/bnet/` | Battle.net protobuf RPC & stall service |
 | `orpheus-lobby` | `rust/crates/lobby/` | Accounts, collection, gallery, arcade, ranked, custom room, and lobby protocol services |
-| `orpheus-workshop` | `rust/crates/workshop/` | Layer 2 native OW1 Workshop parser & deterministic 16 ms rule VM (Arrays, HUD Text, Chase Variables) |
+| `orpheus-workshop` | `rust/crates/workshop/` | Layer 2 native Workshop parser & deterministic 16 ms rule VM (Arrays, HUD Text, Chase Variables) |
 | `orpheus-lua-mod` | `rust/crates/lua-mod/` | Layer 3 sandboxed Lua 5.4 Super-Mod VM (ABI v1–v3, 512 KiB cap, hot-reload) |
 | `orpheus-inspector` | `rust/crates/inspector/` | Optional loopback HTTP 3D Scene Viewer & Host Console API (`--features inspector`) |
 | `orpheus-launcher` | `rust/crates/launcher/` | Windows process launch, DLL injection, and 1 ms high-resolution timer guard |

@@ -1,16 +1,16 @@
 # Runtime Data Guide (`rust`)
 
-Public Rust tests use synthetic fixtures. The native server and its prepared-runtime tests use a private build **1.74.0.0.104319** pack generated locally from your own Overwatch 1.74 installation — **no separately downloaded protocol tables, descriptors, templates, or signing keys are required**.
+Public Rust tests use synthetic fixtures. The native server and its prepared-runtime tests use a private build **1.74.0.0.104319** pack generated locally from your own local 1.74 client installation — **no separately downloaded protocol tables, descriptors, templates, or signing keys are required**.
 
 ## Automatic pure-Rust runtime derivation from a local installation
 
-ORPHEUS derives the entire **1.74.0.0.104319** runtime pack directly from your local Overwatch installation in pure Rust (`orpheus-casc` + `orpheus-stu` + `orpheus-assets`) — **no `.NET 8 SDK`, C# tools, or Python packing scripts are required**:
+ORPHEUS derives the entire **1.74.0.0.104319** runtime pack directly from your local 1.74 client installation in pure Rust (`orpheus-casc` + `orpheus-stu` + `orpheus-assets`) — **no `.NET 8 SDK`, C# tools, or Python packing scripts are required**:
 
 ```powershell
-cargo run --release --locked --bin orpheus -- check-runtime --graphs --game "C:\Games\Overwatch"
+cargo run --release --locked --bin orpheus -- check-runtime --graphs --game "C:\Games\Client104319"
 ```
 
-Or simply pass `--game "C:\Games\Overwatch"` when starting the server (or launch via `scripts\PLAY_ORPHEUS.cmd`).
+Or simply pass `--game "C:\Games\Client104319"` when starting the server (or launch via `scripts\PLAY_ORPHEUS.cmd`).
 
 | Default directory | Purpose |
 | --- | --- |
@@ -21,7 +21,7 @@ Whenever `orpheus-casc`, `orpheus-stu`, or `orpheus-assets` derivation logic cha
 
 ### What pure-Rust derivation produces automatically (381 derived files + `manifest.json` = 382 entries)
 
-1. **PE Message Schemas, Battle.net Descriptors & Signing Key (`client`)**: extracted directly from `_retail_/Overwatch.exe` `.rdata` (`data/schemas_174.json`, `data/game_schemas_174.json`, `bnet/descriptors.pb`, `data/lobby_state_blob.key`).
+1. **PE Message Schemas, Battle.net Descriptors & Signing Key (`client`)**: extracted directly from `_retail_/<client.exe>` `.rdata` (`data/schemas_174.json`, `data/game_schemas_174.json`, `bnet/descriptors.pb`, `data/lobby_state_blob.key`).
 2. **CASC Resource Keys, Catalogs & Clean-Room Lobby Templates (`resource_keys`, `lists`, `arcade_cards`, `heroes`, `lobby_templates`, `queues`, `stu_params`)**: extracted directly from `090`, `075`, `09F`, `0A5`, `054`, `0C5`, `0D7`, and `0D8` assets — zero packet captures required.
 3. **StateScript Graphs, Movers, Codecs & Stock Models (`status_scripts`, `graphs`, `movers`, `codecs`, `model`)**: full 736-graph closure with 32 hero bodies, `.003` `entity_mirror_components`, possessable alternate bodies (`0x0407` D.Va MEKA, `0x039C` RIP-Tire), persistent projectiles, 65 status/aura scripts, 7 mode rulesets, 32 stock hero skeletons & hardpoints, 41 character movers, and 327 wire codec layouts.
 4. **Skeletal Hurtboxes, Emotes, Voice & PvE Combat Profiles (`enriched`, `voice`, `pve_voice`, `npc_profiles`)**: multi-capsule hurtboxes (`combat_hurt_volumes.json`), emote/greeting durations & scalar tracks, localized player/combat voice catalogs, derived PvE Boss speech durations (`data/pve_voice_174.json`), derived NPC engagement envelopes & map anchors (`data/npc_combat_profiles_174.json`), and map environment rules.

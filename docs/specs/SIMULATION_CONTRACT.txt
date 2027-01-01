@@ -84,7 +84,7 @@ places with zero sign normalized before hashing. Players and epochs are sorted, 
 state_hash is SHA256 of canonical UTF-8 JSON states (sorted keys, no spaces). Arrival metadata and
 duplicate counts are excluded; equivalent accepted commands yield the same state hash within this
 model. recording_hash covers the canonical complete input, including arrival order and duplicates.
-Repeatability is for this model/runtime; hashes are not proof of agreement with original Overwatch,
+Repeatability is for this model/runtime; hashes are not proof of agreement with retail 104319 client,
 nor a claim of bit-identical trigonometry across all Python platforms or future model changes.
 
 Usage

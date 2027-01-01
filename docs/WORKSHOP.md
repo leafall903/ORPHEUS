@@ -1,8 +1,8 @@
 # Workshop development
 
-How the Workshop layer is built, how to extend it, and what is known to be missing. It is written for contributors and for coding agents. For playing a mode, see the [Workshop section of the README](../README.md#workshop).
+How the Workshop layer is built, how to extend it, and what is known to be missing. It is written for contributors and for coding agents.
 
-The Workshop is its own rule engine. It reads the text Overwatch copies to the clipboard and runs it in Rust. It is not StateScript, but it uses StateScript in two places: texts and effects are drawn by scripts the game ships, and abilities, ammo and cooldowns are changed through the hero's running script.
+The Workshop is its own rule engine. It reads the text the `104319` client copies to the clipboard and runs it in Rust. It is not StateScript, but it uses StateScript in two places: texts and effects are drawn by scripts the game ships, and abilities, ammo and cooldowns are changed through the hero's running script.
 
 ## Where things are
 
@@ -47,9 +47,9 @@ A translated line should not be much longer than the original, or it may not fit
 
 ## Scripts copied in another language
 
-Overwatch copies a script in the language of the client, so a Chinese client writes `规则` where an English one writes `rule`. The server recognizes the language from the words in the script and turns it into the English one before parsing. No language is written into the code: the words come from the client's own files when the runtime pack is prepared and end up in `data/workshop_names_174.json`, one list per language.
+The client copies a script in its active language, so a Chinese client writes `规则` where an English one writes `rule`. The server recognizes the language from the words in the script and turns it into the English one before parsing. No language is written into the code: the words come from the client's own files when the runtime pack is prepared and end up in `data/workshop_names_174.json`, one list per language.
 
-- The server's own language does not matter. It reads every language whose texts are in its Overwatch install.
+- The server's own language does not matter. It reads every language whose texts are in its `104319` client install.
 - Some languages leave part of the Workshop in English. Such a mixed script is read too.
 - Text in quotes, comments and the script's own variables are left as they are.
 - Where a language uses one word for two things, what follows the word decides: an opening parenthesis or an opening brace. This does not settle every case. French uses `Haut` for both `Up` and `Top`, and it is read as `Up`.
