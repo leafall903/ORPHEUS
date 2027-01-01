@@ -20,6 +20,8 @@ ORPHEUS is an open-source multiplayer server framework written in Rust.
 
 It is organized as a modular Cargo workspace covering networking, state simulation, scripting, data extraction, and runtime tooling. Community involvement is welcome.
 
+A separate source-available sibling workspace, [EURYDICE](https://github.com/leafall903/EURYDICE), is derived from ORPHEUS under a non-commercial license while ORPHEUS remains independently maintained under MIT.
+
 ## Requirements
 
 - Rust `1.85+`
